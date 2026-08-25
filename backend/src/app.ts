@@ -34,6 +34,11 @@ export interface BuildAppOptions {
   /** Secret for signing the admin session cookie. Required for the admin listener. */
   sessionSecret?: string;
   /**
+   * Root directory for GUI static assets (gui/dist). Used by the admin listener
+   * to serve the Vue SPA. Defaults to `../../gui/dist` relative to this file.
+   */
+  guiRoot?: string;
+  /**
    * Root directory for static assets (fonts, icons). Used by the internal
    * listener to serve assets referenced in dashboard HTML. Defaults to
    * `../static` relative to this file (the build output).
@@ -117,6 +122,22 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     // (setup -> login -> access a protected route; no session -> 401).
     app.get('/api/me', async (request) => {
       return { username: request.session.get('username') };
+    });
+
+    // Serve the Vue SPA static assets from gui/dist.
+    // The wildcard fallback to index.html enables client-side routing.
+    const guiRoot = options.guiRoot ?? path.join(__dirname, '..', '..', 'gui', 'dist');
+    void app.register(fastifyStatic, {
+      root: guiRoot,
+      prefix: '/',
+      decorateReply: false,
+      wildcard: false,
+    });
+
+    // SPA fallback: any non-API route that doesn't match a static file
+    // serves index.html so Vue Router can handle client-side navigation.
+    app.setNotFoundHandler(async (_request, reply) => {
+      return reply.sendFile('index.html', guiRoot);
     });
   }
 
