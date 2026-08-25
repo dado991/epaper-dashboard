@@ -1,0 +1,99 @@
+/**
+ * Internal-only render endpoint (Requirement 5.1, 10.3).
+ *
+ * `GET /internal/render/:dashboardId` — reads the dashboard's current layout,
+ * slot assignments, and each widget's `lastDataJson`, then produces a full
+ * HTML document for the render container to screenshot.
+ *
+ * This endpoint is served ONLY on the internal port (reachable only from the
+ * render container on internal-net), never on the admin or image ports.
+ */
+
+import type { FastifyInstance } from 'fastify';
+import { eq } from 'drizzle-orm';
+import type { DbClient } from '../../db/client.js';
+import * as schema from '../../db/schema.js';
+import { type LayoutTemplateKey, isValidLayoutTemplate } from '../dashboards/layoutTemplates.js';
+import { renderDashboardHtml, type SlotData } from './templateEngine.js';
+
+export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
+  app.get<{ Params: { dashboardId: string } }>(
+    '/internal/render/:dashboardId',
+    async (request, reply) => {
+      const dashboardId = Number.parseInt(request.params.dashboardId, 10);
+
+      if (!Number.isFinite(dashboardId) || dashboardId <= 0) {
+        return reply.status(400).send({ error: 'Invalid dashboard ID' });
+      }
+
+      // Fetch the dashboard
+      const dashboard = await db.query.dashboards.findFirst({
+        where: eq(schema.dashboards.id, dashboardId),
+      });
+
+      if (!dashboard) {
+        return reply.status(404).send({ error: 'Dashboard not found' });
+      }
+
+      if (!isValidLayoutTemplate(dashboard.layoutTemplate)) {
+        return reply.status(500).send({ error: 'Invalid layout template on dashboard' });
+      }
+
+      // Fetch slot assignments for the dashboard
+      const assignments = await db.query.dashboardWidgets.findMany({
+        where: eq(schema.dashboardWidgets.dashboardId, dashboardId),
+      });
+
+      // Fetch widget data for each assigned widget
+      const widgetIds = assignments.map((a) => a.widgetId);
+      const widgetRows =
+        widgetIds.length > 0
+          ? await db.query.widgets.findMany({
+              where: (widgets, { inArray }) => inArray(widgets.id, widgetIds),
+            })
+          : [];
+
+      const widgetMap = new Map(widgetRows.map((w) => [w.id, w]));
+
+      // Build slot data array
+      const slots: SlotData[] = [];
+      for (const assignment of assignments) {
+        const widget = widgetMap.get(assignment.widgetId);
+        if (!widget) continue;
+
+        let config: unknown = {};
+        try {
+          config = JSON.parse(widget.config);
+        } catch {
+          // Leave config as empty object if parse fails
+        }
+
+        let data: unknown = null;
+        if (widget.lastDataJson) {
+          try {
+            data = JSON.parse(widget.lastDataJson);
+          } catch {
+            // Leave data as null if parse fails
+          }
+        }
+
+        slots.push({
+          slotIndex: assignment.slotIndex,
+          widgetType: widget.type,
+          config,
+          data,
+        });
+      }
+
+      const html = renderDashboardHtml({
+        dashboardId,
+        layoutTemplate: dashboard.layoutTemplate as LayoutTemplateKey,
+        resolutionWidth: dashboard.resolutionWidth,
+        resolutionHeight: dashboard.resolutionHeight,
+        slots,
+      });
+
+      return reply.type('text/html; charset=utf-8').send(html);
+    },
+  );
+}

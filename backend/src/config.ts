@@ -9,6 +9,8 @@ export interface AppConfig {
   adminPort: number;
   /** LAN-only device image-serving port. Never expose this through the reverse proxy. */
   imagePort: number;
+  /** Internal-only port for the render-target endpoint. Reachable only from internal-net. */
+  internalPort: number;
   /** Path to the SQLite database file. Mounted as a named volume in docker-compose. */
   dbPath: string;
   /**
@@ -34,6 +36,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     host: env.HOST ?? '0.0.0.0',
     adminPort: parsePort(env.ADMIN_PORT, 8080),
     imagePort: parsePort(env.IMAGE_PORT, 8081),
+    internalPort: parsePort(env.INTERNAL_PORT, 8082),
     dbPath: env.DB_PATH ?? './data/db.sqlite',
     sessionSecret:
       env.SESSION_SECRET ?? 'dev-only-insecure-session-secret-change-me-32chars',

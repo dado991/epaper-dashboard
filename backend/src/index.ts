@@ -14,14 +14,16 @@ async function main(): Promise<void> {
 
   const adminApp = buildApp({ listener: 'admin', db, sessionSecret: config.sessionSecret });
   const imageApp = buildApp({ listener: 'image' });
+  const internalApp = buildApp({ listener: 'internal', db });
 
   await Promise.all([
     adminApp.listen({ host: config.host, port: config.adminPort }),
     imageApp.listen({ host: config.host, port: config.imagePort }),
+    internalApp.listen({ host: config.host, port: config.internalPort }),
   ]);
 
   const shutdown = async (): Promise<void> => {
-    await Promise.all([adminApp.close(), imageApp.close()]);
+    await Promise.all([adminApp.close(), imageApp.close(), internalApp.close()]);
     process.exit(0);
   };
 

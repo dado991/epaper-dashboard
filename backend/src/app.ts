@@ -1,40 +1,54 @@
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifySession from '@fastify/session';
+import fastifyStatic from '@fastify/static';
 import type { DbClient } from './db/client.js';
 import { registerDashboardRoutes } from './modules/dashboards/routes.js';
 import { registerDeviceRoutes } from './modules/devices/routes.js';
+import { registerRenderRoutes } from './modules/render/routes.js';
 import { requireAuth } from './modules/settings/authHook.js';
 import { registerSettingsRoutes } from './modules/settings/routes.js';
 import { registerWidgetRoutes } from './modules/widgets/routes.js';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
 /**
- * Which of the backend's two independent listeners this Fastify instance serves.
- * Kept as a literal so later modules (auth middleware, image endpoint, etc.) can
- * register routes conditionally per-listener.
+ * Which of the backend's three independent listeners this Fastify instance serves.
+ * - 'admin': Admin/API + GUI port (behind reverse proxy)
+ * - 'image': LAN-only device image-serving port
+ * - 'internal': Internal-only port reachable only from the render container (internal-net)
  */
-export type ListenerKind = 'admin' | 'image';
+export type ListenerKind = 'admin' | 'image' | 'internal';
 
 export interface BuildAppOptions {
   listener: ListenerKind;
   logger?: boolean;
   /**
-   * Shared Drizzle DB client. Required for the admin listener (settings/auth
-   * routes read/write it); the image listener will need it starting with
-   * Task 10 but does not use it yet.
+   * Shared Drizzle DB client. Required for the admin and internal listeners.
+   * The image listener will need it starting with Task 10.
    */
   db?: DbClient;
   /** Secret for signing the admin session cookie. Required for the admin listener. */
   sessionSecret?: string;
+  /**
+   * Root directory for static assets (fonts, icons). Used by the internal
+   * listener to serve assets referenced in dashboard HTML. Defaults to
+   * `../static` relative to this file (the build output).
+   */
+  staticRoot?: string;
 }
 
 /**
- * Builds a Fastify instance for one of the backend's two listeners (admin/API or
- * LAN-only image-serving). Both listeners expose the same minimal `GET /health`
- * liveness check (always public, per Requirement 9.4/task 1). The admin
- * listener additionally registers session/cookie support, the first-run
- * setup + login/logout routes, and an auth hook that protects every other
- * admin route.
+ * Builds a Fastify instance for one of the backend's three listeners:
+ * - 'admin': Admin/API + GUI (behind reverse proxy, session-authenticated)
+ * - 'image': LAN-only device image-serving
+ * - 'internal': Internal-only render-target endpoint (reachable only from internal-net)
+ *
+ * All listeners expose `GET /health`. The admin listener additionally registers
+ * session/cookie support, settings/auth routes, and an auth hook. The internal
+ * listener serves the render-target HTML page and static font/icon assets.
  */
 export function buildApp(options: BuildAppOptions): FastifyInstance {
   const app = Fastify({
@@ -82,6 +96,22 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     app.get('/api/me', async (request) => {
       return { username: request.session.get('username') };
     });
+  }
+
+  if (options.listener === 'internal') {
+    if (!options.db) {
+      throw new Error('buildApp: db is required for the internal listener');
+    }
+
+    // Serve static font/icon assets at /static (local-only, never remote)
+    const staticRoot = options.staticRoot ?? path.join(__dirname, '..', 'static');
+    void app.register(fastifyStatic, {
+      root: staticRoot,
+      prefix: '/static/',
+      decorateReply: false,
+    });
+
+    registerRenderRoutes(app, options.db);
   }
 
   return app;
