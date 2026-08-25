@@ -2,8 +2,11 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifySession from '@fastify/session';
 import type { DbClient } from './db/client.js';
+import { registerDashboardRoutes } from './modules/dashboards/routes.js';
+import { registerDeviceRoutes } from './modules/devices/routes.js';
 import { requireAuth } from './modules/settings/authHook.js';
 import { registerSettingsRoutes } from './modules/settings/routes.js';
+import { registerWidgetRoutes } from './modules/widgets/routes.js';
 
 /**
  * Which of the backend's two independent listeners this Fastify instance serves.
@@ -69,6 +72,10 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     registerSettingsRoutes(app, options.db);
 
     app.addHook('onRequest', requireAuth);
+
+    registerDeviceRoutes(app, options.db);
+    registerWidgetRoutes(app, options.db);
+    registerDashboardRoutes(app, options.db);
 
     // Protected stub route used to exercise the auth hook end-to-end
     // (setup -> login -> access a protected route; no session -> 401).

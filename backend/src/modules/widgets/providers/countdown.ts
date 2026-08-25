@@ -1,0 +1,87 @@
+import type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
+
+export interface CountdownConfig {
+  /** Target date/time in ISO 8601 format (e.g. '2025-12-31T23:59:59'). */
+  targetDate: string;
+  /** Label displayed above the countdown (e.g. 'New Year'). */
+  label?: string;
+}
+
+export interface CountdownData {
+  label: string;
+  targetDate: string;
+  /** Total remaining milliseconds. Negative if the target is in the past. */
+  remainingMs: number;
+  days: number;
+  hours: number;
+  minutes: number;
+  seconds: number;
+  isPast: boolean;
+}
+
+/**
+ * Computes the countdown breakdown from a given "now" to a target date.
+ * Exported for testability (date-math edge cases).
+ */
+export function computeCountdown(now: Date, targetDate: Date, label: string): CountdownData {
+  const remainingMs = targetDate.getTime() - now.getTime();
+  const isPast = remainingMs <= 0;
+  const absMs = Math.abs(remainingMs);
+
+  const totalSeconds = Math.floor(absMs / 1000);
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+
+  return {
+    label,
+    targetDate: targetDate.toISOString(),
+    remainingMs,
+    days,
+    hours,
+    minutes,
+    seconds,
+    isPast,
+  };
+}
+
+/**
+ * Countdown widget provider. Computes the remaining time until a configured
+ * target date/time without any external network call (Requirement 3.3).
+ */
+export const countdownProvider: WidgetProvider<CountdownConfig, CountdownData> = {
+  type: 'countdown',
+
+  async fetch(config: CountdownConfig, _ctx: ProviderContext): Promise<CountdownData> {
+    const now = new Date();
+    const target = new Date(config.targetDate);
+
+    if (isNaN(target.getTime())) {
+      throw new Error(`Invalid targetDate: ${config.targetDate}`);
+    }
+
+    return computeCountdown(now, target, config.label ?? '');
+  },
+
+  render(data: CountdownData, _config: CountdownConfig): HtmlFragment {
+    const labelHtml = data.label ? `<div style="font-size:14px;margin-bottom:4px">${escapeHtml(data.label)}</div>` : '';
+    if (data.isPast) {
+      return `${labelHtml}<div style="font-size:20px;font-weight:bold">Event passed</div>`;
+    }
+    const parts: string[] = [];
+    if (data.days > 0) parts.push(`${data.days}d`);
+    if (data.hours > 0 || data.days > 0) parts.push(`${data.hours}h`);
+    parts.push(`${data.minutes}m`);
+    parts.push(`${data.seconds}s`);
+    return `${labelHtml}<div style="font-size:20px;font-weight:bold">${parts.join(' ')}</div>`;
+  },
+};
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}

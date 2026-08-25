@@ -1,0 +1,248 @@
+import type { FastifyInstance } from 'fastify';
+import { afterEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../../app.js';
+import { createTestDb } from '../../db/testHelpers.js';
+
+const SESSION_SECRET = 'test-secret-at-least-32-characters-long';
+
+function setupApp(): { app: FastifyInstance; cleanup: () => void } {
+  const { db, cleanup } = createTestDb();
+  const app = buildApp({ listener: 'admin', logger: false, db, sessionSecret: SESSION_SECRET });
+  return { app, cleanup };
+}
+
+/**
+ * Helper: run setup + login and return the session cookie for subsequent
+ * authenticated requests.
+ */
+async function authenticatedCookie(app: FastifyInstance): Promise<string> {
+  await app.inject({
+    method: 'POST',
+    url: '/api/setup',
+    payload: {
+      username: 'admin',
+      password: 'super-secret-password',
+      timezone: 'Europe/Rome',
+      unitSystem: 'metric',
+    },
+  });
+
+  const loginResponse = await app.inject({
+    method: 'POST',
+    url: '/api/login',
+    payload: { username: 'admin', password: 'super-secret-password' },
+  });
+
+  const header = Array.isArray(loginResponse.headers['set-cookie'])
+    ? loginResponse.headers['set-cookie'][0]
+    : loginResponse.headers['set-cookie'];
+  return header?.split(';')[0] ?? '';
+}
+
+describe('widget routes', () => {
+  let cleanup: (() => void) | undefined;
+
+  afterEach(() => {
+    cleanup?.();
+    cleanup = undefined;
+  });
+
+  it('CRUD: creates, reads, updates, and deletes a widget', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+    const cookie = await authenticatedCookie(app);
+
+    // Create
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/widgets',
+      headers: { cookie },
+      payload: {
+        name: 'My Static Text',
+        type: 'static_text',
+        config: { text: 'Hello, world!' },
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const created = createRes.json();
+    expect(created.name).toBe('My Static Text');
+    expect(created.type).toBe('static_text');
+    expect(created.config).toEqual({ text: 'Hello, world!' });
+    expect(created.refreshIntervalSeconds).toBe(10800);
+    expect(created.lastFetchStatus).toBe('pending');
+
+    // Read
+    const getRes = await app.inject({
+      method: 'GET',
+      url: `/api/widgets/${created.id}`,
+      headers: { cookie },
+    });
+    expect(getRes.statusCode).toBe(200);
+    expect(getRes.json().name).toBe('My Static Text');
+
+    // List
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/api/widgets',
+      headers: { cookie },
+    });
+    expect(listRes.statusCode).toBe(200);
+    expect(listRes.json()).toHaveLength(1);
+
+    // Update
+    const updateRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/widgets/${created.id}`,
+      headers: { cookie },
+      payload: { name: 'Updated Text', config: { text: 'Updated!' } },
+    });
+    expect(updateRes.statusCode).toBe(200);
+    expect(updateRes.json().name).toBe('Updated Text');
+    expect(updateRes.json().config).toEqual({ text: 'Updated!' });
+
+    // Delete
+    const deleteRes = await app.inject({
+      method: 'DELETE',
+      url: `/api/widgets/${created.id}`,
+      headers: { cookie },
+    });
+    expect(deleteRes.statusCode).toBe(204);
+
+    // Verify gone
+    const gone = await app.inject({
+      method: 'GET',
+      url: `/api/widgets/${created.id}`,
+      headers: { cookie },
+    });
+    expect(gone.statusCode).toBe(404);
+
+    await app.close();
+  });
+
+  it('rejects an unknown widget type', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+    const cookie = await authenticatedCookie(app);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/widgets',
+      headers: { cookie },
+      payload: { name: 'Bad', type: 'nonexistent_type', config: {} },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toContain('Unknown widget type');
+
+    await app.close();
+  });
+
+  it('lists registered widget types', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+    const cookie = await authenticatedCookie(app);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/widgets/types',
+      headers: { cookie },
+    });
+    expect(res.statusCode).toBe(200);
+    const { types } = res.json();
+    expect(types).toContain('static_text');
+    expect(types).toContain('static_image');
+    expect(types).toContain('datetime');
+    expect(types).toContain('countdown');
+
+    await app.close();
+  });
+
+  it('POST /api/widgets/:id/preview-data runs provider fetch and returns data', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+    const cookie = await authenticatedCookie(app);
+
+    // Create a countdown widget targeting a known future date
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/widgets',
+      headers: { cookie },
+      payload: {
+        name: 'Countdown Widget',
+        type: 'countdown',
+        config: { targetDate: '2099-12-31T23:59:59Z', label: 'Far Future' },
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const widget = createRes.json();
+
+    // Preview the data
+    const previewRes = await app.inject({
+      method: 'POST',
+      url: `/api/widgets/${widget.id}/preview-data`,
+      headers: { cookie },
+    });
+    expect(previewRes.statusCode).toBe(200);
+    const { data } = previewRes.json();
+    expect(data.label).toBe('Far Future');
+    expect(data.isPast).toBe(false);
+    expect(data.remainingMs).toBeGreaterThan(0);
+    expect(data.days).toBeGreaterThan(0);
+    expect(data.targetDate).toBe('2099-12-31T23:59:59.000Z');
+
+    await app.close();
+  });
+
+  it('preview-data returns 404 for a non-existent widget', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+    const cookie = await authenticatedCookie(app);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/widgets/999/preview-data',
+      headers: { cookie },
+    });
+    expect(res.statusCode).toBe(404);
+
+    await app.close();
+  });
+
+  it('preview-data works for a static_text widget', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+    const cookie = await authenticatedCookie(app);
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/widgets',
+      headers: { cookie },
+      payload: {
+        name: 'Hello Widget',
+        type: 'static_text',
+        config: { text: 'Hello e-paper!' },
+      },
+    });
+    const widget = createRes.json();
+
+    const previewRes = await app.inject({
+      method: 'POST',
+      url: `/api/widgets/${widget.id}/preview-data`,
+      headers: { cookie },
+    });
+    expect(previewRes.statusCode).toBe(200);
+    expect(previewRes.json().data).toEqual({ text: 'Hello e-paper!' });
+
+    await app.close();
+  });
+
+  it('widget routes require authentication', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+
+    // No session cookie → 401
+    const res = await app.inject({ method: 'GET', url: '/api/widgets' });
+    expect(res.statusCode).toBe(401);
+
+    await app.close();
+  });
+});
