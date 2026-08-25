@@ -18,7 +18,7 @@ async function main(): Promise<void> {
   const renderServiceUrl = process.env.RENDER_SERVICE_URL ?? 'http://render:3000';
   const renderQueue = new RenderQueue({ fetcher: createHttpFetcher(renderServiceUrl) });
 
-  const internalRenderBaseUrl = `http://localhost:${config.internalPort}`;
+  const internalRenderBaseUrl = process.env.INTERNAL_RENDER_BASE_URL ?? `http://localhost:${config.internalPort}`;
 
   const adminApp = buildApp({ listener: 'admin', db, sessionSecret: config.sessionSecret, renderQueue, internalRenderBaseUrl });
   const imageApp = buildApp({

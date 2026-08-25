@@ -179,7 +179,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     void app.register(fastifyStatic, {
       root: guiRoot,
       prefix: '/',
-      decorateReply: false,
+      decorateReply: true,
       wildcard: false,
     });
 
@@ -213,7 +213,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     void app.register(fastifyStatic, {
       root: staticRoot,
       prefix: '/static/',
-      decorateReply: false,
+      decorateReply: true,
     });
 
     // Serve cached Immich image assets at /static/immich-cache/ so the
