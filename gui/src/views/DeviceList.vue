@@ -44,6 +44,12 @@ onMounted(fetchDevices);
         <button class="btn" @click="router.push('/devices/new')" data-testid="create-device-btn">
           + New Device
         </button>
+        <button class="btn btn-secondary" @click="router.push('/widgets')" data-testid="nav-widgets">
+          Widgets
+        </button>
+        <button class="btn btn-secondary" @click="router.push('/dashboards')" data-testid="nav-dashboards">
+          Dashboards
+        </button>
         <button class="btn btn-secondary" @click="handleLogout" data-testid="logout-btn">
           Logout
         </button>

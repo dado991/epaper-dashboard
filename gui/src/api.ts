@@ -117,3 +117,140 @@ export function deleteDevice(id: number) {
 export function regenerateApiKey(id: number) {
   return request<DeviceWithKey>('POST', `/api/devices/${id}/regenerate-key`);
 }
+
+export function assignDashboardToDevice(deviceId: number, dashboardId: number) {
+  return request<{ success: boolean; deviceId: number; dashboardId: number }>(
+    'POST',
+    `/api/devices/${deviceId}/assign-dashboard`,
+    { dashboardId },
+  );
+}
+
+// --- Widgets ---
+export interface Widget {
+  id: number;
+  name: string;
+  type: string;
+  config: string;
+  refreshIntervalSeconds: number;
+  lastFetchedAt: string | null;
+  lastDataJson: string | null;
+  lastFetchStatus: string | null;
+}
+
+export function listWidgets() {
+  return request<Widget[]>('GET', '/api/widgets');
+}
+
+export function getWidget(id: number) {
+  return request<Widget>('GET', `/api/widgets/${id}`);
+}
+
+export function createWidget(data: {
+  name: string;
+  type: string;
+  config: Record<string, unknown>;
+  refreshIntervalSeconds?: number;
+}) {
+  return request<Widget>('POST', '/api/widgets', data);
+}
+
+export function updateWidget(
+  id: number,
+  data: {
+    name?: string;
+    type?: string;
+    config?: Record<string, unknown>;
+    refreshIntervalSeconds?: number;
+  },
+) {
+  return request<Widget>('PATCH', `/api/widgets/${id}`, data);
+}
+
+export function deleteWidget(id: number) {
+  return request<void>('DELETE', `/api/widgets/${id}`);
+}
+
+export function previewWidgetData(id: number) {
+  return request<{ data: unknown }>('POST', `/api/widgets/${id}/preview-data`);
+}
+
+// --- Dashboards ---
+export interface DashboardWidget {
+  slotIndex: number;
+  widgetId: number;
+  widgetName?: string;
+  widgetType?: string;
+}
+
+export interface Dashboard {
+  id: number;
+  name: string;
+  layoutTemplate: string;
+  resolutionWidth: number;
+  resolutionHeight: number;
+  orientation: string;
+  colorMode: string;
+  widgets?: DashboardWidget[];
+}
+
+export interface LayoutTemplate {
+  label: string;
+  slotCount: number;
+  columns: number;
+  rows: number;
+  slots: { colStart: number; colEnd: number; rowStart: number; rowEnd: number }[];
+}
+
+export function getLayoutTemplates() {
+  return request<Record<string, LayoutTemplate>>('GET', '/api/layout-templates');
+}
+
+export function listDashboards() {
+  return request<Dashboard[]>('GET', '/api/dashboards');
+}
+
+export function getDashboard(id: number) {
+  return request<Dashboard>('GET', `/api/dashboards/${id}`);
+}
+
+export function createDashboard(data: {
+  name: string;
+  layoutTemplate: string;
+  resolutionWidth: number;
+  resolutionHeight: number;
+  orientation: string;
+  colorMode: string;
+}) {
+  return request<Dashboard>('POST', '/api/dashboards', data);
+}
+
+export function updateDashboard(
+  id: number,
+  data: {
+    name?: string;
+    layoutTemplate?: string;
+    resolutionWidth?: number;
+    resolutionHeight?: number;
+    orientation?: string;
+    colorMode?: string;
+  },
+) {
+  return request<Dashboard & { removedSlots?: number[] }>('PATCH', `/api/dashboards/${id}`, data);
+}
+
+export function deleteDashboard(id: number) {
+  return request<void>('DELETE', `/api/dashboards/${id}`);
+}
+
+export function getDashboardWidgets(dashboardId: number) {
+  return request<DashboardWidget[]>('GET', `/api/dashboards/${dashboardId}/widgets`);
+}
+
+export function assignWidgetToSlot(dashboardId: number, slotIndex: number, widgetId: number) {
+  return request<void>('PUT', `/api/dashboards/${dashboardId}/widgets/${slotIndex}`, { widgetId });
+}
+
+export function removeWidgetFromSlot(dashboardId: number, slotIndex: number) {
+  return request<void>('DELETE', `/api/dashboards/${dashboardId}/widgets/${slotIndex}`);
+}

@@ -1,0 +1,357 @@
+<script setup lang="ts">
+import { ref, computed, onMounted } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import {
+  getDashboard,
+  updateDashboard,
+  getLayoutTemplates,
+  getDashboardWidgets,
+  listWidgets,
+  assignWidgetToSlot,
+  removeWidgetFromSlot,
+  ApiError,
+  type Dashboard,
+  type DashboardWidget,
+  type Widget,
+  type LayoutTemplate,
+} from '../api';
+
+const route = useRoute();
+const router = useRouter();
+const dashboardId = Number(route.params.id);
+
+const dashboard = ref<Dashboard | null>(null);
+const templates = ref<Record<string, LayoutTemplate>>({});
+const slots = ref<(DashboardWidget | null)[]>([]);
+const allWidgets = ref<Widget[]>([]);
+const error = ref('');
+const loading = ref(true);
+const saving = ref(false);
+const previewUrl = ref('');
+const previewLoading = ref(false);
+
+// Edit form fields
+const name = ref('');
+const layoutTemplate = ref('');
+const resolutionWidth = ref(800);
+const resolutionHeight = ref(480);
+const orientation = ref('landscape');
+const colorMode = ref('monochrome');
+
+const currentTemplate = computed(() => templates.value[layoutTemplate.value]);
+const slotCount = computed(() => currentTemplate.value?.slotCount ?? 0);
+
+async function loadAll() {
+  try {
+    const [dash, tmpls, widgets, dashWidgets] = await Promise.all([
+      getDashboard(dashboardId),
+      getLayoutTemplates(),
+      listWidgets(),
+      getDashboardWidgets(dashboardId),
+    ]);
+
+    dashboard.value = dash;
+    templates.value = tmpls;
+    allWidgets.value = widgets;
+
+    name.value = dash.name;
+    layoutTemplate.value = dash.layoutTemplate;
+    resolutionWidth.value = dash.resolutionWidth;
+    resolutionHeight.value = dash.resolutionHeight;
+    orientation.value = dash.orientation;
+    colorMode.value = dash.colorMode;
+
+    rebuildSlots(dash.layoutTemplate, dashWidgets);
+  } catch {
+    error.value = 'Failed to load dashboard';
+  } finally {
+    loading.value = false;
+  }
+}
+
+function rebuildSlots(templateKey: string, dashWidgets: DashboardWidget[]) {
+  const tmpl = templates.value[templateKey];
+  if (!tmpl) return;
+  const arr: (DashboardWidget | null)[] = Array(tmpl.slotCount).fill(null);
+  for (const dw of dashWidgets) {
+    if (dw.slotIndex < tmpl.slotCount) {
+      arr[dw.slotIndex] = dw;
+    }
+  }
+  slots.value = arr;
+}
+
+async function handleSaveDetails() {
+  error.value = '';
+  saving.value = true;
+  try {
+    const result = await updateDashboard(dashboardId, {
+      name: name.value.trim(),
+      layoutTemplate: layoutTemplate.value,
+      resolutionWidth: resolutionWidth.value,
+      resolutionHeight: resolutionHeight.value,
+      orientation: orientation.value,
+      colorMode: colorMode.value,
+    });
+    // If layout changed, slots may have been removed
+    if (result.removedSlots && result.removedSlots.length > 0) {
+      // Reload widgets for slots
+      const dashWidgets = await getDashboardWidgets(dashboardId);
+      rebuildSlots(layoutTemplate.value, dashWidgets);
+    }
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      error.value = body?.error ?? `Failed to update dashboard (${err.status})`;
+    } else {
+      error.value = 'An unexpected error occurred';
+    }
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function handleAssignWidget(slotIndex: number, widgetId: number) {
+  error.value = '';
+  try {
+    await assignWidgetToSlot(dashboardId, slotIndex, widgetId);
+    const widget = allWidgets.value.find((w) => w.id === widgetId);
+    slots.value[slotIndex] = {
+      slotIndex,
+      widgetId,
+      widgetName: widget?.name,
+      widgetType: widget?.type,
+    };
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      error.value = body?.error ?? 'Failed to assign widget';
+    } else {
+      error.value = 'An unexpected error occurred';
+    }
+  }
+}
+
+async function handleRemoveWidget(slotIndex: number) {
+  error.value = '';
+  try {
+    await removeWidgetFromSlot(dashboardId, slotIndex);
+    slots.value[slotIndex] = null;
+  } catch {
+    error.value = 'Failed to remove widget from slot';
+  }
+}
+
+async function handlePreview() {
+  previewLoading.value = true;
+  previewUrl.value = '';
+  try {
+    // Use the render pipeline preview — fetch image from internal render
+    const res = await fetch(`/api/dashboards/${dashboardId}/preview`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      error.value = 'Preview failed — render may not be available';
+      return;
+    }
+    const blob = await res.blob();
+    previewUrl.value = URL.createObjectURL(blob);
+  } catch {
+    error.value = 'Preview failed';
+  } finally {
+    previewLoading.value = false;
+  }
+}
+
+function getWidgetLabel(dw: DashboardWidget) {
+  return dw.widgetName || `Widget #${dw.widgetId}`;
+}
+
+onMounted(loadAll);
+</script>
+
+<template>
+  <div class="container">
+    <div style="display: flex; justify-content: space-between; align-items: center">
+      <h1>Edit Dashboard</h1>
+      <button class="btn btn-secondary" @click="router.push('/dashboards')">Back to List</button>
+    </div>
+
+    <div v-if="loading">Loading...</div>
+
+    <template v-else>
+      <div v-if="error" class="error-msg">{{ error }}</div>
+
+      <!-- Dashboard properties form -->
+      <form @submit.prevent="handleSaveDetails" class="details-form">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="dash-name">Name</label>
+            <input id="dash-name" v-model="name" type="text" required data-testid="dashboard-name" />
+          </div>
+          <div class="form-group">
+            <label for="dash-layout">Layout</label>
+            <select id="dash-layout" v-model="layoutTemplate" data-testid="dashboard-layout">
+              <option v-for="(tmpl, key) in templates" :key="key" :value="key">
+                {{ tmpl.label }} ({{ tmpl.slotCount }} slots)
+              </option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="dash-width">Width</label>
+            <input id="dash-width" v-model.number="resolutionWidth" type="number" min="1" data-testid="dashboard-width" />
+          </div>
+          <div class="form-group">
+            <label for="dash-height">Height</label>
+            <input id="dash-height" v-model.number="resolutionHeight" type="number" min="1" data-testid="dashboard-height" />
+          </div>
+          <div class="form-group">
+            <label for="dash-orient">Orientation</label>
+            <select id="dash-orient" v-model="orientation" data-testid="dashboard-orientation">
+              <option value="landscape">Landscape</option>
+              <option value="portrait">Portrait</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="dash-cm">Color Mode</label>
+            <select id="dash-cm" v-model="colorMode" data-testid="dashboard-color-mode">
+              <option value="monochrome">Monochrome</option>
+              <option value="color">Color</option>
+            </select>
+          </div>
+        </div>
+
+        <button type="submit" class="btn" :disabled="saving" data-testid="dashboard-save">
+          {{ saving ? 'Saving...' : 'Save Properties' }}
+        </button>
+      </form>
+
+      <hr style="margin: 1.5rem 0" />
+
+      <!-- Slot assignment grid -->
+      <h2 style="font-size: 1.1rem; margin-bottom: 0.75rem">Widget Slots</h2>
+
+      <div class="slot-grid" data-testid="slot-grid">
+        <div
+          v-for="i in slotCount"
+          :key="i - 1"
+          class="slot-card"
+          :data-testid="`slot-${i - 1}`"
+        >
+          <div class="slot-header">Slot {{ i }}</div>
+          <div v-if="slots[i - 1]" class="slot-assigned">
+            <span class="slot-widget-name">{{ getWidgetLabel(slots[i - 1]!) }}</span>
+            <span class="slot-widget-type">({{ slots[i - 1]!.widgetType }})</span>
+            <button
+              class="btn btn-danger btn-sm"
+              @click="handleRemoveWidget(i - 1)"
+              :data-testid="`slot-${i - 1}-remove`"
+            >
+              Remove
+            </button>
+          </div>
+          <div v-else class="slot-empty">
+            <select
+              :data-testid="`slot-${i - 1}-select`"
+              @change="(e) => {
+                const val = Number((e.target as HTMLSelectElement).value);
+                if (val > 0) handleAssignWidget(i - 1, val);
+                (e.target as HTMLSelectElement).value = '';
+              }"
+            >
+              <option value="">Assign widget...</option>
+              <option v-for="w in allWidgets" :key="w.id" :value="w.id">
+                {{ w.name }} ({{ w.type }})
+              </option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <hr style="margin: 1.5rem 0" />
+
+      <!-- Preview -->
+      <div class="preview-section">
+        <button class="btn" @click="handlePreview" :disabled="previewLoading" data-testid="dashboard-preview-btn">
+          {{ previewLoading ? 'Rendering...' : 'Preview Dashboard' }}
+        </button>
+        <div v-if="previewUrl" class="preview-image" data-testid="dashboard-preview">
+          <img :src="previewUrl" alt="Dashboard preview" style="max-width: 100%; border: 1px solid #ccc; margin-top: 1rem" />
+        </div>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.details-form {
+  margin-bottom: 1rem;
+}
+
+.form-row {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.form-row .form-group {
+  flex: 1;
+  min-width: 140px;
+}
+
+.slot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 0.75rem;
+}
+
+.slot-card {
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 0.75rem;
+  background: #fff;
+}
+
+.slot-header {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+  font-size: 0.85rem;
+  color: #555;
+}
+
+.slot-assigned {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.slot-widget-name {
+  font-weight: 500;
+}
+
+.slot-widget-type {
+  color: #888;
+  font-size: 0.85rem;
+}
+
+.slot-empty select {
+  width: 100%;
+  padding: 0.4rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+}
+
+.btn-sm {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.8rem;
+}
+
+.preview-section {
+  margin-top: 0.5rem;
+}
+</style>

@@ -10,9 +10,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  */
 export default function globalSetup() {
   const dbPath = path.resolve(__dirname, '.test-db.sqlite');
-  try {
-    fs.unlinkSync(dbPath);
-  } catch {
-    // File doesn't exist, that's fine
+  for (const suffix of ['', '-wal', '-shm']) {
+    try {
+      fs.unlinkSync(dbPath + suffix);
+    } catch {
+      // File doesn't exist, that's fine
+    }
   }
 }

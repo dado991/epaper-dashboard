@@ -28,6 +28,36 @@ const router = createRouter({
       name: 'device-edit',
       component: () => import('./views/DeviceEdit.vue'),
     },
+    {
+      path: '/widgets',
+      name: 'widgets',
+      component: () => import('./views/WidgetList.vue'),
+    },
+    {
+      path: '/widgets/new',
+      name: 'widget-create',
+      component: () => import('./views/WidgetCreate.vue'),
+    },
+    {
+      path: '/widgets/:id/edit',
+      name: 'widget-edit',
+      component: () => import('./views/WidgetEdit.vue'),
+    },
+    {
+      path: '/dashboards',
+      name: 'dashboards',
+      component: () => import('./views/DashboardList.vue'),
+    },
+    {
+      path: '/dashboards/new',
+      name: 'dashboard-create',
+      component: () => import('./views/DashboardCreate.vue'),
+    },
+    {
+      path: '/dashboards/:id/edit',
+      name: 'dashboard-edit',
+      component: () => import('./views/DashboardEdit.vue'),
+    },
   ],
 });
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getDevice, updateDevice, regenerateApiKey, ApiError } from '../api';
+import { getDevice, updateDevice, regenerateApiKey, listDashboards, assignDashboardToDevice, ApiError, type Dashboard } from '../api';
 
 const route = useRoute();
 const router = useRouter();
@@ -18,6 +18,10 @@ const submitting = ref(false);
 const loading = ref(true);
 const newApiKey = ref('');
 const copied = ref(false);
+const compatibleDashboards = ref<Dashboard[]>([]);
+const selectedDashboardId = ref<number | ''>('');
+const assignError = ref('');
+const assignSuccess = ref(false);
 
 onMounted(async () => {
   try {
@@ -27,6 +31,16 @@ onMounted(async () => {
     resolutionHeight.value = device.resolutionHeight;
     orientation.value = device.orientation;
     colorMode.value = device.colorMode;
+
+    // Load compatible dashboards for assignment
+    const allDashboards = await listDashboards();
+    compatibleDashboards.value = allDashboards.filter(
+      (d) =>
+        d.resolutionWidth === device.resolutionWidth &&
+        d.resolutionHeight === device.resolutionHeight &&
+        d.orientation === device.orientation &&
+        d.colorMode === device.colorMode,
+    );
   } catch {
     error.value = 'Failed to load device';
   } finally {
@@ -69,6 +83,23 @@ async function handleRegenerateKey() {
       error.value = body?.error ?? 'Failed to regenerate API key';
     } else {
       error.value = 'An unexpected error occurred';
+    }
+  }
+}
+
+async function handleAssignDashboard() {
+  assignError.value = '';
+  assignSuccess.value = false;
+  if (!selectedDashboardId.value) return;
+  try {
+    await assignDashboardToDevice(deviceId, Number(selectedDashboardId.value));
+    assignSuccess.value = true;
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      assignError.value = body?.error ?? 'Failed to assign dashboard';
+    } else {
+      assignError.value = 'An unexpected error occurred';
     }
   }
 }
@@ -178,6 +209,38 @@ async function copyKey() {
           Regenerate API Key
         </button>
       </div>
+
+      <hr style="margin: 1.5rem 0" />
+
+      <div>
+        <h2 style="font-size: 1.1rem; margin-bottom: 0.5rem">Assign Dashboard</h2>
+        <p style="font-size: 0.9rem; color: #666; margin-bottom: 0.75rem">
+          Select a compatible dashboard to display on this device.
+        </p>
+        <div v-if="assignError" class="error-msg">{{ assignError }}</div>
+        <div v-if="assignSuccess" style="color: #27ae60; margin-bottom: 0.5rem; font-size: 0.9rem">
+          Dashboard assigned successfully.
+        </div>
+        <div v-if="compatibleDashboards.length === 0" style="color: #888; font-size: 0.9rem">
+          No compatible dashboards found. Create a dashboard with matching resolution, orientation, and color mode.
+        </div>
+        <div v-else class="assign-row">
+          <select v-model="selectedDashboardId" data-testid="assign-dashboard-select">
+            <option value="">Select a dashboard...</option>
+            <option v-for="d in compatibleDashboards" :key="d.id" :value="d.id">
+              {{ d.name }} ({{ d.layoutTemplate }})
+            </option>
+          </select>
+          <button
+            class="btn"
+            :disabled="!selectedDashboardId"
+            @click="handleAssignDashboard"
+            data-testid="assign-dashboard-btn"
+          >
+            Assign
+          </button>
+        </div>
+      </div>
     </template>
   </div>
 </template>
@@ -205,5 +268,19 @@ async function copyKey() {
   flex: 1;
   font-size: 0.85rem;
   word-break: break-all;
+}
+
+.assign-row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.assign-row select {
+  flex: 1;
+  padding: 0.5rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font-size: 1rem;
 }
 </style>

@@ -20,7 +20,7 @@ async function main(): Promise<void> {
 
   const internalRenderBaseUrl = `http://localhost:${config.internalPort}`;
 
-  const adminApp = buildApp({ listener: 'admin', db, sessionSecret: config.sessionSecret });
+  const adminApp = buildApp({ listener: 'admin', db, sessionSecret: config.sessionSecret, renderQueue, internalRenderBaseUrl });
   const imageApp = buildApp({
     listener: 'image',
     db,

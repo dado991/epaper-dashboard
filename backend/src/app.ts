@@ -118,6 +118,55 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     registerWidgetRoutes(app, options.db);
     registerDashboardRoutes(app, options.db);
 
+    // Preview endpoint for dashboards: triggers a render and returns the image.
+    // This requires the render queue and internal render base URL. If not available
+    // (e.g. no render container running), returns 503.
+    app.post<{ Params: { id: string } }>('/api/dashboards/:id/preview', async (request, reply) => {
+      const dashboardId = Number(request.params.id);
+      if (!Number.isFinite(dashboardId) || dashboardId <= 0) {
+        return reply.code(400).send({ error: 'Invalid dashboard ID' });
+      }
+
+      const dashboard = await options.db!.query.dashboards.findFirst({
+        where: (dashboards, { eq }) => eq(dashboards.id, dashboardId),
+      });
+      if (!dashboard) {
+        return reply.code(404).send({ error: 'Dashboard not found' });
+      }
+
+      if (!options.renderQueue || !options.internalRenderBaseUrl) {
+        return reply.code(503).send({ error: 'Render service not available' });
+      }
+
+      const renderUrl = `${options.internalRenderBaseUrl}/internal/render/${dashboardId}`;
+      try {
+        const { processAndCacheRender } = await import('./modules/render/pipeline.js');
+        const result = await Promise.race([
+          options.renderQueue.enqueue({
+            dashboardId,
+            url: renderUrl,
+            width: dashboard.resolutionWidth,
+            height: dashboard.resolutionHeight,
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Render timeout')), 30_000),
+          ),
+        ]);
+        const imageBuffer = await processAndCacheRender(
+          options.db!,
+          dashboardId,
+          result.screenshot,
+        );
+        if (imageBuffer) {
+          return reply.header('Content-Type', 'image/png').send(imageBuffer);
+        }
+        return reply.code(500).send({ error: 'Render processing failed' });
+      } catch (err) {
+        request.log.error(`Dashboard preview render failed: ${err}`);
+        return reply.code(503).send({ error: 'Render failed' });
+      }
+    });
+
     // Protected stub route used to exercise the auth hook end-to-end
     // (setup -> login -> access a protected route; no session -> 401).
     app.get('/api/me', async (request) => {
