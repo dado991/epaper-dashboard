@@ -325,6 +325,10 @@ After deploying a fresh stack (`docker compose up` on empty volumes), walk throu
 - [ ] Wait for the scheduler interval to elapse
 - [ ] Confirm widget data updates (check via the widget preview endpoint or re-fetch the dashboard image)
 
+## Disclaimer
+
+This is a personal hobby project, built entirely with AI-assisted tools. It is provided as-is, with no guarantees of stability, correctness, or ongoing maintenance. Use at your own risk.
+
 ## License
 
 Licensed under the [MIT License](LICENSE).
