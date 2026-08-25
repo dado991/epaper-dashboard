@@ -12,6 +12,14 @@ RUN npm run build --workspace=gui
 # --- Stage 2: Build the backend ---
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
+
+# Install build tools needed by native modules (better-sqlite3, argon2)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 \
+    make \
+    g++ \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY package.json package-lock.json* ./
 COPY tsconfig.base.json ./
 COPY backend/package.json backend/tsconfig.json backend/drizzle.config.ts ./backend/

@@ -79,19 +79,19 @@ export function applyFloydSteinbergDither(
       // Distribute error to neighboring pixels
       // Right: 7/16
       if (x + 1 < width) {
-        work[idx + 1] += error * (7 / 16);
+        work[idx + 1] = work[idx + 1]! + error * (7 / 16);
       }
       // Bottom-left: 3/16
       if (x - 1 >= 0 && y + 1 < height) {
-        work[(y + 1) * width + (x - 1)] += error * (3 / 16);
+        work[(y + 1) * width + (x - 1)] = work[(y + 1) * width + (x - 1)]! + error * (3 / 16);
       }
       // Bottom: 5/16
       if (y + 1 < height) {
-        work[(y + 1) * width + x] += error * (5 / 16);
+        work[(y + 1) * width + x] = work[(y + 1) * width + x]! + error * (5 / 16);
       }
       // Bottom-right: 1/16
       if (x + 1 < width && y + 1 < height) {
-        work[(y + 1) * width + (x + 1)] += error * (1 / 16);
+        work[(y + 1) * width + (x + 1)] = work[(y + 1) * width + (x + 1)]! + error * (1 / 16);
       }
     }
   }
