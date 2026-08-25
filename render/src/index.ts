@@ -3,7 +3,11 @@ import { loadConfig } from './config.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
-  const app = buildApp();
+  const app = buildApp({
+    browserManagerOptions: {
+      idleTimeoutMs: config.browserIdleTimeoutMs,
+    },
+  });
 
   await app.listen({ host: config.host, port: config.port });
 

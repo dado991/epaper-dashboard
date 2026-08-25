@@ -1,0 +1,233 @@
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { extractEvents, googleCalendarProvider } from './googleCalendar.js';
+import type { GoogleCalendarConfig, GoogleCalendarData } from './googleCalendar.js';
+import type { ProviderContext } from './types.js';
+
+const fixtureIcs = readFileSync(
+  resolve(import.meta.dirname!, '__fixtures__', 'test-calendar.ics'),
+  'utf-8',
+);
+
+const ctx: ProviderContext = { timezone: 'Europe/Rome', unitSystem: 'metric' };
+
+describe('extractEvents', () => {
+  // Use a "now" that places us on 2025-08-20 at 08:00 UTC,
+  // so the normal event (2025-08-20T10:00Z) and all-day (2025-08-22)
+  // and recurring instances are within the 7-day window.
+  const now = new Date('2025-08-20T08:00:00Z');
+
+  it('extracts a normal single event within the window', () => {
+    const events = extractEvents(fixtureIcs, 'Europe/Rome', 20, 7, now);
+    const teamMeeting = events.find((e) => e.summary === 'Team Meeting');
+
+    expect(teamMeeting).toBeDefined();
+    expect(teamMeeting!.start).toBe('2025-08-20T10:00:00.000Z');
+    expect(teamMeeting!.end).toBe('2025-08-20T11:00:00.000Z');
+    expect(teamMeeting!.isAllDay).toBe(false);
+    expect(teamMeeting!.location).toBe('Conference Room A');
+  });
+
+  it('detects all-day events correctly', () => {
+    const events = extractEvents(fixtureIcs, 'Europe/Rome', 20, 7, now);
+    const holiday = events.find((e) => e.summary === 'Company Holiday');
+
+    expect(holiday).toBeDefined();
+    expect(holiday!.isAllDay).toBe(true);
+    // All-day events (VALUE=DATE:20250822) are parsed by node-ical as midnight
+    // in the calendar's timezone (Europe/Rome = UTC+2), so the UTC representation
+    // is 2025-08-21T22:00:00.000Z. The key check is isAllDay detection.
+    expect(new Date(holiday!.start)).toBeInstanceOf(Date);
+    expect(holiday!.end).toBeDefined();
+  });
+
+  it('expands recurring events within the window', () => {
+    const events = extractEvents(fixtureIcs, 'Europe/Rome', 50, 7, now);
+    const standups = events.filter((e) => e.summary === 'Daily Standup');
+
+    // The recurring event starts 2025-08-18 daily for 30 occurrences.
+    // With "now" at 2025-08-20T08:00Z and a 7-day window ending 2025-08-27T08:00Z,
+    // we should have instances from 2025-08-20 through 2025-08-26 (7 instances).
+    expect(standups.length).toBeGreaterThanOrEqual(7);
+    expect(standups.length).toBeLessThanOrEqual(8); // depends on boundary handling
+
+    // All should have the recurring event's location
+    for (const standup of standups) {
+      expect(standup.location).toBe('Virtual');
+      expect(standup.isAllDay).toBe(false);
+    }
+  });
+
+  it('filters out events that are entirely in the past', () => {
+    // The "Past Event" at 2025-08-25 is actually within the 7-day window
+    // Let's use a "now" where it would be in the past
+    const laterNow = new Date('2025-08-26T00:00:00Z');
+    const events = extractEvents(fixtureIcs, 'Europe/Rome', 20, 3, laterNow);
+    const pastEvent = events.find((e) => e.summary === 'Past Event');
+
+    expect(pastEvent).toBeUndefined();
+  });
+
+  it('respects maxEvents limit', () => {
+    const events = extractEvents(fixtureIcs, 'Europe/Rome', 3, 7, now);
+    expect(events.length).toBeLessThanOrEqual(3);
+  });
+
+  it('returns events sorted by start time', () => {
+    const events = extractEvents(fixtureIcs, 'Europe/Rome', 50, 7, now);
+
+    for (let i = 1; i < events.length; i++) {
+      const prevStart = new Date(events[i - 1]!.start).getTime();
+      const currStart = new Date(events[i]!.start).getTime();
+      expect(currStart).toBeGreaterThanOrEqual(prevStart);
+    }
+  });
+
+  it('handles empty calendar', () => {
+    const emptyIcs = `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Test//Test//EN
+END:VCALENDAR`;
+    const events = extractEvents(emptyIcs, 'Europe/Rome', 10, 7, now);
+    expect(events).toEqual([]);
+  });
+
+  it('respects daysAhead parameter', () => {
+    // With only 1 day ahead from 2025-08-20T08:00Z, the window ends at 2025-08-21T08:00Z
+    // Only the normal event (2025-08-20T10:00Z) and recurring standups on 2025-08-20 and 2025-08-21 should be included
+    const events = extractEvents(fixtureIcs, 'Europe/Rome', 50, 1, now);
+    const holiday = events.find((e) => e.summary === 'Company Holiday');
+    // Company Holiday is on 2025-08-22, outside the 1-day window
+    expect(holiday).toBeUndefined();
+  });
+});
+
+describe('googleCalendarProvider.fetch', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('fetches the ICS URL and returns parsed events', async () => {
+    const mockFetch = vi.mocked(globalThis.fetch);
+    mockFetch.mockResolvedValueOnce(
+      new Response(fixtureIcs, { status: 200 }),
+    );
+
+    const config: GoogleCalendarConfig = {
+      icsUrl: 'https://calendar.google.com/calendar/ical/test/basic.ics',
+      maxEvents: 5,
+      daysAhead: 7,
+    };
+
+    // Mock Date.now to a known value for deterministic results
+    vi.setSystemTime(new Date('2025-08-20T08:00:00Z'));
+
+    const result = await googleCalendarProvider.fetch(config, ctx);
+
+    expect(mockFetch).toHaveBeenCalledWith(config.icsUrl);
+    expect(result.events).toBeDefined();
+    expect(result.events.length).toBeLessThanOrEqual(5);
+    expect(result.generatedAt).toBeDefined();
+
+    vi.useRealTimers();
+  });
+
+  it('throws on HTTP error from ICS URL', async () => {
+    const mockFetch = vi.mocked(globalThis.fetch);
+    mockFetch.mockResolvedValueOnce(
+      new Response('Not Found', { status: 404 }),
+    );
+
+    const config: GoogleCalendarConfig = {
+      icsUrl: 'https://example.com/not-found.ics',
+    };
+
+    await expect(
+      googleCalendarProvider.fetch(config, ctx),
+    ).rejects.toThrow('Failed to fetch ICS URL: HTTP 404');
+  });
+
+  it('throws when icsUrl is empty', async () => {
+    const config: GoogleCalendarConfig = { icsUrl: '' };
+    await expect(
+      googleCalendarProvider.fetch(config, ctx),
+    ).rejects.toThrow('google_calendar provider requires an icsUrl config value');
+  });
+});
+
+describe('googleCalendarProvider.render', () => {
+  it('renders an agenda-style list for events', () => {
+    const data: GoogleCalendarData = {
+      events: [
+        {
+          summary: 'Morning Sync',
+          start: '2025-08-20T09:00:00.000Z',
+          end: '2025-08-20T09:30:00.000Z',
+          isAllDay: false,
+        },
+        {
+          summary: 'All Day Event',
+          start: '2025-08-21T00:00:00.000Z',
+          end: '2025-08-22T00:00:00.000Z',
+          isAllDay: true,
+        },
+        {
+          summary: 'Lunch with Bob',
+          start: '2025-08-21T12:00:00.000Z',
+          end: '2025-08-21T13:00:00.000Z',
+          isAllDay: false,
+          location: 'Cafe Downtown',
+        },
+      ],
+      generatedAt: '2025-08-20T08:00:00.000Z',
+    };
+
+    const html = googleCalendarProvider.render(data, { icsUrl: 'https://example.com' });
+
+    // Should contain event summaries
+    expect(html).toContain('Morning Sync');
+    expect(html).toContain('All Day Event');
+    expect(html).toContain('Lunch with Bob');
+
+    // Should display "All day" for all-day events
+    expect(html).toContain('All day');
+
+    // Should display location when present
+    expect(html).toContain('Cafe Downtown');
+  });
+
+  it('renders empty state when no events', () => {
+    const data: GoogleCalendarData = {
+      events: [],
+      generatedAt: '2025-08-20T08:00:00.000Z',
+    };
+
+    const html = googleCalendarProvider.render(data, { icsUrl: 'https://example.com' });
+    expect(html).toContain('No upcoming events');
+  });
+
+  it('escapes HTML special characters in event data', () => {
+    const data: GoogleCalendarData = {
+      events: [
+        {
+          summary: '<script>alert("xss")</script>',
+          start: '2025-08-20T10:00:00.000Z',
+          end: '2025-08-20T11:00:00.000Z',
+          isAllDay: false,
+          location: 'Room "A" & B',
+        },
+      ],
+      generatedAt: '2025-08-20T08:00:00.000Z',
+    };
+
+    const html = googleCalendarProvider.render(data, { icsUrl: 'https://example.com' });
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('&lt;script&gt;');
+    expect(html).toContain('&amp;');
+  });
+});

@@ -1,0 +1,146 @@
+{
+  "type": "Feature",
+  "geometry": {
+    "type": "Point",
+    "coordinates": [11.25, 43.77, 50]
+  },
+  "properties": {
+    "meta": {
+      "updated_at": "2025-07-15T06:00:00Z",
+      "units": {
+        "air_temperature": "celsius",
+        "wind_speed": "m/s",
+        "relative_humidity": "%",
+        "wind_from_direction": "degrees"
+      }
+    },
+    "timeseries": [
+      {
+        "time": "2025-07-15T12:00:00Z",
+        "data": {
+          "instant": {
+            "details": {
+              "air_temperature": 18.5,
+              "wind_speed": 4.2,
+              "wind_from_direction": 225,
+              "relative_humidity": 62
+            }
+          },
+          "next_1_hours": {
+            "summary": { "symbol_code": "partlycloudy_day" },
+            "details": { "precipitation_amount": 0.0 }
+          },
+          "next_6_hours": {
+            "summary": { "symbol_code": "partlycloudy_day" },
+            "details": { "precipitation_amount": 0.0 }
+          }
+        }
+      },
+      {
+        "time": "2025-07-15T18:00:00Z",
+        "data": {
+          "instant": {
+            "details": {
+              "air_temperature": 15.2,
+              "wind_speed": 3.0,
+              "wind_from_direction": 200,
+              "relative_humidity": 70
+            }
+          },
+          "next_1_hours": {
+            "summary": { "symbol_code": "clearsky_night" },
+            "details": { "precipitation_amount": 0.0 }
+          },
+          "next_6_hours": {
+            "summary": { "symbol_code": "fair_night" },
+            "details": { "precipitation_amount": 0.0 }
+          }
+        }
+      },
+      {
+        "time": "2025-07-16T06:00:00Z",
+        "data": {
+          "instant": {
+            "details": {
+              "air_temperature": 12.0,
+              "wind_speed": 2.0,
+              "wind_from_direction": 180,
+              "relative_humidity": 80
+            }
+          },
+          "next_1_hours": {
+            "summary": { "symbol_code": "rain_day" },
+            "details": { "precipitation_amount": 1.5 }
+          },
+          "next_6_hours": {
+            "summary": { "symbol_code": "rain_day" },
+            "details": { "precipitation_amount": 4.0 }
+          }
+        }
+      },
+      {
+        "time": "2025-07-16T12:00:00Z",
+        "data": {
+          "instant": {
+            "details": {
+              "air_temperature": 20.0,
+              "wind_speed": 5.5,
+              "wind_from_direction": 270,
+              "relative_humidity": 55
+            }
+          },
+          "next_1_hours": {
+            "summary": { "symbol_code": "heavyrain_day" },
+            "details": { "precipitation_amount": 3.0 }
+          },
+          "next_6_hours": {
+            "summary": { "symbol_code": "heavyrain_day" },
+            "details": { "precipitation_amount": 8.0 }
+          }
+        }
+      },
+      {
+        "time": "2025-07-17T06:00:00Z",
+        "data": {
+          "instant": {
+            "details": {
+              "air_temperature": 14.0,
+              "wind_speed": 3.8,
+              "wind_from_direction": 300,
+              "relative_humidity": 60
+            }
+          },
+          "next_1_hours": {
+            "summary": { "symbol_code": "cloudy" },
+            "details": { "precipitation_amount": 0.0 }
+          },
+          "next_6_hours": {
+            "summary": { "symbol_code": "cloudy" },
+            "details": { "precipitation_amount": 0.0 }
+          }
+        }
+      },
+      {
+        "time": "2025-07-17T12:00:00Z",
+        "data": {
+          "instant": {
+            "details": {
+              "air_temperature": 22.0,
+              "wind_speed": 2.5,
+              "wind_from_direction": 150,
+              "relative_humidity": 50
+            }
+          },
+          "next_1_hours": {
+            "summary": { "symbol_code": "fair_day" },
+            "details": { "precipitation_amount": 0.0 }
+          },
+          "next_6_hours": {
+            "summary": { "symbol_code": "clearsky_day" },
+            "details": { "precipitation_amount": 0.0 }
+          }
+        }
+      }
+    ]
+  }
+}

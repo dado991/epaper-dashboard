@@ -20,6 +20,11 @@ export interface AppConfig {
    * via the `SESSION_SECRET` env var.
    */
   sessionSecret: string;
+  /**
+   * Directory for caching Immich image assets locally. The render service
+   * serves images from here so it never needs network access.
+   */
+  immichCacheDir: string;
 }
 
 function parsePort(value: string | undefined, fallback: number): number {
@@ -40,5 +45,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     dbPath: env.DB_PATH ?? './data/db.sqlite',
     sessionSecret:
       env.SESSION_SECRET ?? 'dev-only-insecure-session-secret-change-me-32chars',
+    immichCacheDir: env.IMMICH_CACHE_DIR ?? './data/immich-cache',
   };
 }

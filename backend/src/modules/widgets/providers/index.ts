@@ -3,6 +3,9 @@ import { staticTextProvider } from './staticText.js';
 import { staticImageProvider } from './staticImage.js';
 import { datetimeProvider } from './datetime.js';
 import { countdownProvider } from './countdown.js';
+import { googleCalendarProvider } from './googleCalendar.js';
+import { weatherProvider } from './weather.js';
+import { immichProvider } from './immich.js';
 
 export type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
 
@@ -25,6 +28,13 @@ register(staticTextProvider);
 register(staticImageProvider);
 register(datetimeProvider);
 register(countdownProvider);
+
+// Register network-backed providers
+register(googleCalendarProvider);
+register(weatherProvider);
+
+// Register external data providers
+register(immichProvider);
 
 /**
  * Returns the provider for a given widget type, or undefined if no

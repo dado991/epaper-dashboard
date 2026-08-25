@@ -1,0 +1,54 @@
+{
+  "cod": "200",
+  "message": 0,
+  "cnt": 6,
+  "list": [
+    {
+      "dt": 1700006400,
+      "main": { "temp": 20.1, "feels_like": 19.5, "humidity": 60 },
+      "weather": [{ "id": 500, "main": "Rain", "description": "light rain" }],
+      "wind": { "speed": 2.5, "deg": 180 },
+      "dt_txt": "2025-07-15 12:00:00"
+    },
+    {
+      "dt": 1700017200,
+      "main": { "temp": 18.3, "feels_like": 17.8, "humidity": 70 },
+      "weather": [{ "id": 500, "main": "Rain", "description": "light rain" }],
+      "wind": { "speed": 3.0, "deg": 190 },
+      "dt_txt": "2025-07-15 15:00:00"
+    },
+    {
+      "dt": 1700092800,
+      "main": { "temp": 24.0, "feels_like": 23.5, "humidity": 45 },
+      "weather": [{ "id": 800, "main": "Clear", "description": "clear sky" }],
+      "wind": { "speed": 1.8, "deg": 150 },
+      "dt_txt": "2025-07-16 12:00:00"
+    },
+    {
+      "dt": 1700103600,
+      "main": { "temp": 22.0, "feels_like": 21.2, "humidity": 50 },
+      "weather": [{ "id": 801, "main": "Clouds", "description": "few clouds" }],
+      "wind": { "speed": 2.0, "deg": 160 },
+      "dt_txt": "2025-07-16 15:00:00"
+    },
+    {
+      "dt": 1700179200,
+      "main": { "temp": 19.5, "feels_like": 18.8, "humidity": 65 },
+      "weather": [{ "id": 601, "main": "Snow", "description": "snow" }],
+      "wind": { "speed": 4.0, "deg": 300 },
+      "dt_txt": "2025-07-17 12:00:00"
+    },
+    {
+      "dt": 1700190000,
+      "main": { "temp": 17.0, "feels_like": 16.0, "humidity": 75 },
+      "weather": [{ "id": 601, "main": "Snow", "description": "snow" }],
+      "wind": { "speed": 5.0, "deg": 310 },
+      "dt_txt": "2025-07-17 15:00:00"
+    }
+  ],
+  "city": {
+    "id": 3165523,
+    "name": "Florence",
+    "coord": { "lat": 43.77, "lon": 11.25 }
+  }
+}

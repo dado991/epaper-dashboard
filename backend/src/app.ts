@@ -38,6 +38,12 @@ export interface BuildAppOptions {
    * `../static` relative to this file (the build output).
    */
   staticRoot?: string;
+  /**
+   * Directory for cached Immich image assets. Used by the internal listener
+   * to serve images downloaded by the Immich provider. Falls back to
+   * IMMICH_CACHE_DIR env var or './data/immich-cache'.
+   */
+  immichCacheDir?: string;
 }
 
 /**
@@ -108,6 +114,15 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     void app.register(fastifyStatic, {
       root: staticRoot,
       prefix: '/static/',
+      decorateReply: false,
+    });
+
+    // Serve cached Immich image assets at /static/immich-cache/ so the
+    // render step can reference them without network access (Requirement 10.2)
+    const immichCacheDir = options.immichCacheDir ?? (process.env.IMMICH_CACHE_DIR || './data/immich-cache');
+    void app.register(fastifyStatic, {
+      root: path.resolve(immichCacheDir),
+      prefix: '/static/immich-cache/',
       decorateReply: false,
     });
 
