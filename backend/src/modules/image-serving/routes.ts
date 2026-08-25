@@ -17,6 +17,7 @@ import * as schema from '../../db/schema.js';
 import { findDeviceByApiKey } from '../devices/service.js';
 import type { RenderQueue } from '../render/renderQueue.js';
 import { processAndCacheRender } from '../render/pipeline.js';
+import { resolveDashboardForDevice } from '../scheduler/scheduleResolution.js';
 
 /** Uniform 401 response body — identical regardless of failure reason (Req 1.4). */
 const UNAUTHORIZED_RESPONSE = { error: 'Unauthorized' };
@@ -58,10 +59,14 @@ export function registerImageServingRoutes(app: FastifyInstance, options: ImageS
       return reply.status(401).send(UNAUTHORIZED_RESPONSE);
     }
 
-    // Resolve which dashboard to serve. In v1 (Task 10) we use
-    // activeDashboardId directly. Task 11 replaces this with schedule-based
-    // resolution.
-    const dashboardId = device.activeDashboardId;
+    // Resolve which dashboard to serve via schedule-based resolution
+    // (Requirement 7.2-7.4). Queries active schedules for the device,
+    // falls back to activeDashboardId if no schedule matches.
+    const dashboardId = await resolveDashboardForDevice(
+      db,
+      device.id,
+      device.activeDashboardId,
+    );
 
     if (!dashboardId) {
       // Device has no assigned dashboard — nothing to serve

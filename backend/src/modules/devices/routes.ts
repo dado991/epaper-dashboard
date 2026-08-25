@@ -1,5 +1,7 @@
 import type { FastifyInstance } from 'fastify';
+import { eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
+import * as schema from '../../db/schema.js';
 import {
   createDevice,
   deleteDevice,
@@ -8,6 +10,7 @@ import {
   regenerateApiKey,
   updateDevice,
 } from './service.js';
+import { assignDashboardToDevice } from '../scheduler/scheduleResolution.js';
 
 const ORIENTATIONS = new Set(['landscape', 'portrait']);
 const COLOR_MODES = new Set(['monochrome', 'color']);
@@ -165,6 +168,53 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
       }
 
       return result;
+    },
+  );
+
+  // Assign a dashboard to a device (Requirement 7.1).
+  // Creates/updates a single always-active Schedule row and sets activeDashboardId.
+  app.post<{ Params: IdParams; Body: { dashboardId?: unknown } }>(
+    '/api/devices/:id/assign-dashboard',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(400).send({ error: 'Invalid device id' });
+      }
+
+      const { dashboardId } = request.body ?? {};
+      if (typeof dashboardId !== 'number' || !Number.isInteger(dashboardId) || dashboardId <= 0) {
+        return reply.code(400).send({ error: 'dashboardId must be a positive integer' });
+      }
+
+      // Verify device exists
+      const device = await getDevice(db, id);
+      if (!device) {
+        return reply.code(404).send({ error: 'Device not found' });
+      }
+
+      // Verify dashboard exists
+      const dashboard = await db.query.dashboards.findFirst({
+        where: eq(schema.dashboards.id, dashboardId),
+      });
+      if (!dashboard) {
+        return reply.code(404).send({ error: 'Dashboard not found' });
+      }
+
+      // Check compatibility (Requirement 11.2): resolution, orientation, colorMode must match
+      if (
+        device.resolutionWidth !== dashboard.resolutionWidth ||
+        device.resolutionHeight !== dashboard.resolutionHeight ||
+        device.orientation !== dashboard.orientation ||
+        device.colorMode !== dashboard.colorMode
+      ) {
+        return reply.code(400).send({
+          error: 'Dashboard is not compatible with this device (resolution, orientation, or colorMode mismatch)',
+        });
+      }
+
+      await assignDashboardToDevice(db, id, dashboardId);
+
+      return { success: true, deviceId: id, dashboardId };
     },
   );
 }

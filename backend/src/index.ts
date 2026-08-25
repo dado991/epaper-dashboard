@@ -3,6 +3,7 @@ import { loadConfig } from './config.js';
 import { createDb } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
 import { RenderQueue, createHttpFetcher } from './modules/render/renderQueue.js';
+import { WidgetScheduler } from './modules/scheduler/widgetScheduler.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -34,7 +35,23 @@ async function main(): Promise<void> {
     internalApp.listen({ host: config.host, port: config.internalPort }),
   ]);
 
+  // Start the widget fetch scheduler (Requirements 4.1-4.5)
+  const schedulerIntervalMs = Number(process.env.SCHEDULER_INTERVAL_MS) || 60_000;
+  const scheduler = new WidgetScheduler({
+    db,
+    renderQueue,
+    internalRenderBaseUrl,
+    intervalMs: schedulerIntervalMs,
+    logger: {
+      info: (msg, ...args) => console.log(`[scheduler] ${msg}`, ...args),
+      error: (msg, ...args) => console.error(`[scheduler] ${msg}`, ...args),
+      warn: (msg, ...args) => console.warn(`[scheduler] ${msg}`, ...args),
+    },
+  });
+  scheduler.start();
+
   const shutdown = async (): Promise<void> => {
+    scheduler.stop();
     await Promise.all([adminApp.close(), imageApp.close(), internalApp.close()]);
     process.exit(0);
   };
