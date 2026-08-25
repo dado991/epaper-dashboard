@@ -10,6 +10,9 @@ services:
       ADMIN_PORT: 8080
       IMAGE_PORT: 8081
       DB_PATH: ${DB_PATH:-/data/db.sqlite}
+      # Signs the admin session cookie. MUST be overridden in production (see
+      # .env.example); falls back to an insecure dev-only default otherwise.
+      SESSION_SECRET: ${SESSION_SECRET:-dev-only-insecure-session-secret-change-me-32chars}
     ports:
       - '${ADMIN_HOST_PORT:-8080}:8080'
       - '${IMAGE_HOST_PORT:-8081}:8081'

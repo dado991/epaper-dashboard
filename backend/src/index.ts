@@ -1,5 +1,6 @@
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
+import { createDb } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
 
 async function main(): Promise<void> {
@@ -9,7 +10,9 @@ async function main(): Promise<void> {
   // Idempotent: already-applied migrations are skipped via drizzle's journal.
   runMigrations(config.dbPath);
 
-  const adminApp = buildApp({ listener: 'admin' });
+  const { db } = createDb(config.dbPath);
+
+  const adminApp = buildApp({ listener: 'admin', db, sessionSecret: config.sessionSecret });
   const imageApp = buildApp({ listener: 'image' });
 
   await Promise.all([

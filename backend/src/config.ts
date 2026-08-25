@@ -11,6 +11,13 @@ export interface AppConfig {
   imagePort: number;
   /** Path to the SQLite database file. Mounted as a named volume in docker-compose. */
   dbPath: string;
+  /**
+   * Secret used to sign the admin session cookie (`@fastify/session`). Must
+   * be at least 32 characters. Defaults to a fixed dev-only value so local
+   * dev/tests work out of the box; production deployments MUST override this
+   * via the `SESSION_SECRET` env var.
+   */
+  sessionSecret: string;
 }
 
 function parsePort(value: string | undefined, fallback: number): number {
@@ -28,5 +35,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     adminPort: parsePort(env.ADMIN_PORT, 8080),
     imagePort: parsePort(env.IMAGE_PORT, 8081),
     dbPath: env.DB_PATH ?? './data/db.sqlite',
+    sessionSecret:
+      env.SESSION_SECRET ?? 'dev-only-insecure-session-secret-change-me-32chars',
   };
 }
