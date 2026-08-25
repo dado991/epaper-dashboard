@@ -8,10 +8,12 @@ coverage
 **/coverage
 .git
 .kiro
-gui
 render/.cache
 *.sqlite
 *.sqlite3
 .env
 .env.*
 !.env.example
+gui/node_modules
+gui/test-results
+gui/e2e

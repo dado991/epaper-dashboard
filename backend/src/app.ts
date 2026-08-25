@@ -175,7 +175,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
     // Serve the Vue SPA static assets from gui/dist.
     // The wildcard fallback to index.html enables client-side routing.
-    const guiRoot = options.guiRoot ?? path.join(__dirname, '..', '..', 'gui', 'dist');
+    const guiRoot = options.guiRoot ?? path.join(__dirname, '..', 'gui', 'dist');
     void app.register(fastifyStatic, {
       root: guiRoot,
       prefix: '/',

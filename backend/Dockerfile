@@ -1,5 +1,15 @@
 # syntax=docker/dockerfile:1
 
+# --- Stage 1: Build the Vue GUI ---
+FROM node:22-bookworm-slim AS gui-build
+WORKDIR /app
+COPY package.json package-lock.json* ./
+COPY gui/package.json ./gui/
+RUN npm install --workspace=gui --include-workspace-root
+COPY gui/ ./gui/
+RUN npm run build --workspace=gui
+
+# --- Stage 2: Build the backend ---
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json* ./
@@ -10,12 +20,24 @@ COPY backend/drizzle ./backend/drizzle
 RUN npm install --workspace=backend --include-workspace-root
 RUN npm run build --workspace=backend
 
+# --- Stage 3: Runtime ---
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
+
+# Backend compiled output
 COPY --from=build /app/backend/dist ./dist
 COPY --from=build /app/backend/drizzle ./drizzle
 COPY --from=build /app/backend/package.json ./package.json
 COPY --from=build /app/node_modules ./node_modules
-EXPOSE 8080 8081
+
+# GUI static assets (served by the backend's admin listener)
+COPY --from=gui-build /app/gui/dist ./gui/dist
+
+# Static assets for the internal render-target (fonts, icons).
+# Create the directory even if empty — it's populated at build time when
+# font/icon assets are added to the project.
+RUN mkdir -p ./static
+
+EXPOSE 8080 8081 8082
 CMD ["node", "dist/index.js"]
