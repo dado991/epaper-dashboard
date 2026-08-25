@@ -1,0 +1,15 @@
+node_modules
+dist
+build
+out
+coverage
+playwright-report
+test-results
+gui/dist
+render/.cache
+*.sqlite
+*.sqlite3
+
+# Pre-existing docs/spec files outside this task's scope
+.kiro/
+README.md

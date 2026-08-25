@@ -1,0 +1,17 @@
+node_modules
+**/node_modules
+dist
+**/dist
+build
+**/build
+coverage
+**/coverage
+.git
+.kiro
+gui
+render/.cache
+*.sqlite
+*.sqlite3
+.env
+.env.*
+!.env.example

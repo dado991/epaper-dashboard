@@ -1,0 +1,33 @@
+{
+  "name": "epaper-dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hosted dashboard image generator/server for e-paper IoT displays.",
+  "type": "module",
+  "workspaces": [
+    "backend",
+    "render",
+    "gui",
+    "tests/integration"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=backend && npm run build --workspace=render",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "npm run test --workspace=backend && npm run test --workspace=render",
+    "test:integration": "npm run test --workspace=tests/integration"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.9.1",
+    "eslint-config-prettier": "10.1.8",
+    "prettier": "3.9.6",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.68.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

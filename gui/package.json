@@ -1,0 +1,10 @@
+{
+  "name": "@epaper-dashboard/gui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "echo \"gui scaffold placeholder - Vue 3 + Vite app implemented in a later task\"",
+    "build": "echo \"gui scaffold placeholder - Vue 3 + Vite app implemented in a later task\""
+  }
+}

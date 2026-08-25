@@ -1,0 +1,60 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      HOST: 0.0.0.0
+      # Internal listener ports are fixed to match the Dockerfile's EXPOSE; only
+      # the host-side published ports are configurable below.
+      ADMIN_PORT: 8080
+      IMAGE_PORT: 8081
+    ports:
+      - '${ADMIN_HOST_PORT:-8080}:8080'
+      - '${IMAGE_HOST_PORT:-8081}:8081'
+    networks:
+      - internal-net
+      - external-net
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8080/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  render:
+    build:
+      context: .
+      dockerfile: render/Dockerfile
+    environment:
+      HOST: 0.0.0.0
+      RENDER_PORT: ${RENDER_PORT:-9090}
+    networks:
+      - internal-net
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:9090/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+networks:
+  # backend <-> render only, no internet route. The render container is attached
+  # only here, per Requirement 10.1.
+  internal-net:
+    internal: true
+  # backend-only, used for outbound calls to Google Calendar/Immich/weather and
+  # for the reverse proxy to reach the admin port (Requirement 10.2).
+  external-net: {}
