@@ -7,7 +7,9 @@ import fastifyStatic from '@fastify/static';
 import type { DbClient } from './db/client.js';
 import { registerDashboardRoutes } from './modules/dashboards/routes.js';
 import { registerDeviceRoutes } from './modules/devices/routes.js';
+import { registerImageServingRoutes } from './modules/image-serving/routes.js';
 import { registerRenderRoutes } from './modules/render/routes.js';
+import type { RenderQueue } from './modules/render/renderQueue.js';
 import { requireAuth } from './modules/settings/authHook.js';
 import { registerSettingsRoutes } from './modules/settings/routes.js';
 import { registerWidgetRoutes } from './modules/widgets/routes.js';
@@ -26,8 +28,7 @@ export interface BuildAppOptions {
   listener: ListenerKind;
   logger?: boolean;
   /**
-   * Shared Drizzle DB client. Required for the admin and internal listeners.
-   * The image listener will need it starting with Task 10.
+   * Shared Drizzle DB client. Required for all listeners.
    */
   db?: DbClient;
   /** Secret for signing the admin session cookie. Required for the admin listener. */
@@ -44,6 +45,21 @@ export interface BuildAppOptions {
    * IMMICH_CACHE_DIR env var or './data/immich-cache'.
    */
   immichCacheDir?: string;
+  /**
+   * The render queue instance for on-demand renders. Used by the image listener
+   * to trigger a render when no cached image exists (Requirement 6.2).
+   */
+  renderQueue?: RenderQueue;
+  /**
+   * Base URL for the internal render-target endpoint (e.g. 'http://localhost:8082').
+   * Used by the image listener to construct the URL passed to the render container.
+   */
+  internalRenderBaseUrl?: string;
+  /**
+   * Timeout in milliseconds for on-demand renders triggered by the image endpoint.
+   * Defaults to 30000 (30 seconds).
+   */
+  renderTimeoutMs?: number;
 }
 
 /**
@@ -101,6 +117,19 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     // (setup -> login -> access a protected route; no session -> 401).
     app.get('/api/me', async (request) => {
       return { username: request.session.get('username') };
+    });
+  }
+
+  if (options.listener === 'image') {
+    if (!options.db) {
+      throw new Error('buildApp: db is required for the image listener');
+    }
+
+    registerImageServingRoutes(app, {
+      db: options.db,
+      renderQueue: options.renderQueue,
+      internalRenderBaseUrl: options.internalRenderBaseUrl,
+      renderTimeoutMs: options.renderTimeoutMs,
     });
   }
 

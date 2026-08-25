@@ -25,7 +25,9 @@ describe('buildApp', () => {
   });
 
   it('exposes GET /health on the image listener', async () => {
-    const app = buildApp({ listener: 'image', logger: false });
+    const { db, cleanup: dbCleanup } = createTestDb();
+    cleanup = dbCleanup;
+    const app = buildApp({ listener: 'image', logger: false, db });
     const response = await app.inject({ method: 'GET', url: '/health' });
 
     expect(response.statusCode).toBe(200);

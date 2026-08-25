@@ -214,7 +214,8 @@ describe('Internal render endpoint: GET /internal/render/:dashboardId', () => {
   });
 
   it('is NOT available on the image listener', async () => {
-    const imageApp = buildApp({ listener: 'image', logger: false });
+    const { db: imgDb, cleanup: c2 } = createTestDb();
+    const imageApp = buildApp({ listener: 'image', logger: false, db: imgDb });
 
     const response = await imageApp.inject({
       method: 'GET',
@@ -222,5 +223,7 @@ describe('Internal render endpoint: GET /internal/render/:dashboardId', () => {
     });
 
     expect(response.statusCode).toBe(404);
+    await imageApp.close();
+    c2();
   });
 });
