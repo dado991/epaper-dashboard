@@ -1,8 +1,13 @@
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
+import { runMigrations } from './db/migrate.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
+
+  // Apply pending migrations before serving any traffic (Requirement 12.1).
+  // Idempotent: already-applied migrations are skipped via drizzle's journal.
+  runMigrations(config.dbPath);
 
   const adminApp = buildApp({ listener: 'admin' });
   const imageApp = buildApp({ listener: 'image' });

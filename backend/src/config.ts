@@ -9,6 +9,8 @@ export interface AppConfig {
   adminPort: number;
   /** LAN-only device image-serving port. Never expose this through the reverse proxy. */
   imagePort: number;
+  /** Path to the SQLite database file. Mounted as a named volume in docker-compose. */
+  dbPath: string;
 }
 
 function parsePort(value: string | undefined, fallback: number): number {
@@ -25,5 +27,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     host: env.HOST ?? '0.0.0.0',
     adminPort: parsePort(env.ADMIN_PORT, 8080),
     imagePort: parsePort(env.IMAGE_PORT, 8081),
+    dbPath: env.DB_PATH ?? './data/db.sqlite',
   };
 }

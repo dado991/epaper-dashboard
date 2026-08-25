@@ -1,0 +1,113 @@
+import { sql } from 'drizzle-orm';
+import { blob, check, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+
+/**
+ * Drizzle ORM schema (SQLite via better-sqlite3).
+ *
+ * Field lists mirror the design document's "Data Models" section exactly
+ * (see .kiro/specs/epaper-dashboard/design.md). `dashboards.id` is referenced
+ * by `devices.activeDashboardId` below via a lazy callback to avoid a
+ * declaration-order cycle between the two tables.
+ */
+
+export const dashboards = sqliteTable('dashboards', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull(),
+  // 'single' | '2x1' | '1x3' | '2x2' | '1large2small' | ...
+  layoutTemplate: text('layout_template').notNull(),
+  resolutionWidth: integer('resolution_width').notNull(),
+  resolutionHeight: integer('resolution_height').notNull(),
+  // 'landscape' | 'portrait'
+  orientation: text('orientation').notNull(),
+  // 'monochrome' | 'color'
+  colorMode: text('color_mode').notNull(),
+});
+
+export const devices = sqliteTable('devices', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull(),
+  apiKeyHash: text('api_key_hash').notNull().unique(),
+  resolutionWidth: integer('resolution_width').notNull(),
+  resolutionHeight: integer('resolution_height').notNull(),
+  orientation: text('orientation').notNull(),
+  colorMode: text('color_mode').notNull(),
+  activeDashboardId: integer('active_dashboard_id').references(() => dashboards.id),
+  createdAt: text('created_at')
+    .notNull()
+    .default(sql`(CURRENT_TIMESTAMP)`),
+});
+
+export const widgets = sqliteTable('widgets', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull(),
+  // provider registry key, e.g. 'static_text' | 'google_calendar' | ...
+  type: text('type').notNull(),
+  // JSON
+  config: text('config').notNull(),
+  // seconds; default 3h per design doc
+  refreshIntervalSeconds: integer('refresh_interval_seconds').notNull().default(10800),
+  lastFetchedAt: text('last_fetched_at'),
+  // JSON, cached last-good data
+  lastDataJson: text('last_data_json'),
+  // 'ok' | 'error' | 'pending'
+  lastFetchStatus: text('last_fetch_status'),
+});
+
+export const dashboardWidgets = sqliteTable(
+  'dashboard_widgets',
+  {
+    dashboardId: integer('dashboard_id')
+      .notNull()
+      .references(() => dashboards.id),
+    widgetId: integer('widget_id')
+      .notNull()
+      .references(() => widgets.id),
+    slotIndex: integer('slot_index').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.dashboardId, table.slotIndex] })],
+);
+
+export const schedules = sqliteTable('schedules', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  deviceId: integer('device_id')
+    .notNull()
+    .references(() => devices.id),
+  dashboardId: integer('dashboard_id')
+    .notNull()
+    .references(() => dashboards.id),
+  // JSON array, null = every day (v1 default)
+  daysOfWeek: text('days_of_week'),
+  // 'HH:MM', null = start of day (v1 default)
+  startTime: text('start_time'),
+  // 'HH:MM', null = end of day (v1 default)
+  endTime: text('end_time'),
+  priority: integer('priority').notNull().default(0),
+  // boolean (0/1)
+  isActive: integer('is_active').notNull().default(1),
+});
+
+export const renderCache = sqliteTable('render_cache', {
+  dashboardId: integer('dashboard_id')
+    .primaryKey()
+    .references(() => dashboards.id),
+  imageData: blob('image_data', { mode: 'buffer' }).notNull(),
+  dataHash: text('data_hash').notNull(),
+  generatedAt: text('generated_at').notNull(),
+});
+
+export const settings = sqliteTable(
+  'settings',
+  {
+    // single row; the CHECK constraint below forces id to always be 1, so
+    // SQLite's primary key uniqueness guarantees at most one row can ever
+    // exist (a second `POST /api/setup` insert attempt fails at the DB level
+    // in addition to the application-level 409 check).
+    id: integer('id').primaryKey().default(1),
+    adminUsername: text('admin_username').notNull(),
+    adminPasswordHash: text('admin_password_hash').notNull(),
+    timezone: text('timezone').notNull(),
+    // 'metric' | 'imperial'
+    unitSystem: text('unit_system').notNull(),
+  },
+  (table) => [check('settings_single_row', sql`${table.id} = 1`)],
+);

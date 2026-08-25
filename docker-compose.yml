@@ -9,12 +9,15 @@ services:
       # the host-side published ports are configurable below.
       ADMIN_PORT: 8080
       IMAGE_PORT: 8081
+      DB_PATH: ${DB_PATH:-/data/db.sqlite}
     ports:
       - '${ADMIN_HOST_PORT:-8080}:8080'
       - '${IMAGE_HOST_PORT:-8081}:8081'
     networks:
       - internal-net
       - external-net
+    volumes:
+      - db-data:/data
     healthcheck:
       test:
         [
@@ -58,3 +61,8 @@ networks:
   # backend-only, used for outbound calls to Google Calendar/Immich/weather and
   # for the reverse proxy to reach the admin port (Requirement 10.2).
   external-net: {}
+
+volumes:
+  # Persists the SQLite database (devices, dashboards, widgets, render cache,
+  # etc.) across container restarts, per Requirement 12.3.
+  db-data: {}
