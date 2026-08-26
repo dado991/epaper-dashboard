@@ -56,38 +56,59 @@ async function handleSubmit() {
   }
 }
 
-async function copyKey() {
+function fallbackCopy(text: string): boolean {
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.style.position = 'fixed';
+  textarea.style.left = '-9999px';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  textarea.select();
+  let success = false;
   try {
-    await navigator.clipboard.writeText(apiKey.value);
+    success = document.execCommand('copy');
+  } catch {
+    success = false;
+  }
+  document.body.removeChild(textarea);
+  return success;
+}
+
+async function copyKey() {
+  let success = false;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(apiKey.value);
+      success = true;
+    } catch {
+      success = fallbackCopy(apiKey.value);
+    }
+  } else {
+    success = fallbackCopy(apiKey.value);
+  }
+
+  if (success) {
     copied.value = true;
     setTimeout(() => (copied.value = false), 2000);
-  } catch {
-    // Fallback: select the text
-    const el = document.querySelector('[data-testid="api-key-value"]') as HTMLElement;
-    if (el) {
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-    }
   }
 }
 
 async function copyUrl() {
-  try {
-    await navigator.clipboard.writeText(imageUrl.value);
+  let success = false;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(imageUrl.value);
+      success = true;
+    } catch {
+      success = fallbackCopy(imageUrl.value);
+    }
+  } else {
+    success = fallbackCopy(imageUrl.value);
+  }
+
+  if (success) {
     urlCopied.value = true;
     setTimeout(() => (urlCopied.value = false), 2000);
-  } catch {
-    const el = document.querySelector('[data-testid="image-url-value"]') as HTMLElement;
-    if (el) {
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-    }
   }
 }
 </script>
