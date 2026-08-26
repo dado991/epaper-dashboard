@@ -156,14 +156,7 @@ function fallbackCopy(text: string) {
 
 <template>
   <div class="container">
-    <div style="display: flex; justify-content: space-between; align-items: center">
-      <h1>Edit Device</h1>
-      <div class="actions">
-        <button class="btn btn-secondary" @click="router.push('/')">← Back to Devices</button>
-        <button class="btn btn-secondary" @click="router.push('/widgets')">Widgets</button>
-        <button class="btn btn-secondary" @click="router.push('/dashboards')">Dashboards</button>
-      </div>
-    </div>
+    <h1>Edit Device</h1>
 
     <div v-if="loading">Loading...</div>
 

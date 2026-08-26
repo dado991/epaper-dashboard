@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 import {
   getDashboard,
   updateDashboard,
@@ -17,7 +17,6 @@ import {
 } from '../api';
 
 const route = useRoute();
-const router = useRouter();
 const dashboardId = Number(route.params.id);
 
 const dashboard = ref<Dashboard | null>(null);
@@ -189,14 +188,7 @@ onMounted(loadAll);
 
 <template>
   <div class="container">
-    <div style="display: flex; justify-content: space-between; align-items: center">
-      <h1>Edit Dashboard</h1>
-      <div class="actions">
-        <button class="btn btn-secondary" @click="router.push('/dashboards')">← Back to Dashboards</button>
-        <button class="btn btn-secondary" @click="router.push('/')">Devices</button>
-        <button class="btn btn-secondary" @click="router.push('/widgets')">Widgets</button>
-      </div>
-    </div>
+    <h1>Edit Dashboard</h1>
 
     <div v-if="loading">Loading...</div>
 

@@ -298,14 +298,7 @@ async function handlePreview() {
 
 <template>
   <div class="container">
-    <div style="display: flex; justify-content: space-between; align-items: center">
-      <h1>Edit Widget</h1>
-      <div class="actions">
-        <button class="btn btn-secondary" @click="router.push('/widgets')">← Back to Widgets</button>
-        <button class="btn btn-secondary" @click="router.push('/')">Devices</button>
-        <button class="btn btn-secondary" @click="router.push('/dashboards')">Dashboards</button>
-      </div>
-    </div>
+    <h1>Edit Widget</h1>
 
     <div v-if="loading">Loading...</div>
 

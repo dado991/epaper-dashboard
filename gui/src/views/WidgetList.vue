@@ -81,8 +81,6 @@ onMounted(async () => {
         <button class="btn" @click="router.push('/widgets/new')" data-testid="create-widget-btn">
           + New Widget
         </button>
-        <button class="btn btn-secondary" @click="router.push('/')">Devices</button>
-        <button class="btn btn-secondary" @click="router.push('/dashboards')">Dashboards</button>
       </div>
     </div>
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { listDevices, deleteDevice, postLogout, type Device } from '../api';
+import { listDevices, deleteDevice, type Device } from '../api';
 
 const router = useRouter();
 const devices = ref<Device[]>([]);
@@ -28,11 +28,6 @@ async function handleDelete(device: Device) {
   }
 }
 
-async function handleLogout() {
-  await postLogout();
-  await router.replace('/login');
-}
-
 onMounted(fetchDevices);
 </script>
 
@@ -43,15 +38,6 @@ onMounted(fetchDevices);
       <div class="actions">
         <button class="btn" @click="router.push('/devices/new')" data-testid="create-device-btn">
           + New Device
-        </button>
-        <button class="btn btn-secondary" @click="router.push('/widgets')" data-testid="nav-widgets">
-          Widgets
-        </button>
-        <button class="btn btn-secondary" @click="router.push('/dashboards')" data-testid="nav-dashboards">
-          Dashboards
-        </button>
-        <button class="btn btn-secondary" @click="handleLogout" data-testid="logout-btn">
-          Logout
         </button>
       </div>
     </div>

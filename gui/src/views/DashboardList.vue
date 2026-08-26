@@ -28,6 +28,15 @@ async function handleDelete(dashboard: Dashboard) {
   }
 }
 
+function previewUrl(id: number): string {
+  return `/api/dashboards/${id}/preview.png`;
+}
+
+function onPreviewError(event: Event) {
+  const img = event.target as HTMLImageElement;
+  img.style.display = 'none';
+}
+
 onMounted(fetchDashboards);
 </script>
 
@@ -39,8 +48,6 @@ onMounted(fetchDashboards);
         <button class="btn" @click="router.push('/dashboards/new')" data-testid="create-dashboard-btn">
           + New Dashboard
         </button>
-        <button class="btn btn-secondary" @click="router.push('/')">Devices</button>
-        <button class="btn btn-secondary" @click="router.push('/widgets')">Widgets</button>
       </div>
     </div>
 
@@ -54,6 +61,16 @@ onMounted(fetchDashboards);
         class="card"
         :data-testid="`dashboard-row-${dashboard.id}`"
       >
+        <div class="card-preview">
+          <img
+            :src="previewUrl(dashboard.id)"
+            :alt="`Preview of ${dashboard.name}`"
+            class="preview-img"
+            loading="lazy"
+            @error="onPreviewError"
+          />
+        </div>
+
         <div class="card-header">
           <span class="card-title">{{ dashboard.name }}</span>
           <span class="badge">{{ dashboard.colorMode }}</span>
@@ -88,3 +105,25 @@ onMounted(fetchDashboards);
     </p>
   </div>
 </template>
+
+<style scoped>
+.card-preview {
+  border-bottom: 1px solid #f0f0f0;
+  margin: -1rem -1rem 0.75rem -1rem;
+  border-radius: 8px 8px 0 0;
+  overflow: hidden;
+  background: #f5f5f5;
+  min-height: 80px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.preview-img {
+  width: 100%;
+  height: auto;
+  max-height: 180px;
+  object-fit: contain;
+  display: block;
+}
+</style>

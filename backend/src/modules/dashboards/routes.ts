@@ -16,6 +16,9 @@ import {
   updateDashboard,
   WidgetNotFoundError,
 } from './service.js';
+import { eq } from 'drizzle-orm';
+import * as schema from '../../db/schema.js';
+
 
 const VALID_ORIENTATIONS = new Set(['landscape', 'portrait']);
 const VALID_COLOR_MODES = new Set(['monochrome', 'color']);
@@ -296,4 +299,29 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient): voi
       }
     },
   );
+
+  // GET /api/dashboards/:id/preview.png — serve the last rendered image from cache
+  app.get<{ Params: { id: string } }>(
+    '/api/dashboards/:id/preview.png',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(400).send({ error: 'id must be a positive integer' });
+      }
+
+      const cached = await db.query.renderCache.findFirst({
+        where: eq(schema.renderCache.dashboardId, id),
+      });
+
+      if (!cached) {
+        return reply.code(404).send({ error: 'No preview available' });
+      }
+
+      return reply
+        .header('Content-Type', 'image/png')
+        .header('Cache-Control', 'public, max-age=60')
+        .send(cached.imageData);
+    },
+  );
+
 }

@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, onMounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { getSetupStatus, getMe, ApiError } from './api';
+import AppLayout from './components/AppLayout.vue';
 
+const route = useRoute();
 const router = useRouter();
 const loading = ref(true);
+
+const isBareRoute = computed(() => {
+  return route.path.startsWith('/setup') || route.path.startsWith('/login');
+});
 
 onMounted(async () => {
   try {
@@ -39,7 +45,10 @@ onMounted(async () => {
 <template>
   <div id="app-root">
     <div v-if="loading" class="loading">Loading...</div>
-    <router-view v-else />
+    <template v-else>
+      <router-view v-if="isBareRoute" />
+      <AppLayout v-else />
+    </template>
   </div>
 </template>
 
@@ -54,6 +63,11 @@ body {
   font-family: system-ui, -apple-system, sans-serif;
   background: #fafafa;
   color: #1a1a1a;
+  overflow: hidden;
+}
+
+#app-root {
+  min-height: 100vh;
 }
 
 .loading {
@@ -66,7 +80,7 @@ body {
 }
 
 .container {
-  max-width: 900px;
+  max-width: 1100px;
   margin: 0 auto;
   padding: 2rem 1rem;
 }
