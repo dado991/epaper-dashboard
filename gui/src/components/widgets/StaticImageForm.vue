@@ -1,0 +1,188 @@
+<script setup lang="ts">
+import { ref, watch } from 'vue';
+import { uploadWidgetImage } from '../../api';
+
+const props = defineProps<{
+  initialConfig: Record<string, unknown>;
+  widgetId: number;
+}>();
+
+const emit = defineEmits<{
+  'update:showRefreshInterval': [show: boolean];
+}>();
+
+const imageSourceMode = ref<'upload' | 'url'>(
+  (props.initialConfig.imageSourceMode as 'upload' | 'url') || 'upload',
+);
+const sourceUrl = ref(
+  (props.initialConfig.sourceUrl as string) || (props.initialConfig.imageUrl as string) || '',
+);
+const objectFit = ref((props.initialConfig.objectFit as string) || 'contain');
+const objectPosition = ref((props.initialConfig.objectPosition as string) || 'center');
+const imageFile = ref<File | null>(null);
+
+const urlTestResult = ref<{ reachable: boolean; detectedType?: string; error?: string } | null>(
+  null,
+);
+const urlTesting = ref(false);
+
+// Emit refresh interval visibility whenever source mode changes
+watch(
+  imageSourceMode,
+  (mode) => {
+    emit('update:showRefreshInterval', mode === 'url');
+  },
+  { immediate: true },
+);
+
+function onImageFileChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  imageFile.value = input.files?.[0] ?? null;
+}
+
+async function testImageUrl() {
+  if (!sourceUrl.value) return;
+  urlTesting.value = true;
+  urlTestResult.value = null;
+  try {
+    const res = await fetch(
+      `/api/widgets/test-url?url=${encodeURIComponent(sourceUrl.value)}`,
+      { credentials: 'include' },
+    );
+    urlTestResult.value = await res.json();
+  } catch {
+    urlTestResult.value = { reachable: false, error: 'Network error' };
+  } finally {
+    urlTesting.value = false;
+  }
+}
+
+function buildConfig(): Record<string, unknown> {
+  const cfg: Record<string, unknown> = {
+    imageSourceMode: imageSourceMode.value,
+    objectFit: objectFit.value,
+    objectPosition: objectPosition.value,
+  };
+  if (imageSourceMode.value === 'url') {
+    cfg.sourceUrl = sourceUrl.value;
+  }
+  return cfg;
+}
+
+async function uploadImage(): Promise<void> {
+  if (imageSourceMode.value === 'upload' && imageFile.value) {
+    await uploadWidgetImage(props.widgetId, imageFile.value);
+  }
+}
+
+defineExpose({ buildConfig, uploadImage });
+</script>
+
+<template>
+  <div class="static-image-form">
+    <div class="form-group">
+      <label>Image Source</label>
+      <div class="radio-group" data-testid="widget-cfg-image-source-mode">
+        <label>
+          <input type="radio" v-model="imageSourceMode" value="upload" /> Upload
+        </label>
+        <label>
+          <input type="radio" v-model="imageSourceMode" value="url" /> URL
+        </label>
+      </div>
+    </div>
+
+    <div v-if="imageSourceMode === 'upload'" class="form-group">
+      <label for="cfg-image-file">Image File</label>
+      <input
+        id="cfg-image-file"
+        type="file"
+        accept="image/png,image/jpeg,image/gif,image/webp"
+        data-testid="widget-cfg-image-file"
+        @change="onImageFileChange"
+      />
+    </div>
+
+    <div v-if="imageSourceMode === 'url'" class="form-group">
+      <label for="cfg-image-url">Image URL</label>
+      <input
+        id="cfg-image-url"
+        v-model="sourceUrl"
+        type="text"
+        data-testid="widget-cfg-image-url"
+      />
+    </div>
+
+    <div v-if="imageSourceMode === 'url'" class="form-group">
+      <button
+        type="button"
+        class="btn btn-secondary"
+        :disabled="urlTesting || !sourceUrl"
+        data-testid="widget-test-url-btn"
+        @click="testImageUrl"
+      >
+        {{ urlTesting ? 'Testing...' : 'Test URL' }}
+      </button>
+      <div v-if="urlTestResult" class="url-test-result">
+        <span v-if="urlTestResult.reachable" class="test-success">
+          &#x2713; Reachable &mdash; {{ urlTestResult.detectedType }}
+        </span>
+        <span v-else class="test-error">
+          &#x2717; {{ urlTestResult.error || 'Not reachable' }}
+        </span>
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label for="cfg-object-fit">Object Fit</label>
+      <select id="cfg-object-fit" v-model="objectFit" data-testid="widget-cfg-object-fit">
+        <option value="contain">Contain</option>
+        <option value="cover">Cover</option>
+        <option value="fill">Fill</option>
+        <option value="none">None (original size)</option>
+      </select>
+    </div>
+
+    <div class="form-group">
+      <label for="cfg-object-position">Object Position</label>
+      <select
+        id="cfg-object-position"
+        v-model="objectPosition"
+        data-testid="widget-cfg-object-position"
+      >
+        <option value="center">Center</option>
+        <option value="top">Top</option>
+        <option value="bottom">Bottom</option>
+        <option value="left">Left</option>
+        <option value="right">Right</option>
+      </select>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.radio-group {
+  display: flex;
+  gap: 1rem;
+}
+
+.radio-group label {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  cursor: pointer;
+}
+
+.url-test-result {
+  margin-top: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.test-success {
+  color: #2e7d32;
+}
+
+.test-error {
+  color: #c62828;
+}
+</style>

@@ -1,0 +1,173 @@
+<script setup lang="ts">
+import { ref, computed } from 'vue';
+import { useRouter } from 'vue-router';
+import { updateWidget, ApiError } from '../../api';
+
+export interface TypeFormExposed {
+  buildConfig(): Record<string, unknown>;
+  uploadImage?(): Promise<void>;
+}
+
+const props = defineProps<{
+  widgetId: number;
+  widgetType: string;
+  initialName: string;
+  initialRefreshIntervalMinutes: number;
+  initialConversionMode: string;
+  initialThresholdValue: number;
+}>();
+
+const router = useRouter();
+
+const name = ref(props.initialName);
+const refreshIntervalMinutes = ref(props.initialRefreshIntervalMinutes);
+const conversionMode = ref(props.initialConversionMode);
+const thresholdValue = ref(props.initialThresholdValue);
+const error = ref('');
+const submitting = ref(false);
+
+// Ref to the type-specific form component, set by the parent via scoped slot
+const typeFormRef = ref<TypeFormExposed | null>(null);
+
+// The shell listens for this event from StaticImageForm to toggle refresh interval visibility
+const childShowRefreshInterval = ref(true);
+
+const showRefreshInterval = computed(() => {
+  if (props.widgetType === 'static_text') return false;
+  if (props.widgetType === 'static_image' && !childShowRefreshInterval.value) return false;
+  return true;
+});
+
+function onUpdateShowRefreshInterval(show: boolean) {
+  childShowRefreshInterval.value = show;
+}
+
+function setTypeFormRef(el: unknown) {
+  typeFormRef.value = el as TypeFormExposed | null;
+}
+
+async function handleSubmit() {
+  error.value = '';
+  submitting.value = true;
+  try {
+    const typeConfig = typeFormRef.value?.buildConfig() ?? {};
+    const config: Record<string, unknown> = {
+      conversionMode: conversionMode.value,
+      ...typeConfig,
+    };
+    if (conversionMode.value === 'threshold') {
+      config.thresholdValue = thresholdValue.value;
+    }
+
+    await updateWidget(props.widgetId, {
+      name: name.value.trim(),
+      type: props.widgetType,
+      config,
+      refreshIntervalMinutes: refreshIntervalMinutes.value,
+    });
+
+    // Call uploadImage if the type form provides it (e.g. StaticImageForm)
+    if (typeFormRef.value?.uploadImage) {
+      await typeFormRef.value.uploadImage();
+    }
+
+    await router.push('/widgets');
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      error.value = body?.error ?? `Failed to update widget (${err.status})`;
+    } else {
+      error.value = 'An unexpected error occurred';
+    }
+  } finally {
+    submitting.value = false;
+  }
+}
+
+function buildFullConfig(): Record<string, unknown> {
+  const typeConfig = typeFormRef.value?.buildConfig() ?? {};
+  const config: Record<string, unknown> = {
+    conversionMode: conversionMode.value,
+    ...typeConfig,
+  };
+  if (conversionMode.value === 'threshold') {
+    config.thresholdValue = thresholdValue.value;
+  }
+  return config;
+}
+
+defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
+</script>
+
+<template>
+  <form @submit.prevent="handleSubmit">
+    <div v-if="error" class="error-msg" data-testid="shell-error">{{ error }}</div>
+
+    <div class="form-group">
+      <label for="widget-name">Name</label>
+      <input id="widget-name" v-model="name" type="text" required data-testid="widget-name" />
+    </div>
+
+    <div v-if="showRefreshInterval" class="form-group">
+      <label for="widget-refresh">Refresh Interval (minutes, 15–1440)</label>
+      <input
+        id="widget-refresh"
+        v-model.number="refreshIntervalMinutes"
+        type="number"
+        min="15"
+        max="1440"
+        data-testid="widget-refresh"
+      />
+    </div>
+    <div v-else class="form-group">
+      <p class="info-text">Static widgets don't need periodic refreshes. The content is updated only when you save.</p>
+    </div>
+
+    <div class="form-group">
+      <label for="widget-conversion">Black &amp; White Method</label>
+      <p class="help-text">The e-paper display only shows black and white. Choose how colors and grays are converted.</p>
+      <select id="widget-conversion" v-model="conversionMode" data-testid="widget-conversion-mode">
+        <option value="threshold">Threshold — pixels above a brightness cutoff become white, the rest become black</option>
+        <option value="dither">Dither — simulates shades of gray using a dot pattern (Floyd-Steinberg)</option>
+      </select>
+    </div>
+
+    <div v-if="conversionMode === 'threshold'" class="form-group">
+      <label for="widget-threshold">Brightness Cutoff (0–255)</label>
+      <p class="help-text">Pixels brighter than this value turn white; darker ones turn black. Default 128 is a balanced midpoint.</p>
+      <input
+        id="widget-threshold"
+        v-model.number="thresholdValue"
+        type="number"
+        min="0"
+        max="255"
+        data-testid="widget-threshold-value"
+      />
+    </div>
+    <!-- Type-specific form slot -->
+    <slot
+      :set-type-form-ref="setTypeFormRef"
+      :on-update-show-refresh-interval="onUpdateShowRefreshInterval"
+    />
+
+    <div class="actions" style="margin-top: 1rem">
+      <button type="submit" class="btn" :disabled="submitting" data-testid="widget-save">
+        {{ submitting ? 'Saving...' : 'Save Changes' }}
+      </button>
+      <button type="button" class="btn btn-secondary" @click="router.push('/widgets')">Cancel</button>
+    </div>
+  </form>
+</template>
+
+<style scoped>
+.info-text {
+  color: #666;
+  font-size: 0.9rem;
+  font-style: italic;
+}
+.help-text {
+  color: #666;
+  font-size: 0.85rem;
+  margin: 0.25rem 0 0.5rem;
+}
+</style>
