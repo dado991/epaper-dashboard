@@ -95,6 +95,14 @@ export const renderCache = sqliteTable('render_cache', {
   generatedAt: text('generated_at').notNull(),
 });
 
+export const widgetPreviews = sqliteTable('widget_previews', {
+  widgetId: integer('widget_id')
+    .primaryKey()
+    .references(() => widgets.id, { onDelete: 'cascade' }),
+  imageData: blob('image_data', { mode: 'buffer' }).notNull(),
+  generatedAt: text('generated_at').notNull(),
+});
+
 export const settings = sqliteTable(
   'settings',
   {

@@ -32,12 +32,27 @@ export interface AppConfig {
    * Defaults to 'http://localhost:<imagePort>'.
    */
   imageBaseUrl: string;
+  /**
+   * Maximum time (ms) a widget URL download may remain in 'fetching' state
+   * before being considered stale and reported as an error.
+   * Defaults to 120 000 ms (2 minutes).
+   */
+  widgetFetchTimeoutMs: number;
 }
 
 function parsePort(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
   const parsed = Number.parseInt(value, 10);
   if (!Number.isInteger(parsed) || parsed <= 0 || parsed > 65535) {
+    return fallback;
+  }
+  return parsed;
+}
+
+function parseMs(value: string | undefined, fallback: number): number {
+  if (!value) return fallback;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
     return fallback;
   }
   return parsed;
@@ -55,5 +70,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       env.SESSION_SECRET ?? 'dev-only-insecure-session-secret-change-me-32chars',
     immichCacheDir: env.IMMICH_CACHE_DIR ?? './data/immich-cache',
     imageBaseUrl: env.IMAGE_BASE_URL ?? `http://localhost:${imagePort}`,
+    widgetFetchTimeoutMs: parseMs(env.WIDGET_FETCH_TIMEOUT_MS, 120_000),
   };
 }

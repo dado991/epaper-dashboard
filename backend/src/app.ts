@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
+import fastifyMultipart from '@fastify/multipart';
 import fastifySession from '@fastify/session';
 import fastifyStatic from '@fastify/static';
 import type { DbClient } from './db/client.js';
@@ -102,6 +103,9 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     }
 
     void app.register(fastifyCookie);
+    void app.register(fastifyMultipart, {
+      limits: { fileSize: 5 * 1024 * 1024 },
+    });
     void app.register(fastifySession, {
       secret: options.sessionSecret,
       cookie: {
