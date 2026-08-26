@@ -10,6 +10,7 @@ import { registerDashboardRoutes } from './modules/dashboards/routes.js';
 import { registerDeviceRoutes } from './modules/devices/routes.js';
 import { registerImageServingRoutes } from './modules/image-serving/routes.js';
 import { registerRenderRoutes } from './modules/render/routes.js';
+import type { Logger } from './logger.js';
 import type { RenderQueue } from './modules/render/renderQueue.js';
 import { requireAuth } from './modules/settings/authHook.js';
 import { registerSettingsRoutes } from './modules/settings/routes.js';
@@ -27,7 +28,12 @@ export type ListenerKind = 'admin' | 'image' | 'internal';
 
 export interface BuildAppOptions {
   listener: ListenerKind;
-  logger?: boolean;
+  /**
+   * Pre-built Pino child logger for this listener. When provided, Fastify
+   * uses this instance (with listener context) for all request logging.
+   * Falls back to default Pino logging when omitted (backward compat for tests).
+   */
+  loggerInstance?: Logger;
   /**
    * Shared Drizzle DB client. Required for all listeners.
    */
@@ -86,8 +92,10 @@ export interface BuildAppOptions {
  */
 export function buildApp(options: BuildAppOptions): FastifyInstance {
   const app = Fastify({
-    logger: options.logger ?? true,
-  });
+    ...(options.loggerInstance
+      ? { loggerInstance: options.loggerInstance }
+      : { logger: true }),
+  }) as unknown as FastifyInstance;
 
   app.get('/health', async () => {
     return {

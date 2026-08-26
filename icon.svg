@@ -7,7 +7,7 @@
    viewBox="0 0 256 256"
    version="1.1"
    id="svg1"
-   inkscape:version="1.4.4 (dcaf3e7, 2026-05-05)"
+   inkscape:version="1.3.2 (091e20e, 2023-11-25, custom)"
    sodipodi:docname="icon.svg"
    xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
    xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
@@ -24,8 +24,8 @@
      inkscape:deskcolor="#505050"
      inkscape:document-units="mm"
      inkscape:zoom="1.3772587"
-     inkscape:cx="140.49648"
-     inkscape:cy="152.11376"
+     inkscape:cx="140.13344"
+     inkscape:cy="151.38768"
      inkscape:window-width="1920"
      inkscape:window-height="991"
      inkscape:window-x="-9"
@@ -44,25 +44,19 @@
      inkscape:label="Livello 1"
      inkscape:groupmode="layer"
      id="layer1">
-    <rect
-       style="fill:#ffffff;fill-opacity:1;stroke:none;stroke-width:3.96266;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
-       id="rect4"
-       width="256"
-       height="256"
-       x="0"
-       y="0" />
     <g
        id="g5"
-       transform="translate(0,-2.9212837)">
+       transform="translate(0,-2.9212837)"
+       style="fill:#ffffff;fill-opacity:1">
       <rect
-         style="fill:none;stroke:#000000;stroke-width:6;stroke-dasharray:none;stroke-opacity:1"
+         style="fill:#ffffff;stroke:#000000;stroke-width:6;stroke-dasharray:none;stroke-opacity:1;fill-opacity:1"
          id="rect2"
          width="217.84515"
          height="167.84515"
          x="19.077423"
          y="46.998707" />
       <rect
-         style="fill:none;stroke:#000000;stroke-width:4;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+         style="fill:#ffffff;stroke:#000000;stroke-width:4;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1;fill-opacity:1"
          id="rect3"
          width="196.10017"
          height="116.10018"
@@ -70,26 +64,26 @@
          y="60.146179" />
       <g
          id="g4"
-         style="stroke-width:5;stroke-dasharray:none">
+         style="stroke-width:5;stroke-dasharray:none;fill:#ffffff;fill-opacity:1">
         <g
            id="g3"
            transform="translate(3.3069515)"
-           style="stroke-width:5;stroke-dasharray:none">
+           style="stroke-width:5;stroke-dasharray:none;fill:#ffffff;fill-opacity:1">
           <circle
-             style="fill:none;stroke:#000000;stroke-width:5;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+             style="fill:#ffffff;stroke:#000000;stroke-width:5;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1;fill-opacity:1"
              id="path3"
              cx="61.716801"
              cy="89.533127"
              r="5.6692915" />
           <circle
-             style="fill:none;stroke:#000000;stroke-width:5;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+             style="fill:#ffffff;stroke:#000000;stroke-width:5;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1;fill-opacity:1"
              id="path3-8"
              cx="187.6693"
              cy="89.533127"
              r="5.6692915" />
         </g>
         <path
-           style="fill:none;stroke:#000000;stroke-width:5.89303;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1"
+           style="fill:#ffffff;stroke:#000000;stroke-width:5.89303;stroke-linejoin:round;stroke-dasharray:none;stroke-opacity:1;fill-opacity:1"
            d="m 62.44288,126.33792 c 17.073673,21.39943 45.37458,33.28581 72.608,30.49536 22.83462,-2.33973 43.97068,-14.32745 60.26464,-30.49536 0.24297,-0.24109 0.48499,-0.48311 0.72608,-0.72608"
            id="path4"
            inkscape:path-effect="#path-effect4"

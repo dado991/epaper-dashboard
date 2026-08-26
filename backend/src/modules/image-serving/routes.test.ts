@@ -57,7 +57,6 @@ describe('image-serving endpoint (GET /image)', () => {
 
     imageApp = buildApp({
       listener: 'image',
-      logger: false,
       db,
       renderQueue,
       internalRenderBaseUrl: 'http://localhost:8082',
@@ -66,7 +65,6 @@ describe('image-serving endpoint (GET /image)', () => {
 
     adminApp = buildApp({
       listener: 'admin',
-      logger: false,
       db,
       sessionSecret: 'test-secret-at-least-32-characters-long',
     });

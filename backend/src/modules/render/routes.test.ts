@@ -17,7 +17,6 @@ function setupInternalApp(): {
   const { db, cleanup } = createTestDb();
   const app = buildApp({
     listener: 'internal',
-    logger: false,
     db,
     staticRoot: path.join(__dirname, '..', '..', '..', 'static'),
   });
@@ -199,7 +198,6 @@ describe('Internal render endpoint: GET /internal/render/:dashboardId', () => {
 
     const adminApp = buildApp({
       listener: 'admin',
-      logger: false,
       db,
       sessionSecret: 'test-secret-at-least-32-characters-long',
     });
@@ -215,7 +213,7 @@ describe('Internal render endpoint: GET /internal/render/:dashboardId', () => {
 
   it('is NOT available on the image listener', async () => {
     const { db: imgDb, cleanup: c2 } = createTestDb();
-    const imageApp = buildApp({ listener: 'image', logger: false, db: imgDb });
+    const imageApp = buildApp({ listener: 'image', db: imgDb });
 
     const response = await imageApp.inject({
       method: 'GET',

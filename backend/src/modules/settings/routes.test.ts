@@ -7,7 +7,7 @@ const SESSION_SECRET = 'test-secret-at-least-32-characters-long';
 
 function setupApp(): { app: FastifyInstance; cleanup: () => void } {
   const { db, cleanup } = createTestDb();
-  const app = buildApp({ listener: 'admin', logger: false, db, sessionSecret: SESSION_SECRET });
+  const app = buildApp({ listener: 'admin', db, sessionSecret: SESSION_SECRET });
   return { app, cleanup };
 }
 

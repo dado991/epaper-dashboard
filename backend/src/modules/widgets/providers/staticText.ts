@@ -22,7 +22,7 @@ export const staticTextProvider: WidgetProvider<StaticTextConfig, StaticTextData
 
   render(data: StaticTextData, config: StaticTextConfig): HtmlFragment {
     const css = typographyToCss(config);
-    return `<div style="${css}">${escapeHtml(data.text)}</div>`;
+    return `<div style="${css}; white-space: pre-wrap;">${escapeHtml(data.text)}</div>`;
   },
 };
 

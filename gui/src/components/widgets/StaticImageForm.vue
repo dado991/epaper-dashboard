@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { uploadWidgetImage } from '../../api';
+import { uploadWidgetImage, ApiError } from '../../api';
 
 const props = defineProps<{
   initialConfig: Record<string, unknown>;
@@ -21,6 +21,10 @@ const objectFit = ref((props.initialConfig.objectFit as string) || 'contain');
 const objectPosition = ref((props.initialConfig.objectPosition as string) || 'center');
 const imageFile = ref<File | null>(null);
 
+// Upload state
+const uploading = ref(false);
+const uploadResult = ref<{ success: boolean; error?: string } | null>(null);
+
 const urlTestResult = ref<{ reachable: boolean; detectedType?: string; error?: string } | null>(
   null,
 );
@@ -38,6 +42,26 @@ watch(
 function onImageFileChange(event: Event) {
   const input = event.target as HTMLInputElement;
   imageFile.value = input.files?.[0] ?? null;
+  uploadResult.value = null;
+}
+
+async function handleUpload() {
+  if (!imageFile.value) return;
+  uploading.value = true;
+  uploadResult.value = null;
+  try {
+    await uploadWidgetImage(props.widgetId, imageFile.value);
+    uploadResult.value = { success: true };
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      uploadResult.value = { success: false, error: body?.error ?? `Upload failed (${err.status})` };
+    } else {
+      uploadResult.value = { success: false, error: 'Upload failed' };
+    }
+  } finally {
+    uploading.value = false;
+  }
 }
 
 async function testImageUrl() {
@@ -69,13 +93,7 @@ function buildConfig(): Record<string, unknown> {
   return cfg;
 }
 
-async function uploadImage(): Promise<void> {
-  if (imageSourceMode.value === 'upload' && imageFile.value) {
-    await uploadWidgetImage(props.widgetId, imageFile.value);
-  }
-}
-
-defineExpose({ buildConfig, uploadImage });
+defineExpose({ buildConfig });
 </script>
 
 <template>
@@ -94,13 +112,28 @@ defineExpose({ buildConfig, uploadImage });
 
     <div v-if="imageSourceMode === 'upload'" class="form-group">
       <label for="cfg-image-file">Image File</label>
-      <input
-        id="cfg-image-file"
-        type="file"
-        accept="image/png,image/jpeg,image/gif,image/webp"
-        data-testid="widget-cfg-image-file"
-        @change="onImageFileChange"
-      />
+      <div class="upload-row">
+        <input
+          id="cfg-image-file"
+          type="file"
+          accept="image/png,image/jpeg,image/gif,image/webp"
+          data-testid="widget-cfg-image-file"
+          @change="onImageFileChange"
+        />
+        <button
+          type="button"
+          class="btn"
+          :disabled="!imageFile || uploading"
+          data-testid="widget-upload-image-btn"
+          @click="handleUpload"
+        >
+          {{ uploading ? 'Uploading...' : 'Upload' }}
+        </button>
+      </div>
+      <div v-if="uploadResult" class="upload-result">
+        <span v-if="uploadResult.success" class="test-success">&#x2713; Image uploaded successfully</span>
+        <span v-else class="test-error">&#x2717; {{ uploadResult.error }}</span>
+      </div>
     </div>
 
     <div v-if="imageSourceMode === 'url'" class="form-group">
@@ -171,6 +204,17 @@ defineExpose({ buildConfig, uploadImage });
   align-items: center;
   gap: 0.25rem;
   cursor: pointer;
+}
+
+.upload-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.upload-result {
+  margin-top: 0.5rem;
+  font-size: 0.9rem;
 }
 
 .url-test-result {

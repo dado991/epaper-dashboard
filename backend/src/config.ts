@@ -1,3 +1,5 @@
+import { VALID_LOG_LEVELS, type LogLevel } from './logger.js';
+
 /**
  * Centralized environment-driven configuration for the backend service.
  * Every setting has a documented default so `docker compose up` works out of the box.
@@ -38,6 +40,12 @@ export interface AppConfig {
    * Defaults to 120 000 ms (2 minutes).
    */
   widgetFetchTimeoutMs: number;
+  /**
+   * Minimum log level. Controls which messages are emitted by the Pino logger.
+   * Valid values: 'error' | 'warn' | 'info' | 'debug'.
+   * Defaults to 'info' if unset or invalid.
+   */
+  logLevel: LogLevel;
 }
 
 function parsePort(value: string | undefined, fallback: number): number {
@@ -47,6 +55,15 @@ function parsePort(value: string | undefined, fallback: number): number {
     return fallback;
   }
   return parsed;
+}
+
+function parseLogLevel(value: string | undefined): LogLevel {
+  if (!value) return 'info';
+  const lower = value.toLowerCase();
+  if (VALID_LOG_LEVELS.includes(lower as LogLevel)) {
+    return lower as LogLevel;
+  }
+  return 'info';
 }
 
 function parseMs(value: string | undefined, fallback: number): number {
@@ -71,5 +88,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     immichCacheDir: env.IMMICH_CACHE_DIR ?? './data/immich-cache',
     imageBaseUrl: env.IMAGE_BASE_URL ?? `http://localhost:${imagePort}`,
     widgetFetchTimeoutMs: parseMs(env.WIDGET_FETCH_TIMEOUT_MS, 120_000),
+    logLevel: parseLogLevel(env.LOG_LEVEL),
   };
 }

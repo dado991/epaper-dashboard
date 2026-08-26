@@ -2,11 +2,24 @@ import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { createDb } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
+import { createRootLogger, VALID_LOG_LEVELS, type LogLevel } from './logger.js';
 import { RenderQueue, createHttpFetcher } from './modules/render/renderQueue.js';
 import { WidgetScheduler } from './modules/scheduler/widgetScheduler.js';
+import { setImageDownloadLogger } from './modules/widgets/service.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
+  const rootLogger = createRootLogger({ level: config.logLevel });
+
+  // Warn if LOG_LEVEL was set to an unrecognized value (Requirement 1.3)
+  const rawLogLevel = process.env.LOG_LEVEL;
+  if (rawLogLevel && !VALID_LOG_LEVELS.includes(rawLogLevel.toLowerCase() as LogLevel)) {
+    rootLogger.warn(
+      { invalidValue: rawLogLevel },
+      'Invalid LOG_LEVEL "%s" ignored, falling back to "info"',
+      rawLogLevel,
+    );
+  }
 
   // Apply pending migrations before serving any traffic (Requirement 12.1).
   // Idempotent: already-applied migrations are skipped via drizzle's journal.
@@ -20,14 +33,32 @@ async function main(): Promise<void> {
 
   const internalRenderBaseUrl = process.env.INTERNAL_RENDER_BASE_URL ?? `http://localhost:${config.internalPort}`;
 
-  const adminApp = buildApp({ listener: 'admin', db, sessionSecret: config.sessionSecret, renderQueue, internalRenderBaseUrl, imageBaseUrl: config.imageBaseUrl });
+  // Create module child logger for image downloads (Requirement 4.1)
+  const imageDownloadChildLogger = rootLogger.child({ module: 'image-download' });
+  setImageDownloadLogger(imageDownloadChildLogger);
+
+  // Create per-listener child loggers (Requirement 3.1)
+  const adminLogger = rootLogger.child({ listener: 'admin' });
+  const imageLogger = rootLogger.child({ listener: 'image' });
+  const internalLogger = rootLogger.child({ listener: 'internal' });
+
+  const adminApp = buildApp({
+    listener: 'admin',
+    db,
+    sessionSecret: config.sessionSecret,
+    renderQueue,
+    internalRenderBaseUrl,
+    imageBaseUrl: config.imageBaseUrl,
+    loggerInstance: adminLogger,
+  });
   const imageApp = buildApp({
     listener: 'image',
     db,
     renderQueue,
     internalRenderBaseUrl,
+    loggerInstance: imageLogger,
   });
-  const internalApp = buildApp({ listener: 'internal', db });
+  const internalApp = buildApp({ listener: 'internal', db, loggerInstance: internalLogger });
 
   await Promise.all([
     adminApp.listen({ host: config.host, port: config.adminPort }),
@@ -35,23 +66,26 @@ async function main(): Promise<void> {
     internalApp.listen({ host: config.host, port: config.internalPort }),
   ]);
 
+  rootLogger.info(
+    { adminPort: config.adminPort, imagePort: config.imagePort, internalPort: config.internalPort },
+    'Backend service started',
+  );
+
   // Start the widget fetch scheduler (Requirements 4.1-4.5)
   const schedulerIntervalMs = Number(process.env.SCHEDULER_INTERVAL_MS) || 60_000;
+  const schedulerLogger = rootLogger.child({ module: 'scheduler' });
   const scheduler = new WidgetScheduler({
     db,
     renderQueue,
     internalRenderBaseUrl,
     intervalMs: schedulerIntervalMs,
     staleFetchTimeoutMs: config.widgetFetchTimeoutMs,
-    logger: {
-      info: (msg, ...args) => console.log(`[scheduler] ${msg}`, ...args),
-      error: (msg, ...args) => console.error(`[scheduler] ${msg}`, ...args),
-      warn: (msg, ...args) => console.warn(`[scheduler] ${msg}`, ...args),
-    },
+    logger: schedulerLogger,
   });
   scheduler.start();
 
   const shutdown = async (): Promise<void> => {
+    rootLogger.info('Graceful shutdown initiated');
     scheduler.stop();
     await Promise.all([adminApp.close(), imageApp.close(), internalApp.close()]);
     process.exit(0);
@@ -62,6 +96,9 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error('Failed to start backend service', error);
+  // Root logger may not be available if main() failed before creating it.
+  // Use a minimal pino instance for the crash message.
+  const fallbackLogger = createRootLogger({ level: 'error' });
+  fallbackLogger.error({ err: error }, 'Failed to start backend service');
   process.exit(1);
 });

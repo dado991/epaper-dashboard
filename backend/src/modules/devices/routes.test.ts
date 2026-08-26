@@ -31,7 +31,7 @@ describe('device management routes', () => {
     const testDb = createTestDb();
     db = testDb.db;
     cleanup = testDb.cleanup;
-    app = buildApp({ listener: 'admin', logger: false, db, sessionSecret: SESSION_SECRET });
+    app = buildApp({ listener: 'admin', db, sessionSecret: SESSION_SECRET });
 
     // Complete setup and login to get an authenticated session
     await app.inject({

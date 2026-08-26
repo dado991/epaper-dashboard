@@ -8,6 +8,18 @@ import { deleteImage, storeImage } from './imageStore.js';
 import { validateImage } from './imageValidation.js';
 import type { RenderQueue } from '../render/renderQueue.js';
 import { renderWidgetPreviewHtml } from '../render/templateEngine.js';
+import type { Logger } from '../../logger.js';
+
+/** Module-level logger for image download operations. Set via setImageDownloadLogger(). */
+let imageDownloadLogger: Logger | undefined;
+
+/**
+ * Sets the child logger used by background image download operations.
+ * Should be called at startup with a Pino child logger carrying `{ module: 'image-download' }`.
+ */
+export function setImageDownloadLogger(logger: Logger): void {
+  imageDownloadLogger = logger;
+}
 
 export interface CreateWidgetInput {
   name: string;
@@ -39,6 +51,14 @@ function getSourceUrl(config: unknown): string | undefined {
  * On failure, sets lastFetchStatus to 'error' and preserves existing image.
  */
 export function triggerBackgroundDownload(db: DbClient, widgetId: number, sourceUrl: string): void {
+  const log = imageDownloadLogger ?? {
+    debug: console.log,
+    info: console.log,
+    warn: console.warn,
+    error: console.error,
+  } as unknown as Logger;
+
+  log.debug({ widgetId, sourceUrl }, 'Starting download');
   setImmediate(async () => {
     try {
       const response = await fetch(sourceUrl, {
@@ -51,21 +71,27 @@ export function triggerBackgroundDownload(db: DbClient, widgetId: number, source
 
       const arrayBuffer = await response.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
+      log.debug({ widgetId, bytes: buffer.length }, 'Downloaded');
 
       // Validate image (size + magic bytes)
       const mimeType = await validateImage(buffer);
+      log.debug({ widgetId, mimeType }, 'Validated');
 
       // Get the current widget row to find existing image path
       const currentRow = await db.query.widgets.findFirst({
         where: eq(schema.widgets.id, widgetId),
       });
-      if (!currentRow) return; // Widget deleted in the meantime
+      if (!currentRow) {
+        log.warn({ widgetId }, 'Widget not found in DB, aborting');
+        return;
+      }
 
       const currentConfig = JSON.parse(currentRow.config) as Record<string, unknown>;
       const previousPath = typeof currentConfig.src === 'string' ? currentConfig.src : undefined;
 
       // Store the image
       const newPath = await storeImage(widgetId, buffer, mimeType, previousPath);
+      log.debug({ widgetId, path: newPath }, 'Stored image');
 
       // Update widget: set src in config and status to 'ok'
       currentConfig.src = newPath;
@@ -78,7 +104,10 @@ export function triggerBackgroundDownload(db: DbClient, widgetId: number, source
           lastFetchedAt: new Date().toISOString(),
         })
         .where(eq(schema.widgets.id, widgetId));
-    } catch {
+
+      log.debug({ widgetId, src: newPath }, 'Download complete');
+    } catch (err) {
+      log.error({ widgetId, err }, 'Download FAILED');
       // On failure: set status to 'error', preserve existing image
       await db
         .update(schema.widgets)

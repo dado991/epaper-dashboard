@@ -50,7 +50,6 @@ describe('Scheduler -> Re-render -> Image endpoint integration', () => {
 
     imageApp = buildApp({
       listener: 'image',
-      logger: false,
       db,
       renderQueue,
       internalRenderBaseUrl: 'http://localhost:8082',

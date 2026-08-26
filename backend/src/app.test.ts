@@ -13,7 +13,7 @@ describe('buildApp', () => {
   it('exposes GET /health on the admin listener', async () => {
     const { db, cleanup: dbCleanup } = createTestDb();
     cleanup = dbCleanup;
-    const app = buildApp({ listener: 'admin', logger: false, db, sessionSecret: 'test-secret-at-least-32-characters-long' });
+    const app = buildApp({ listener: 'admin', db, sessionSecret: 'test-secret-at-least-32-characters-long' });
     const response = await app.inject({ method: 'GET', url: '/health' });
 
     expect(response.statusCode).toBe(200);
@@ -27,7 +27,7 @@ describe('buildApp', () => {
   it('exposes GET /health on the image listener', async () => {
     const { db, cleanup: dbCleanup } = createTestDb();
     cleanup = dbCleanup;
-    const app = buildApp({ listener: 'image', logger: false, db });
+    const app = buildApp({ listener: 'image', db });
     const response = await app.inject({ method: 'GET', url: '/health' });
 
     expect(response.statusCode).toBe(200);

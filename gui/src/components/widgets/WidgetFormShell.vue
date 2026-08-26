@@ -5,7 +5,6 @@ import { updateWidget, ApiError } from '../../api';
 
 export interface TypeFormExposed {
   buildConfig(): Record<string, unknown>;
-  uploadImage?(): Promise<void>;
 }
 
 const props = defineProps<{
@@ -65,11 +64,6 @@ async function handleSubmit() {
       config,
       refreshIntervalMinutes: refreshIntervalMinutes.value,
     });
-
-    // Call uploadImage if the type form provides it (e.g. StaticImageForm)
-    if (typeFormRef.value?.uploadImage) {
-      await typeFormRef.value.uploadImage();
-    }
 
     await router.push('/widgets');
   } catch (err) {
