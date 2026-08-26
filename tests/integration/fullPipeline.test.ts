@@ -178,7 +178,7 @@ describe('full production pipeline', () => {
     const res = await adminFetch('PUT', `/api/dashboards/${dashboardId}/widgets/0`, {
       widgetId,
     });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(204);
   });
 
   // --- 7. Assign dashboard to device ---
