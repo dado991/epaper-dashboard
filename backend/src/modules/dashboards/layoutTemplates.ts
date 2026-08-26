@@ -49,6 +49,7 @@ export const LAYOUT_TEMPLATE_KEYS = [
   '1x3',
   '2x2',
   '1large2small',
+  '2small1large',
 ] as const;
 
 export type LayoutTemplateKey = (typeof LAYOUT_TEMPLATE_KEYS)[number];
@@ -119,7 +120,7 @@ export const LAYOUT_TEMPLATES: Record<LayoutTemplateKey, LayoutTemplate> = {
    * Grid: 2 columns, 2 rows. Large spans both rows in col 1.
    */
   '1large2small': {
-    label: '1 Large + 2 Small',
+    label: '1 Large + 2 Small (right)',
     slotCount: 3,
     columns: 2,
     rows: 2,
@@ -127,6 +128,22 @@ export const LAYOUT_TEMPLATES: Record<LayoutTemplateKey, LayoutTemplate> = {
       { colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 3 }, // large (full height left)
       { colStart: 2, colEnd: 3, rowStart: 1, rowEnd: 2 }, // small top-right
       { colStart: 2, colEnd: 3, rowStart: 2, rowEnd: 3 }, // small bottom-right
+    ],
+  },
+
+  /**
+   * 2 small slots stacked on the left + 1 large slot on the right.
+   * Grid: 2 columns, 2 rows. Large spans both rows in col 2.
+   */
+  '2small1large': {
+    label: '2 Small + 1 Large (left)',
+    slotCount: 3,
+    columns: 2,
+    rows: 2,
+    slots: [
+      { colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 2 }, // small top-left
+      { colStart: 1, colEnd: 2, rowStart: 2, rowEnd: 3 }, // small bottom-left
+      { colStart: 2, colEnd: 3, rowStart: 1, rowEnd: 3 }, // large (full height right)
     ],
   },
 };

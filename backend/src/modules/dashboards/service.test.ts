@@ -37,6 +37,7 @@ describe('layoutTemplates', () => {
     expect(getSlotCount('1x3')).toBe(3);
     expect(getSlotCount('2x2')).toBe(4);
     expect(getSlotCount('1large2small')).toBe(3);
+    expect(getSlotCount('2small1large')).toBe(3);
   });
 });
 

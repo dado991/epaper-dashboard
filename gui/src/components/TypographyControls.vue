@@ -66,6 +66,13 @@ const textColor = computed({
   get: () => props.modelValue.textColor ?? DEFAULTS.textColor,
   set: (v: string) => update({ textColor: v }),
 });
+
+function resolveFontCss(family: string): string {
+  if (family === 'System Default') {
+    return "system-ui, -apple-system, sans-serif";
+  }
+  return `'${family}', sans-serif`;
+}
 </script>
 
 <template>
@@ -74,8 +81,13 @@ const textColor = computed({
 
     <div class="form-group">
       <label for="typo-font-family">Font Family</label>
-      <select id="typo-font-family" v-model="fontFamily" data-testid="typo-font-family">
-        <option v-for="f in FONT_FAMILIES" :key="f" :value="f">{{ f }}</option>
+      <select
+        id="typo-font-family"
+        v-model="fontFamily"
+        data-testid="typo-font-family"
+        :style="{ fontFamily: resolveFontCss(fontFamily) }"
+      >
+        <option v-for="f in FONT_FAMILIES" :key="f" :value="f" :style="{ fontFamily: resolveFontCss(f) }">{{ f }}</option>
       </select>
     </div>
 
