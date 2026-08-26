@@ -183,6 +183,26 @@ export function refreshWidget(id: number) {
   return request<Widget>('POST', `/api/widgets/${id}/refresh`);
 }
 
+export async function uploadWidgetImage(widgetId: number, file: File): Promise<void> {
+  const formData = new FormData();
+  formData.append('file', file);
+  const res = await fetch(`/api/widgets/${widgetId}/upload-image`, {
+    method: 'POST',
+    credentials: 'include',
+    body: formData,
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+    throw new ApiError(res.status, parsed);
+  }
+}
+
 // --- Dashboards ---
 export interface DashboardWidget {
   slotIndex: number;

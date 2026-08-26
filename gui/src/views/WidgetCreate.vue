@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
-import { createWidget, ApiError } from '../api';
+import { createWidget, uploadWidgetImage, ApiError } from '../api';
+import TypographyControls from '../components/TypographyControls.vue';
 
 const router = useRouter();
 
@@ -15,19 +16,47 @@ const submitting = ref(false);
 
 // Type-specific config fields
 const staticText = ref('');
+const imageSourceMode = ref<'upload' | 'url'>('upload');
 const staticImageUrl = ref('');
-const datetimeFormat = ref('HH:mm');
-const countdownTargetDate = ref('');
+const imageFile = ref<File | null>(null);
+
+function onImageFileChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  imageFile.value = input.files?.[0] ?? null;
+}
+
+const showRefreshInterval = computed(() => {
+  if (type.value === 'static_text') return false;
+  if (type.value === 'static_image' && imageSourceMode.value === 'upload') return false;
+  return true;
+});
+const objectFit = ref('contain');
+const objectPosition = ref('center');
+const formatPattern = ref('HH:mm');
+const selectedPreset = ref('HH:mm');
+const useCustomPattern = ref(false);
+const countdownDate = ref('');
+const countdownTime = ref('00:00');
 const countdownLabel = ref('');
 const calendarIcsUrl = ref('');
 const immichServerUrl = ref('');
 const immichApiKey = ref('');
 const immichSource = ref<'memories' | 'album'>('memories');
 const immichAlbumId = ref('');
+const urlTestResult = ref<{ reachable: boolean; detectedType?: string; error?: string } | null>(null);
+const urlTesting = ref(false);
 const weatherProvider = ref<'openweathermap' | 'metno'>('openweathermap');
 const weatherLat = ref('');
 const weatherLon = ref('');
 const weatherApiKey = ref('');
+
+const typography = ref({
+  fontFamily: 'System Default',
+  fontSize: 16,
+  fontWeight: 'normal' as 'normal' | 'bold',
+  textAlign: 'left' as 'left' | 'center' | 'right',
+  textColor: '#000000',
+});
 
 const WIDGET_TYPES = [
   { value: 'static_text', label: 'Static Text' },
@@ -38,6 +67,42 @@ const WIDGET_TYPES = [
   { value: 'immich', label: 'Immich' },
   { value: 'weather', label: 'Weather' },
 ];
+
+const FORMAT_PRESETS = [
+  { label: 'Time only (HH:mm)', value: 'HH:mm' },
+  { label: 'Time with seconds (HH:mm:ss)', value: 'HH:mm:ss' },
+  { label: 'Date short (DD/MM/YYYY)', value: 'DD/MM/YYYY' },
+  { label: 'Date long (D MMMM YYYY)', value: 'D MMMM YYYY' },
+  { label: 'Date and time (DD/MM/YYYY HH:mm)', value: 'DD/MM/YYYY HH:mm' },
+  { label: 'ISO date (YYYY-MM-DD)', value: 'YYYY-MM-DD' },
+  { label: 'US format (MM/DD/YYYY h:mm A)', value: 'MM/DD/YYYY h:mm A' },
+  { label: 'Custom...', value: '__custom__' },
+];
+
+function onPresetChange() {
+  if (selectedPreset.value === '__custom__') {
+    useCustomPattern.value = true;
+  } else {
+    useCustomPattern.value = false;
+    formatPattern.value = selectedPreset.value;
+  }
+}
+
+async function testImageUrl() {
+  if (!staticImageUrl.value) return;
+  urlTesting.value = true;
+  urlTestResult.value = null;
+  try {
+    const res = await fetch(`/api/widgets/test-url?url=${encodeURIComponent(staticImageUrl.value)}`, {
+      credentials: 'include',
+    });
+    urlTestResult.value = await res.json();
+  } catch {
+    urlTestResult.value = { reachable: false, error: 'Network error' };
+  } finally {
+    urlTesting.value = false;
+  }
+}
 
 function buildConfig(): Record<string, unknown> {
   const cfg: Record<string, unknown> = { conversionMode: conversionMode.value };
@@ -50,13 +115,18 @@ function buildConfig(): Record<string, unknown> {
       cfg.text = staticText.value;
       break;
     case 'static_image':
-      cfg.imageUrl = staticImageUrl.value;
+      cfg.imageSourceMode = imageSourceMode.value;
+      if (imageSourceMode.value === 'url') {
+        cfg.sourceUrl = staticImageUrl.value;
+      }
+      cfg.objectFit = objectFit.value;
+      cfg.objectPosition = objectPosition.value;
       break;
     case 'datetime':
-      cfg.format = datetimeFormat.value;
+      cfg.formatPattern = formatPattern.value;
       break;
     case 'countdown':
-      cfg.targetDate = countdownTargetDate.value;
+      cfg.targetDate = `${countdownDate.value}T${countdownTime.value || '00:00'}:00`;
       cfg.label = countdownLabel.value;
       break;
     case 'google_calendar':
@@ -79,6 +149,10 @@ function buildConfig(): Record<string, unknown> {
       }
       break;
   }
+  if (['static_text', 'datetime', 'countdown'].includes(type.value)) {
+    Object.assign(cfg, typography.value);
+  }
+
   return cfg;
 }
 
@@ -86,12 +160,16 @@ async function handleSubmit() {
   error.value = '';
   submitting.value = true;
   try {
-    await createWidget({
+    const widget = await createWidget({
       name: name.value.trim(),
       type: type.value,
       config: buildConfig(),
       refreshIntervalMinutes: refreshIntervalMinutes.value,
     });
+    // Upload image file after widget creation if in upload mode
+    if (type.value === 'static_image' && imageSourceMode.value === 'upload' && imageFile.value) {
+      await uploadWidgetImage(widget.id, imageFile.value);
+    }
     await router.push('/widgets');
   } catch (err) {
     if (err instanceof ApiError) {
@@ -125,7 +203,7 @@ async function handleSubmit() {
         </select>
       </div>
 
-      <div class="form-group">
+      <div v-if="showRefreshInterval" class="form-group">
         <label for="widget-refresh">Refresh Interval (minutes, 15–1440)</label>
         <input
           id="widget-refresh"
@@ -135,6 +213,9 @@ async function handleSubmit() {
           max="1440"
           data-testid="widget-refresh"
         />
+      </div>
+      <div v-else class="form-group">
+        <p class="info-text">Static widgets don't need periodic refreshes. The content is updated only when you save.</p>
       </div>
 
       <div class="form-group">
@@ -168,22 +249,90 @@ async function handleSubmit() {
         </div>
 
         <!-- static_image -->
-        <div v-if="type === 'static_image'" class="form-group">
-          <label for="cfg-image-url">Image URL / Path</label>
-          <input id="cfg-image-url" v-model="staticImageUrl" type="text" data-testid="widget-cfg-image-url" />
-        </div>
+        <template v-if="type === 'static_image'">
+          <div class="form-group">
+            <label>Image Source</label>
+            <div class="radio-group" data-testid="widget-cfg-image-source-mode">
+              <label>
+                <input type="radio" v-model="imageSourceMode" value="upload" /> Upload
+              </label>
+              <label>
+                <input type="radio" v-model="imageSourceMode" value="url" /> URL
+              </label>
+            </div>
+          </div>
+
+          <div v-if="imageSourceMode === 'upload'" class="form-group">
+            <label for="cfg-image-file">Image File</label>
+            <input
+              id="cfg-image-file"
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              data-testid="widget-cfg-image-file"
+              @change="onImageFileChange"
+            />
+          </div>
+
+          <div v-if="imageSourceMode === 'url'" class="form-group">
+            <label for="cfg-image-url">Image URL</label>
+            <input id="cfg-image-url" v-model="staticImageUrl" type="text" data-testid="widget-cfg-image-url" />
+          </div>
+
+          <div v-if="imageSourceMode === 'url'" class="form-group">
+            <button type="button" class="btn btn-secondary" @click="testImageUrl" :disabled="urlTesting || !staticImageUrl" data-testid="widget-test-url-btn">
+              {{ urlTesting ? 'Testing...' : 'Test URL' }}
+            </button>
+            <div v-if="urlTestResult" class="url-test-result">
+              <span v-if="urlTestResult.reachable" class="test-success">&#x2713; Reachable &mdash; {{ urlTestResult.detectedType }}</span>
+              <span v-else class="test-error">&#x2717; {{ urlTestResult.error || 'Not reachable' }}</span>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-object-fit">Object Fit</label>
+            <select id="cfg-object-fit" v-model="objectFit" data-testid="widget-cfg-object-fit">
+              <option value="contain">Contain</option>
+              <option value="cover">Cover</option>
+              <option value="fill">Fill</option>
+              <option value="none">None (original size)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="cfg-object-position">Object Position</label>
+            <select id="cfg-object-position" v-model="objectPosition" data-testid="widget-cfg-object-position">
+              <option value="center">Center</option>
+              <option value="top">Top</option>
+              <option value="bottom">Bottom</option>
+              <option value="left">Left</option>
+              <option value="right">Right</option>
+            </select>
+          </div>
+        </template>
 
         <!-- datetime -->
-        <div v-if="type === 'datetime'" class="form-group">
-          <label for="cfg-datetime-format">Format (e.g. HH:mm, dd/MM/yyyy)</label>
-          <input id="cfg-datetime-format" v-model="datetimeFormat" type="text" data-testid="widget-cfg-datetime-format" />
-        </div>
+        <template v-if="type === 'datetime'">
+          <div class="form-group">
+            <label for="cfg-datetime-format">Format Pattern</label>
+            <select id="cfg-datetime-format" v-model="selectedPreset" data-testid="widget-cfg-datetime-format" @change="onPresetChange">
+              <option v-for="p in FORMAT_PRESETS" :key="p.value" :value="p.value">{{ p.label }}</option>
+            </select>
+          </div>
+          <div v-if="useCustomPattern" class="form-group">
+            <label for="cfg-datetime-custom">Custom Pattern (dayjs format)</label>
+            <input id="cfg-datetime-custom" v-model="formatPattern" type="text" placeholder="e.g. dddd, D MMMM YYYY" data-testid="widget-cfg-datetime-custom" />
+            <small>Uses dayjs format tokens: YYYY, MM, DD, HH, mm, ss, etc.</small>
+          </div>
+        </template>
 
         <!-- countdown -->
         <template v-if="type === 'countdown'">
           <div class="form-group">
             <label for="cfg-countdown-date">Target Date</label>
-            <input id="cfg-countdown-date" v-model="countdownTargetDate" type="datetime-local" data-testid="widget-cfg-countdown-date" />
+            <input id="cfg-countdown-date" v-model="countdownDate" type="date" data-testid="widget-cfg-countdown-date" />
+          </div>
+          <div class="form-group">
+            <label for="cfg-countdown-time">Target Time (optional, defaults to midnight)</label>
+            <input id="cfg-countdown-time" v-model="countdownTime" type="time" data-testid="widget-cfg-countdown-time" />
           </div>
           <div class="form-group">
             <label for="cfg-countdown-label">Label (optional)</label>
@@ -244,6 +393,14 @@ async function handleSubmit() {
         </template>
       </fieldset>
 
+      <TypographyControls
+        v-if="['static_text', 'datetime', 'countdown'].includes(type)"
+        v-model="typography"
+      />
+      <p v-if="['static_text', 'datetime', 'countdown'].includes(type)" class="advisory-text" data-testid="monochrome-advisory">
+        &#x2139;&#xFE0F; Dashboards render in monochrome. Text color will be converted to black or white based on the conversion mode above.
+      </p>
+
       <div class="actions" style="margin-top: 1rem">
         <button type="submit" class="btn" :disabled="submitting" data-testid="widget-submit">
           {{ submitting ? 'Creating...' : 'Create Widget' }}
@@ -274,5 +431,46 @@ textarea {
   border-radius: 4px;
   font-size: 1rem;
   font-family: inherit;
+}
+
+.info-text {
+  color: #666;
+  font-size: 0.9rem;
+  font-style: italic;
+}
+
+.radio-group {
+  display: flex;
+  gap: 1rem;
+}
+
+.radio-group label {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  cursor: pointer;
+}
+
+.url-test-result {
+  margin-top: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.test-success {
+  color: #2e7d32;
+}
+
+.test-error {
+  color: #c62828;
+}
+
+.advisory-text {
+  color: #666;
+  font-size: 0.85rem;
+  margin-top: 0.5rem;
+  padding: 0.5rem;
+  background: #f9f9f9;
+  border-radius: 4px;
+  border-left: 3px solid #ccc;
 }
 </style>

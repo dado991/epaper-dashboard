@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { listWidgets, deleteWidget, previewWidgetData, refreshWidget, type Widget } from '../api';
+import { listWidgets, deleteWidget, refreshWidget, type Widget } from '../api';
 
 const router = useRouter();
 const widgets = ref<Widget[]>([]);
 const loading = ref(true);
 const error = ref('');
-const previews = ref<Record<number, string>>({});
+const previewFailed = ref<Record<number, boolean>>({});
 const refreshing = ref<Record<number, boolean>>({});
 
 function timeAgo(dateStr: string | null): string {
@@ -39,20 +39,8 @@ async function fetchWidgets() {
   }
 }
 
-async function loadPreview(widget: Widget) {
-  try {
-    const result = await previewWidgetData(widget.id);
-    // Generate a simple text preview from the data
-    const data = result.data;
-    if (data && typeof data === 'object') {
-      const json = JSON.stringify(data, null, 2);
-      previews.value[widget.id] = json.slice(0, 200);
-    } else if (typeof data === 'string') {
-      previews.value[widget.id] = data.slice(0, 200);
-    }
-  } catch {
-    previews.value[widget.id] = '(preview unavailable)';
-  }
+function onPreviewError(widget: Widget) {
+  previewFailed.value[widget.id] = true;
 }
 
 async function handleDelete(widget: Widget) {
@@ -71,7 +59,8 @@ async function handleRefresh(widget: Widget) {
     const updated = await refreshWidget(widget.id);
     const idx = widgets.value.findIndex((w) => w.id === widget.id);
     if (idx >= 0) widgets.value[idx] = updated;
-    await loadPreview(updated);
+    // Clear preview failure state so it reloads
+    delete previewFailed.value[widget.id];
   } catch {
     error.value = `Failed to refresh widget "${widget.name}"`;
   } finally {
@@ -81,10 +70,6 @@ async function handleRefresh(widget: Widget) {
 
 onMounted(async () => {
   await fetchWidgets();
-  // Load previews for each widget in the background
-  for (const w of widgets.value) {
-    loadPreview(w);
-  }
 });
 </script>
 
@@ -118,6 +103,10 @@ onMounted(async () => {
           </span>
         </div>
 
+        <div v-if="widget.lastFetchStatus === 'error'" class="fetch-error-note">
+          ⚠️ Last fetch failed. Check widget configuration or URL.
+        </div>
+
         <div class="card-meta">
           <span class="meta-item">{{ widget.type }}</span>
           <span class="meta-item">Every {{ formatRefresh(widget.refreshIntervalMinutes) }}</span>
@@ -128,8 +117,15 @@ onMounted(async () => {
         </div>
 
         <div class="card-preview">
-          <pre v-if="previews[widget.id]">{{ previews[widget.id] }}</pre>
-          <span v-else class="meta-muted">Loading preview...</span>
+          <img
+            v-if="!previewFailed[widget.id]"
+            :src="`/api/widgets/${widget.id}/preview.png`"
+            :alt="`Preview of ${widget.name}`"
+            class="preview-image"
+            loading="lazy"
+            @error="onPreviewError(widget)"
+          />
+          <span v-else class="meta-muted">No preview available</span>
         </div>
 
         <div class="card-actions">
@@ -166,6 +162,33 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.badge-error {
+  background: #ffebee;
+  color: #c62828;
+  font-weight: 600;
+}
+
+.badge-ok {
+  background: #e8f5e9;
+  color: #2e7d32;
+}
+
+.badge-fetching {
+  background: #fff3e0;
+  color: #e65100;
+}
+
+.badge-pending {
+  background: #f5f5f5;
+  color: #666;
+}
+
+.fetch-error-note {
+  color: #c62828;
+  font-size: 0.8rem;
+  margin-top: 0.25rem;
+}
+
 .card-preview {
   background: #f5f5f5;
   border-radius: 4px;
@@ -174,14 +197,15 @@ onMounted(async () => {
   min-height: 3rem;
   max-height: 6rem;
   overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.card-preview pre {
-  margin: 0;
-  font-size: 0.7rem;
-  line-height: 1.3;
-  white-space: pre-wrap;
-  word-break: break-all;
-  color: #555;
+.preview-image {
+  max-width: 100%;
+  max-height: 80px;
+  border-radius: 4px;
+  object-fit: contain;
 }
 </style>
