@@ -58,6 +58,11 @@ export function isWidgetDue(
   refreshIntervalSeconds: number,
   now: Date = new Date(),
 ): boolean {
+  // Static widgets (interval = 0) are never due for a refresh
+  if (refreshIntervalSeconds === 0) {
+    return false;
+  }
+
   if (!lastFetchedAt) {
     // Never fetched — immediately due
     return true;

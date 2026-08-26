@@ -78,7 +78,7 @@ describe('Scheduler -> Re-render -> Image endpoint integration', () => {
       name: 'Integration Widget',
       type: 'static_text',
       config: JSON.stringify({ text: 'Updated Content' }),
-      refreshIntervalSeconds: 0, // always due
+      refreshIntervalSeconds: 60, // due (fetched long ago)
       lastFetchedAt: new Date(Date.now() - 100000).toISOString(),
       lastDataJson: JSON.stringify({ text: 'Original Content' }), // Stale data
       lastFetchStatus: 'ok',

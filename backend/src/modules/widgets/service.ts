@@ -34,6 +34,20 @@ export class WidgetNotFoundError extends Error {
 }
 
 /**
+ * Determines whether a widget should have its refresh interval forced to zero.
+ * Static widgets (static_text, or static_image in upload mode) never need
+ * scheduler-driven refreshes.
+ */
+function shouldForceZeroInterval(type: string, config: unknown): boolean {
+  if (type === 'static_text') return true;
+  if (type === 'static_image') {
+    const cfg = (config ?? {}) as Record<string, unknown>;
+    return cfg.imageSourceMode === 'upload';
+  }
+  return false;
+}
+
+/**
  * Creates a new widget, validating that the type is registered in the
  * provider registry.
  */
@@ -42,13 +56,18 @@ export async function createWidget(db: DbClient, input: CreateWidgetInput) {
     throw new WidgetTypeNotFoundError(input.type);
   }
 
+  // Enforce zero refresh interval for static widgets (Req 1.2, 1.3)
+  const refreshIntervalSeconds = shouldForceZeroInterval(input.type, input.config)
+    ? 0
+    : (input.refreshIntervalSeconds ?? 10800);
+
   const [inserted] = await db
     .insert(schema.widgets)
     .values({
       name: input.name,
       type: input.type,
       config: JSON.stringify(input.config ?? {}),
-      refreshIntervalSeconds: input.refreshIntervalSeconds ?? 10800,
+      refreshIntervalSeconds,
       lastFetchStatus: 'pending',
     })
     .returning();
@@ -98,6 +117,13 @@ export async function updateWidget(db: DbClient, id: number, input: UpdateWidget
   if (input.type !== undefined) updates.type = input.type;
   if (input.config !== undefined) updates.config = JSON.stringify(input.config);
   if (input.refreshIntervalSeconds !== undefined) updates.refreshIntervalSeconds = input.refreshIntervalSeconds;
+
+  // Enforce zero refresh interval for static widgets (Req 1.2, 1.3)
+  const effectiveType = input.type ?? existing.type;
+  const effectiveConfig = input.config ?? JSON.parse(existing.config);
+  if (shouldForceZeroInterval(effectiveType, effectiveConfig)) {
+    updates.refreshIntervalSeconds = 0;
+  }
 
   if (Object.keys(updates).length === 0) {
     return formatWidget(existing);

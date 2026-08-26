@@ -452,7 +452,7 @@ describe('WidgetScheduler.tick()', () => {
       name: 'Calendar Widget',
       type: 'google_calendar',
       config: JSON.stringify({ icsUrl: 'http://invalid-url-that-will-fail.test/cal.ics' }),
-      refreshIntervalSeconds: 0, // always due
+      refreshIntervalSeconds: 60, // due (never fetched)
       lastFetchedAt: null,
       lastDataJson: JSON.stringify({ events: ['old data'] }),
       lastFetchStatus: 'ok',
@@ -487,7 +487,7 @@ describe('WidgetScheduler.tick()', () => {
       name: 'Stable Widget',
       type: 'static_text',
       config: JSON.stringify({ text: 'Hello' }),
-      refreshIntervalSeconds: 0, // always due
+      refreshIntervalSeconds: 60, // due (fetched long ago)
       lastFetchedAt: new Date(Date.now() - 100000).toISOString(), // past
       lastDataJson: JSON.stringify(existingData),
       lastFetchStatus: 'ok',
@@ -526,7 +526,7 @@ describe('WidgetScheduler.tick()', () => {
       name: 'Changing Widget',
       type: 'static_text',
       config: JSON.stringify({ text: 'New Content' }),
-      refreshIntervalSeconds: 0, // always due
+      refreshIntervalSeconds: 60, // due (fetched long ago)
       lastFetchedAt: new Date(Date.now() - 100000).toISOString(),
       lastDataJson: JSON.stringify({ text: 'Old Content' }), // Different from what provider returns
       lastFetchStatus: 'ok',
@@ -571,7 +571,7 @@ describe('WidgetScheduler.tick()', () => {
       name: 'Failing Widget',
       type: 'google_calendar',
       config: JSON.stringify({ icsUrl: 'http://fail.test/cal.ics' }),
-      refreshIntervalSeconds: 0,
+      refreshIntervalSeconds: 60,
       lastFetchStatus: 'pending',
     });
 
@@ -580,7 +580,7 @@ describe('WidgetScheduler.tick()', () => {
       name: 'Good Widget',
       type: 'static_text',
       config: JSON.stringify({ text: 'Works!' }),
-      refreshIntervalSeconds: 0,
+      refreshIntervalSeconds: 60,
       lastFetchStatus: 'pending',
     }).returning();
 
