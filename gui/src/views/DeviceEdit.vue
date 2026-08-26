@@ -120,15 +120,10 @@ async function copyKey() {
     copied.value = true;
     setTimeout(() => (copied.value = false), 2000);
   } catch {
-    // Fallback
-    const el = document.querySelector('[data-testid="regenerated-key-value"]') as HTMLElement;
-    if (el) {
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-    }
+    // Fallback for non-secure contexts
+    fallbackCopy(newApiKey.value);
+    copied.value = true;
+    setTimeout(() => (copied.value = false), 2000);
   }
 }
 
@@ -138,15 +133,24 @@ async function copyUrl() {
     urlCopied.value = true;
     setTimeout(() => (urlCopied.value = false), 2000);
   } catch {
-    const el = document.querySelector('[data-testid="image-url-value"]') as HTMLElement;
-    if (el) {
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-    }
+    // Fallback for non-secure contexts
+    fallbackCopy(imageUrl.value);
+    urlCopied.value = true;
+    setTimeout(() => (urlCopied.value = false), 2000);
   }
+}
+
+function fallbackCopy(text: string) {
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.style.position = 'fixed';
+  textarea.style.left = '-9999px';
+  textarea.style.top = '-9999px';
+  document.body.appendChild(textarea);
+  textarea.focus();
+  textarea.select();
+  document.execCommand('copy');
+  document.body.removeChild(textarea);
 }
 </script>
 

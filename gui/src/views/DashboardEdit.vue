@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, watch, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   getDashboard,
@@ -40,6 +40,22 @@ const colorMode = ref('monochrome');
 
 const currentTemplate = computed(() => templates.value[layoutTemplate.value]);
 const slotCount = computed(() => currentTemplate.value?.slotCount ?? 0);
+
+// Swap width/height when orientation changes to keep dimensions consistent
+watch(orientation, (newVal, oldVal) => {
+  if (newVal !== oldVal) {
+    const w = resolutionWidth.value;
+    const h = resolutionHeight.value;
+    const isLandscape = newVal === 'landscape';
+    if (isLandscape && h > w) {
+      resolutionWidth.value = h;
+      resolutionHeight.value = w;
+    } else if (!isLandscape && w > h) {
+      resolutionWidth.value = h;
+      resolutionHeight.value = w;
+    }
+  }
+});
 
 async function loadAll() {
   try {

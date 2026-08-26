@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, watch, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { createDashboard, getLayoutTemplates, ApiError, type LayoutTemplate } from '../api';
 
@@ -14,6 +14,22 @@ const colorMode = ref('monochrome');
 const error = ref('');
 const submitting = ref(false);
 const templates = ref<Record<string, LayoutTemplate>>({});
+
+// Swap width/height when orientation changes to keep dimensions consistent
+watch(orientation, (newVal, oldVal) => {
+  if (newVal !== oldVal) {
+    const w = resolutionWidth.value;
+    const h = resolutionHeight.value;
+    const isLandscape = newVal === 'landscape';
+    if (isLandscape && h > w) {
+      resolutionWidth.value = h;
+      resolutionHeight.value = w;
+    } else if (!isLandscape && w > h) {
+      resolutionWidth.value = h;
+      resolutionHeight.value = w;
+    }
+  }
+});
 
 onMounted(async () => {
   try {
