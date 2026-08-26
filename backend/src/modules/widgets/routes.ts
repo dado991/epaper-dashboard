@@ -17,6 +17,8 @@ import type { RenderQueue } from '../render/renderQueue.js';
 import { processAndCacheRender } from '../render/pipeline.js';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
+import { validateImage } from './imageValidation.js';
+import { storeImage } from './imageStore.js';
 
 /**
  * Returns a ProviderContext by reading system settings from the DB.
@@ -255,5 +257,59 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
       }
       throw error;
     }
+  });
+
+  // POST /api/widgets/:id/upload-image — upload an image file for a static_image widget
+  app.post<{ Params: IdParams }>('/api/widgets/:id/upload-image', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return reply.code(400).send({ error: 'Invalid widget ID' });
+    }
+
+    // Ensure the widget exists
+    const row = await db.query.widgets.findFirst({
+      where: eq(schema.widgets.id, id),
+    });
+    if (!row) {
+      return reply.code(404).send({ error: `Widget not found: ${id}` });
+    }
+
+    // Parse multipart file upload
+    const file = await request.file();
+    if (!file) {
+      return reply.code(400).send({ error: 'No file uploaded' });
+    }
+
+    const buffer = await file.toBuffer();
+
+    // Validate image (checks size and MIME type via magic bytes)
+    let mimeType: string;
+    try {
+      mimeType = await validateImage(buffer);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Invalid image';
+      return reply.code(400).send({ error: message });
+    }
+
+    // Determine previous image path from current widget config
+    const config = JSON.parse(row.config) as Record<string, unknown>;
+    const previousPath = typeof config.src === 'string' ? config.src : undefined;
+
+    // Store the image (handles cleanup of previous file if format changed)
+    const newPath = await storeImage(id, buffer, mimeType, previousPath);
+
+    // Update widget config: set src and imageSourceMode
+    config.src = newPath;
+    config.imageSourceMode = 'upload';
+
+    await db
+      .update(schema.widgets)
+      .set({
+        config: JSON.stringify(config),
+        refreshIntervalSeconds: 0,
+      })
+      .where(eq(schema.widgets.id, id));
+
+    return reply.code(200).send({ src: newPath });
   });
 }

@@ -1,10 +1,8 @@
 import type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
+import { typographyToCss, type TypographyConfig } from './typography.js';
 
-export interface StaticTextConfig {
+export interface StaticTextConfig extends TypographyConfig {
   text: string;
-  fontSize?: number;
-  fontWeight?: 'normal' | 'bold';
-  textAlign?: 'left' | 'center' | 'right';
 }
 
 export interface StaticTextData {
@@ -23,10 +21,8 @@ export const staticTextProvider: WidgetProvider<StaticTextConfig, StaticTextData
   },
 
   render(data: StaticTextData, config: StaticTextConfig): HtmlFragment {
-    const fontSize = config.fontSize ?? 16;
-    const fontWeight = config.fontWeight ?? 'normal';
-    const textAlign = config.textAlign ?? 'left';
-    return `<div style="font-size:${fontSize}px;font-weight:${fontWeight};text-align:${textAlign}">${escapeHtml(data.text)}</div>`;
+    const css = typographyToCss(config);
+    return `<div style="${css}">${escapeHtml(data.text)}</div>`;
   },
 };
 

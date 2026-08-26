@@ -4,6 +4,7 @@ import * as schema from '../../db/schema.js';
 import { getProvider, getRegisteredTypes } from './providers/index.js';
 import type { ProviderContext } from './providers/types.js';
 import { computeContentHash } from '../scheduler/contentHash.js';
+import { deleteImage } from './imageStore.js';
 
 export interface CreateWidgetInput {
   name: string;
@@ -139,7 +140,8 @@ export async function updateWidget(db: DbClient, id: number, input: UpdateWidget
 }
 
 /**
- * Deletes a widget by ID.
+ * Deletes a widget by ID. Removes any stored image file from disk before
+ * deleting the database row.
  */
 export async function deleteWidget(db: DbClient, id: number) {
   const existing = await db.query.widgets.findFirst({
@@ -149,8 +151,12 @@ export async function deleteWidget(db: DbClient, id: number) {
     throw new WidgetNotFoundError(id);
   }
 
-  // Check for dashboard references (Requirement 8.3) - will be enforced
-  // fully in Task 6 when dashboard_widgets are populated; for now just delete.
+  // Remove stored image from disk if present (Req 4.7)
+  const config = JSON.parse(existing.config) as Record<string, unknown>;
+  if (typeof config.src === 'string' && config.src.length > 0) {
+    await deleteImage(config.src);
+  }
+
   await db.delete(schema.widgets).where(eq(schema.widgets.id, id));
 }
 

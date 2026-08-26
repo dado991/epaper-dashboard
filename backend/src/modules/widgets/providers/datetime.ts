@@ -1,7 +1,11 @@
 import type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
+import { typographyToCss, type TypographyConfig } from './typography.js';
+import dayjs from './dayjsSetup.js';
 
-export interface DatetimeConfig {
-  /** Intl.DateTimeFormat format options subset. */
+export interface DatetimeConfig extends TypographyConfig {
+  /** New: dayjs format pattern (e.g. 'DD/MM/YYYY HH:mm') */
+  formatPattern?: string;
+  /** Legacy: 'date' | 'time' | 'datetime' — used only when formatPattern is absent */
   format?: 'date' | 'time' | 'datetime';
   locale?: string;
 }
@@ -14,16 +18,29 @@ export interface DatetimeData {
 /**
  * Date/time widget provider. Resolves using the system clock and the
  * configured timezone without any external network call (Requirement 3.2).
+ *
+ * Resolution priority: formatPattern > legacy format.
+ * When formatPattern is present, dayjs is used for formatting.
+ * When only format is present, the existing Intl.DateTimeFormat logic applies.
  */
 export const datetimeProvider: WidgetProvider<DatetimeConfig, DatetimeData> = {
   type: 'datetime',
 
   async fetch(config: DatetimeConfig, ctx: ProviderContext): Promise<DatetimeData> {
     const now = new Date();
+    const tz = ctx.timezone ?? 'UTC';
+
+    // formatPattern takes priority over legacy format (Requirement 9.5, 9.6)
+    if (config.formatPattern) {
+      const formatted = dayjs(now).tz(tz).format(config.formatPattern);
+      return { iso: now.toISOString(), formatted };
+    }
+
+    // Legacy Intl.DateTimeFormat path for backward compatibility (Requirement 9.7)
     const locale = config.locale ?? 'en-US';
     const format = config.format ?? 'datetime';
 
-    const options: Intl.DateTimeFormatOptions = { timeZone: ctx.timezone };
+    const options: Intl.DateTimeFormatOptions = { timeZone: tz };
     if (format === 'date' || format === 'datetime') {
       options.year = 'numeric';
       options.month = 'long';
@@ -39,8 +56,9 @@ export const datetimeProvider: WidgetProvider<DatetimeConfig, DatetimeData> = {
     return { iso: now.toISOString(), formatted };
   },
 
-  render(data: DatetimeData, _config: DatetimeConfig): HtmlFragment {
-    return `<time datetime="${data.iso}" style="font-size:24px;font-weight:bold">${escapeHtml(data.formatted)}</time>`;
+  render(data: DatetimeData, config: DatetimeConfig): HtmlFragment {
+    const style = typographyToCss(config);
+    return `<time datetime="${data.iso}" style="${style}">${escapeHtml(data.formatted)}</time>`;
   },
 };
 
