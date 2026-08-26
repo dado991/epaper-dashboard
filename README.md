@@ -80,7 +80,20 @@ SESSION_SECRET=your-very-long-random-secret-here
 docker compose up -d
 ```
 
-This builds both containers, applies database migrations automatically, and starts serving the setup wizard. On first run, expect the initial build to take a few minutes (Puppeteer/Chromium download in the render container).
+This pulls the pre-built images from GitHub Container Registry (or builds locally if you prefer), applies database migrations automatically, and starts serving the setup wizard.
+
+Pre-built multi-arch images (amd64 + arm64) are published on every push to `main`:
+
+```
+ghcr.io/dado991/home-dashboard/backend:latest
+ghcr.io/dado991/home-dashboard/render:latest
+```
+
+To force a local build instead of pulling:
+
+```bash
+docker compose up -d --build
+```
 
 ### 3. Complete the setup wizard
 
@@ -116,10 +129,13 @@ All configuration is via environment variables. Copy `.env.example` to `.env` an
 |----------|---------|-------------|
 | `ADMIN_HOST_PORT` | `8080` | Host port for the admin GUI/API |
 | `IMAGE_HOST_PORT` | `8081` | Host port for the LAN-only device image endpoint |
+| `IMAGE_BASE_URL` | `http://localhost:<IMAGE_PORT>` | Public URL devices use to reach the image endpoint (shown in GUI) |
 | `DB_PATH` | `/data/db.sqlite` | Path to the SQLite database inside the container |
 | `SESSION_SECRET` | (insecure fallback) | **Required in production.** Random string (32+ chars) for session cookies |
 | `SCHEDULER_INTERVAL_MS` | `60000` | How often (ms) the scheduler checks widgets for data refresh |
 | `BROWSER_IDLE_TIMEOUT_MS` | `600000` | How long (ms) Chromium stays alive after the render queue empties |
+| `LOG_LEVEL` | `info` | Minimum log level: `error`, `warn`, `info`, or `debug` |
+| `DISABLE_AUTH` | `false` | Set to `true` to bypass admin auth (dev/debug only, never in production) |
 
 ### Volumes
 
@@ -226,6 +242,23 @@ The device's `update_interval` (15 minutes in this example) is **completely inde
 ### Conditional requests
 
 The image endpoint supports `If-None-Match` / `If-Modified-Since` headers. ESPHome's `online_image` component handles this automatically — if the image hasn't changed since the last fetch, the server responds with HTTP 304 (no body), saving bandwidth and e-paper refresh cycles.
+
+## CI/CD
+
+A GitHub Actions workflow (`.github/workflows/build-and-publish.yml`) builds and publishes Docker images automatically:
+
+- **On push to `main`**: builds both images and pushes to GHCR with `latest` + commit SHA tags
+- **On version tags** (`v1.0.0`): additionally tags with semver (`1.0.0`, `1.0`)
+- **On pull requests**: builds only (no push), to verify the Dockerfiles work
+
+Images are built for both `linux/amd64` and `linux/arm64`. No extra secrets are needed — the workflow uses the built-in `GITHUB_TOKEN` for GHCR auth.
+
+To cut a release:
+
+```bash
+git tag v0.1.0
+git push origin main --tags
+```
 
 ## Development
 

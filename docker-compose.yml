@@ -3,6 +3,7 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+    image: ${BACKEND_IMAGE:-ghcr.io/dado991/home-dashboard/backend:latest}
     container_name: epaper-backend
     environment:
       HOST: 0.0.0.0
@@ -21,10 +22,10 @@ services:
       # .env.example); falls back to an insecure dev-only default otherwise.
       SESSION_SECRET: ${SESSION_SECRET:-dev-only-insecure-session-secret-change-me-32chars}
       # Minimum log level for the Pino structured logger (error, warn, info, debug).
-      LOG_LEVEL: ${LOG_LEVEL:-debug}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
       # Set to "true" to disable admin authentication (useful for debugging).
       # NEVER enable in production.
-      DISABLE_AUTH: ${DISABLE_AUTH:-true}
+      DISABLE_AUTH: ${DISABLE_AUTH:-false}
     ports:
       # Admin/API + GUI — safe to route through your existing reverse proxy.
       - '${ADMIN_HOST_PORT:-8080}:8080'
@@ -36,13 +37,21 @@ services:
     volumes:
       - db-data:/data
     depends_on:
-      - render
+      render:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://localhost:8080/health').then(r=>{if(!r.ok)throw 1})"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     restart: unless-stopped
 
   render:
     build:
       context: .
       dockerfile: render/Dockerfile
+    image: ${RENDER_IMAGE:-ghcr.io/dado991/home-dashboard/render:latest}
     container_name: epaper-render
     environment:
       HOST: 0.0.0.0
@@ -50,6 +59,12 @@ services:
       BROWSER_IDLE_TIMEOUT_MS: ${BROWSER_IDLE_TIMEOUT_MS:-600000}
     networks:
       - internal-net
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://localhost:9090/health').then(r=>{if(!r.ok)throw 1})"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     restart: unless-stopped
 
 networks:
