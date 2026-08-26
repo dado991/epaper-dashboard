@@ -68,7 +68,7 @@ describe('widget routes', () => {
     expect(created.name).toBe('My Static Text');
     expect(created.type).toBe('static_text');
     expect(created.config).toEqual({ text: 'Hello, world!' });
-    expect(created.refreshIntervalSeconds).toBe(10800);
+    expect(created.refreshIntervalMinutes).toBe(0);
     expect(created.lastFetchStatus).toBe('pending');
 
     // Read

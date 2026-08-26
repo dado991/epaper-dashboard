@@ -42,6 +42,7 @@ describe('runMigrations', () => {
         'render_cache',
         'schedules',
         'settings',
+        'widget_previews',
         'widgets',
       ].sort(),
     );
