@@ -10,11 +10,13 @@ import {
   updateWidget,
   WidgetNotFoundError,
   WidgetTypeNotFoundError,
+  type PreviewGenerationOptions,
 } from './service.js';
-import { getRegisteredTypes } from './providers/index.js';
+import { getProvider, getRegisteredTypes } from './providers/index.js';
 import type { ProviderContext } from './providers/types.js';
 import type { RenderQueue } from '../render/renderQueue.js';
 import { processAndCacheRender } from '../render/pipeline.js';
+import { renderWidgetPreviewHtml } from '../render/templateEngine.js';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
 import { ACCEPTED_MIME_TYPES, detectImageType, validateImage } from './imageValidation.js';
@@ -61,9 +63,19 @@ export interface WidgetRouteOptions {
  * routes require a valid session).
  */
 export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options?: WidgetRouteOptions): void {
+  // Build preview generation options if render infrastructure is available
+  const previewGenOptions: PreviewGenerationOptions | undefined =
+    options?.renderQueue && options?.internalRenderBaseUrl
+      ? { renderQueue: options.renderQueue, internalRenderBaseUrl: options.internalRenderBaseUrl }
+      : undefined;
+
   // GET /api/widgets — list all widgets
   app.get('/api/widgets', async () => {
-    return listWidgets(db);
+    const widgets = await listWidgets(db);
+    return widgets.map((w) => ({
+      ...w,
+      previewUrl: `/api/widgets/${w.id}/preview.png`,
+    }));
   });
 
   // GET /api/widgets/types — list registered provider types
@@ -141,6 +153,33 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
     }
   });
 
+  // POST /api/widgets/preview — render a widget preview as HTML from unsaved config
+  app.post<{ Body: { type?: unknown; config?: unknown } }>('/api/widgets/preview', async (request, reply) => {
+    const { type, config } = request.body ?? {};
+
+    if (typeof type !== 'string' || type.trim().length === 0) {
+      return reply.code(400).send({ error: 'type is required' });
+    }
+
+    const provider = getProvider(type);
+    if (!provider) {
+      return reply.code(400).send({ error: `Unknown widget type: ${type}` });
+    }
+
+    const ctx: ProviderContext = { timezone: 'UTC', unitSystem: 'metric' };
+
+    let data: unknown;
+    try {
+      data = await provider.fetch(config ?? {}, ctx);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Provider fetch failed';
+      return reply.code(500).send({ error: message });
+    }
+
+    const html = renderWidgetPreviewHtml(type, config ?? {}, data, { width: 400, height: 300 });
+    return reply.type('text/html').send(html);
+  });
+
   // GET /api/widgets/:id — get a single widget
   app.get<{ Params: IdParams }>('/api/widgets/:id', async (request, reply) => {
     const id = Number(request.params.id);
@@ -156,6 +195,27 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
       }
       throw error;
     }
+  });
+
+  // GET /api/widgets/:id/preview.png — serve the persisted widget preview image
+  app.get<{ Params: IdParams }>('/api/widgets/:id/preview.png', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return reply.code(400).send({ error: 'Invalid widget ID' });
+    }
+
+    const preview = await db.query.widgetPreviews.findFirst({
+      where: eq(schema.widgetPreviews.widgetId, id),
+    });
+
+    if (!preview) {
+      return reply.code(404).send({ error: 'No preview available' });
+    }
+
+    return reply
+      .header('Content-Type', 'image/png')
+      .header('Cache-Control', 'public, max-age=60')
+      .send(preview.imageData);
   });
 
   // POST /api/widgets — create a widget
@@ -175,12 +235,13 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
     }
 
     try {
+      const ctx = await getProviderContext(db);
       const widget = await createWidget(db, {
         name,
         type,
         config,
         refreshIntervalSeconds: refreshIntervalMinutes != null ? (refreshIntervalMinutes as number) * 60 : undefined,
-      });
+      }, previewGenOptions ? { preview: previewGenOptions, ctx } : undefined);
       return reply.code(201).send(widget);
     } catch (error) {
       if (error instanceof WidgetTypeNotFoundError) {
@@ -223,7 +284,8 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
     }
 
     try {
-      return await updateWidget(db, id, input);
+      const ctx = await getProviderContext(db);
+      return await updateWidget(db, id, input, previewGenOptions ? { preview: previewGenOptions, ctx } : undefined);
     } catch (error) {
       if (error instanceof WidgetNotFoundError) {
         return reply.code(404).send({ error: error.message });

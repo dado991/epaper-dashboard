@@ -14,7 +14,8 @@ import { eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { type LayoutTemplateKey, isValidLayoutTemplate } from '../dashboards/layoutTemplates.js';
-import { renderDashboardHtml, type SlotData } from './templateEngine.js';
+import { renderDashboardHtml, renderWidgetPreviewHtml, type SlotData } from './templateEngine.js';
+import { getProvider } from '../widgets/providers/index.js';
 
 export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
   app.get<{ Params: { dashboardId: string } }>(
@@ -91,6 +92,60 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
         resolutionWidth: dashboard.resolutionWidth,
         resolutionHeight: dashboard.resolutionHeight,
         slots,
+      });
+
+      return reply.type('text/html; charset=utf-8').send(html);
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    '/internal/widget-preview/:id',
+    async (request, reply) => {
+      const widgetId = Number.parseInt(request.params.id, 10);
+
+      if (!Number.isFinite(widgetId) || widgetId <= 0) {
+        return reply.status(400).send({ error: 'Invalid widget ID' });
+      }
+
+      const widget = await db.query.widgets.findFirst({
+        where: eq(schema.widgets.id, widgetId),
+      });
+
+      if (!widget) {
+        return reply.status(404).send({ error: 'Widget not found' });
+      }
+
+      let config: unknown = {};
+      try {
+        config = JSON.parse(widget.config);
+      } catch {
+        // Leave config as empty object if parse fails
+      }
+
+      const provider = getProvider(widget.type);
+      if (!provider) {
+        return reply.status(500).send({ error: `No provider for widget type: ${widget.type}` });
+      }
+
+      // Fetch fresh data using a default context (UTC timezone, metric units)
+      let data: unknown = null;
+      try {
+        data = await provider.fetch(config, { timezone: 'UTC', unitSystem: 'metric' });
+      } catch (err) {
+        request.log.error(`Widget preview fetch failed for widget ${widgetId}: ${err}`);
+        // Fall back to cached data if available
+        if (widget.lastDataJson) {
+          try {
+            data = JSON.parse(widget.lastDataJson);
+          } catch {
+            // Leave data as null
+          }
+        }
+      }
+
+      const html = renderWidgetPreviewHtml(widget.type, config, data, {
+        width: 400,
+        height: 300,
       });
 
       return reply.type('text/html; charset=utf-8').send(html);

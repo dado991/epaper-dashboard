@@ -165,6 +165,105 @@ ${slotFragments}
 </html>`;
 }
 
+export interface PreviewResolution {
+  width: number;
+  height: number;
+}
+
+/**
+ * Renders a single widget into an HTML page at a specified resolution
+ * for preview purposes. Uses the same font-face declarations and CSS reset
+ * as the dashboard renderer, but renders a single centered widget instead
+ * of a CSS grid.
+ *
+ * @param widgetType - The widget provider type key (e.g. 'static_text', 'datetime').
+ * @param config - Widget configuration object passed to the provider.
+ * @param data - Widget data object passed to the provider.
+ * @param resolution - Canvas dimensions for the preview (e.g. { width: 400, height: 300 }).
+ * @param baseUrl - Base URL for local static assets (fonts, icons). Defaults to '/static'.
+ * @returns Complete HTML document string.
+ */
+export function renderWidgetPreviewHtml(
+  widgetType: string,
+  config: unknown,
+  data: unknown,
+  resolution: PreviewResolution,
+  baseUrl = '/static',
+): string {
+  const provider = getProvider(widgetType);
+  let content: string;
+
+  if (provider) {
+    try {
+      content = provider.render(data, config);
+    } catch {
+      content = `<div class="slot-error">Render error</div>`;
+    }
+  } else {
+    content = `<div class="slot-error">Unknown widget type: ${escapeHtml(widgetType)}</div>`;
+  }
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=${resolution.width}, initial-scale=1" />
+<title>Widget Preview</title>
+<style>
+${generateFontFaceDeclarations(baseUrl)}
+@font-face {
+  font-family: 'Material Symbols';
+  font-style: normal;
+  font-weight: 400;
+  src: url('${baseUrl}/icons/MaterialSymbolsOutlined.woff2') format('woff2');
+}
+*, *::before, *::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+html, body {
+  width: ${resolution.width}px;
+  height: ${resolution.height}px;
+  overflow: hidden;
+  font-family: 'Inter', sans-serif;
+  font-size: 16px;
+  line-height: 1.4;
+  color: #000;
+  background: #fff;
+}
+.preview-container {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  overflow: hidden;
+}
+.material-symbols {
+  font-family: 'Material Symbols';
+  font-weight: normal;
+  font-style: normal;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+}
+</style>
+</head>
+<body>
+<div class="preview-container">
+${content}
+</div>
+</body>
+</html>`;
+}
+
 /**
  * Builds HTML fragments for each slot in the grid, ordered by slot index.
  */

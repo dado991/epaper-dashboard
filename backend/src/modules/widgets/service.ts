@@ -6,6 +6,8 @@ import type { ProviderContext } from './providers/types.js';
 import { computeContentHash } from '../scheduler/contentHash.js';
 import { deleteImage, storeImage } from './imageStore.js';
 import { validateImage } from './imageValidation.js';
+import type { RenderQueue } from '../render/renderQueue.js';
+import { renderWidgetPreviewHtml } from '../render/templateEngine.js';
 
 export interface CreateWidgetInput {
   name: string;
@@ -91,6 +93,71 @@ export function triggerBackgroundDownload(db: DbClient, widgetId: number, source
   });
 }
 
+/**
+ * Options for preview generation, passed through from route registration.
+ */
+export interface PreviewGenerationOptions {
+  renderQueue: RenderQueue;
+  internalRenderBaseUrl: string;
+}
+
+/**
+ * Fires a background preview generation for a widget. Renders the widget's
+ * current HTML at 400×300 via the render queue, then upserts the screenshot
+ * into the widgetPreviews table. Fire-and-forget: errors are logged silently.
+ */
+export function triggerPreviewGeneration(
+  db: DbClient,
+  widgetId: number,
+  widgetType: string,
+  config: unknown,
+  ctx: ProviderContext,
+  options: PreviewGenerationOptions,
+): void {
+  setImmediate(async () => {
+    try {
+      const provider = getProvider(widgetType);
+      if (!provider) return;
+
+      // Fetch current data for the widget
+      let data: unknown = null;
+      try {
+        data = await provider.fetch(config, ctx);
+      } catch {
+        // If fetch fails, try rendering with null data
+      }
+
+      // The internal endpoint will serve the preview HTML for screenshotting
+      const previewUrl = `${options.internalRenderBaseUrl}/internal/widget-preview/${widgetId}`;
+
+      const result = await options.renderQueue.enqueue({
+        dashboardId: -widgetId, // Use negative ID to avoid collisions with dashboard renders
+        url: previewUrl,
+        width: 400,
+        height: 300,
+      });
+
+      // Upsert the preview into the database
+      await db
+        .insert(schema.widgetPreviews)
+        .values({
+          widgetId,
+          imageData: result.screenshot,
+          generatedAt: new Date().toISOString(),
+        })
+        .onConflictDoUpdate({
+          target: schema.widgetPreviews.widgetId,
+          set: {
+            imageData: result.screenshot,
+            generatedAt: new Date().toISOString(),
+          },
+        });
+    } catch {
+      // Preview generation is fire-and-forget; failure is silent
+    }
+  });
+}
+
 export interface UpdateWidgetInput {
   name?: string;
   type?: string;
@@ -130,7 +197,11 @@ function shouldForceZeroInterval(type: string, config: unknown): boolean {
  * Creates a new widget, validating that the type is registered in the
  * provider registry.
  */
-export async function createWidget(db: DbClient, input: CreateWidgetInput) {
+export async function createWidget(
+  db: DbClient,
+  input: CreateWidgetInput,
+  previewOptions?: { preview: PreviewGenerationOptions; ctx: ProviderContext },
+) {
   if (!getProvider(input.type)) {
     throw new WidgetTypeNotFoundError(input.type);
   }
@@ -164,6 +235,18 @@ export async function createWidget(db: DbClient, input: CreateWidgetInput) {
     triggerBackgroundDownload(db, inserted!.id, sourceUrl);
   }
 
+  // Fire-and-forget preview generation (Req 3.5)
+  if (previewOptions) {
+    triggerPreviewGeneration(
+      db,
+      inserted!.id,
+      input.type,
+      input.config ?? {},
+      previewOptions.ctx,
+      previewOptions.preview,
+    );
+  }
+
   return widget;
 }
 
@@ -191,7 +274,12 @@ export async function getWidget(db: DbClient, id: number) {
 /**
  * Updates an existing widget.
  */
-export async function updateWidget(db: DbClient, id: number, input: UpdateWidgetInput) {
+export async function updateWidget(
+  db: DbClient,
+  id: number,
+  input: UpdateWidgetInput,
+  previewOptions?: { preview: PreviewGenerationOptions; ctx: ProviderContext },
+) {
   // Validate type if provided
   if (input.type !== undefined && !getProvider(input.type)) {
     throw new WidgetTypeNotFoundError(input.type);
@@ -252,6 +340,18 @@ export async function updateWidget(db: DbClient, id: number, input: UpdateWidget
   if (shouldDownload) {
     const sourceUrl = getSourceUrl(effectiveConfig)!;
     triggerBackgroundDownload(db, id, sourceUrl);
+  }
+
+  // Fire-and-forget preview generation (Req 3.5)
+  if (previewOptions) {
+    triggerPreviewGeneration(
+      db,
+      id,
+      effectiveType,
+      effectiveConfig,
+      previewOptions.ctx,
+      previewOptions.preview,
+    );
   }
 
   return widget;
