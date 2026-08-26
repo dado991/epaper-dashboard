@@ -40,6 +40,12 @@ export interface SchedulerOptions {
    */
   fetchTimeoutMs?: number;
   /**
+   * Maximum time (ms) a widget URL download may remain in 'fetching' state
+   * before being considered stale and transitioned to 'error'.
+   * Default: 120000 (2 minutes).
+   */
+  staleFetchTimeoutMs?: number;
+  /**
    * Logger interface.
    */
   logger?: {
@@ -87,6 +93,7 @@ export class WidgetScheduler {
   private readonly internalRenderBaseUrl: string;
   private readonly intervalMs: number;
   private readonly fetchTimeoutMs: number;
+  private readonly staleFetchTimeoutMs: number;
   private readonly logger: SchedulerOptions['logger'];
 
   constructor(options: SchedulerOptions) {
@@ -95,6 +102,7 @@ export class WidgetScheduler {
     this.internalRenderBaseUrl = options.internalRenderBaseUrl;
     this.intervalMs = options.intervalMs ?? 60_000;
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? 30_000;
+    this.staleFetchTimeoutMs = options.staleFetchTimeoutMs ?? 120_000;
     this.logger = options.logger;
   }
 
@@ -148,6 +156,9 @@ export class WidgetScheduler {
       const allWidgets = await this.db.select().from(schema.widgets);
 
       const now = new Date();
+
+      // Detect and transition stale fetches (Req 5.6, 5.7)
+      await this.expireStaleFetches(allWidgets, now);
 
       for (const widget of allWidgets) {
         if (!isWidgetDue(widget.lastFetchedAt, widget.refreshIntervalSeconds, now)) {
@@ -278,6 +289,34 @@ export class WidgetScheduler {
         .catch((err) => {
           this.logger?.error(`Re-render failed for dashboard ${dashboardId}`, err);
         });
+    }
+  }
+
+  /**
+   * Detects widgets stuck in 'fetching' state for longer than the configured
+   * stale fetch timeout, and transitions them to 'error' (Req 5.6, 5.7).
+   */
+  private async expireStaleFetches(
+    allWidgets: (typeof schema.widgets.$inferSelect)[],
+    now: Date,
+  ): Promise<void> {
+    for (const widget of allWidgets) {
+      if (widget.lastFetchStatus !== 'fetching') continue;
+      if (!widget.lastFetchedAt) continue;
+
+      const fetchStarted = new Date(widget.lastFetchedAt).getTime();
+      if (isNaN(fetchStarted)) continue;
+
+      const elapsed = now.getTime() - fetchStarted;
+      if (elapsed > this.staleFetchTimeoutMs) {
+        this.logger?.warn(
+          `Widget ${widget.id} stale fetch detected (${elapsed}ms > ${this.staleFetchTimeoutMs}ms), marking as error`,
+        );
+        await this.db
+          .update(schema.widgets)
+          .set({ lastFetchStatus: 'error' })
+          .where(eq(schema.widgets.id, widget.id));
+      }
     }
   }
 

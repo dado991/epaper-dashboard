@@ -4,13 +4,91 @@ import * as schema from '../../db/schema.js';
 import { getProvider, getRegisteredTypes } from './providers/index.js';
 import type { ProviderContext } from './providers/types.js';
 import { computeContentHash } from '../scheduler/contentHash.js';
-import { deleteImage } from './imageStore.js';
+import { deleteImage, storeImage } from './imageStore.js';
+import { validateImage } from './imageValidation.js';
 
 export interface CreateWidgetInput {
   name: string;
   type: string;
   config: unknown;
   refreshIntervalSeconds?: number;
+}
+
+/**
+ * Determines whether a static_image widget with url mode needs a background download.
+ */
+function needsUrlDownload(type: string, config: unknown): boolean {
+  if (type !== 'static_image') return false;
+  const cfg = (config ?? {}) as Record<string, unknown>;
+  return cfg.imageSourceMode === 'url' && typeof cfg.sourceUrl === 'string' && cfg.sourceUrl.length > 0;
+}
+
+/**
+ * Returns the sourceUrl from a static_image widget config, or undefined.
+ */
+function getSourceUrl(config: unknown): string | undefined {
+  const cfg = (config ?? {}) as Record<string, unknown>;
+  return typeof cfg.sourceUrl === 'string' ? cfg.sourceUrl : undefined;
+}
+
+/**
+ * Fires a background image download for a static_image widget with url mode.
+ * Downloads the image, validates it, stores it, and updates the DB.
+ * On failure, sets lastFetchStatus to 'error' and preserves existing image.
+ */
+export function triggerBackgroundDownload(db: DbClient, widgetId: number, sourceUrl: string): void {
+  setImmediate(async () => {
+    try {
+      const response = await fetch(sourceUrl, {
+        signal: AbortSignal.timeout(30_000),
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} ${response.statusText}`);
+      }
+
+      const arrayBuffer = await response.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
+
+      // Validate image (size + magic bytes)
+      const mimeType = await validateImage(buffer);
+
+      // Get the current widget row to find existing image path
+      const currentRow = await db.query.widgets.findFirst({
+        where: eq(schema.widgets.id, widgetId),
+      });
+      if (!currentRow) return; // Widget deleted in the meantime
+
+      const currentConfig = JSON.parse(currentRow.config) as Record<string, unknown>;
+      const previousPath = typeof currentConfig.src === 'string' ? currentConfig.src : undefined;
+
+      // Store the image
+      const newPath = await storeImage(widgetId, buffer, mimeType, previousPath);
+
+      // Update widget: set src in config and status to 'ok'
+      currentConfig.src = newPath;
+
+      await db
+        .update(schema.widgets)
+        .set({
+          config: JSON.stringify(currentConfig),
+          lastFetchStatus: 'ok',
+          lastFetchedAt: new Date().toISOString(),
+        })
+        .where(eq(schema.widgets.id, widgetId));
+    } catch {
+      // On failure: set status to 'error', preserve existing image
+      await db
+        .update(schema.widgets)
+        .set({
+          lastFetchStatus: 'error',
+        })
+        .where(eq(schema.widgets.id, widgetId))
+        .catch(() => {
+          // If even the error status update fails (e.g. widget deleted), ignore
+        });
+    }
+  });
 }
 
 export interface UpdateWidgetInput {
@@ -62,6 +140,10 @@ export async function createWidget(db: DbClient, input: CreateWidgetInput) {
     ? 0
     : (input.refreshIntervalSeconds ?? 10800);
 
+  // Determine initial fetch status: 'fetching' for url-mode static_image (Req 5.1)
+  const isUrlDownload = needsUrlDownload(input.type, input.config);
+  const now = new Date().toISOString();
+
   const [inserted] = await db
     .insert(schema.widgets)
     .values({
@@ -69,11 +151,20 @@ export async function createWidget(db: DbClient, input: CreateWidgetInput) {
       type: input.type,
       config: JSON.stringify(input.config ?? {}),
       refreshIntervalSeconds,
-      lastFetchStatus: 'pending',
+      lastFetchStatus: isUrlDownload ? 'fetching' : 'pending',
+      lastFetchedAt: isUrlDownload ? now : undefined,
     })
     .returning();
 
-  return formatWidget(inserted!);
+  const widget = formatWidget(inserted!);
+
+  // Fire background download for url-mode static_image (Req 5.1, 5.2, 5.3)
+  if (isUrlDownload) {
+    const sourceUrl = getSourceUrl(input.config)!;
+    triggerBackgroundDownload(db, inserted!.id, sourceUrl);
+  }
+
+  return widget;
 }
 
 /**
@@ -126,6 +217,25 @@ export async function updateWidget(db: DbClient, id: number, input: UpdateWidget
     updates.refreshIntervalSeconds = 0;
   }
 
+  // Detect if we need a background URL download (Req 5.1, 5.5)
+  const isUrlDownload = needsUrlDownload(effectiveType, effectiveConfig);
+  let shouldDownload = false;
+
+  if (isUrlDownload) {
+    const newSourceUrl = getSourceUrl(effectiveConfig);
+    const oldConfig = JSON.parse(existing.config) as Record<string, unknown>;
+    const oldSourceUrl = getSourceUrl(oldConfig);
+    const oldMode = oldConfig.imageSourceMode;
+
+    // Trigger download if: URL changed, or mode switched to 'url' (Req 5.5)
+    if (newSourceUrl !== oldSourceUrl || oldMode !== 'url') {
+      shouldDownload = true;
+      const now = new Date().toISOString();
+      updates.lastFetchStatus = 'fetching';
+      updates.lastFetchedAt = now;
+    }
+  }
+
   if (Object.keys(updates).length === 0) {
     return formatWidget(existing);
   }
@@ -136,7 +246,15 @@ export async function updateWidget(db: DbClient, id: number, input: UpdateWidget
     .where(eq(schema.widgets.id, id))
     .returning();
 
-  return formatWidget(updated!);
+  const widget = formatWidget(updated!);
+
+  // Fire background download if URL changed or mode switched to url (Req 5.1, 5.2, 5.3, 5.5)
+  if (shouldDownload) {
+    const sourceUrl = getSourceUrl(effectiveConfig)!;
+    triggerBackgroundDownload(db, id, sourceUrl);
+  }
+
+  return widget;
 }
 
 /**

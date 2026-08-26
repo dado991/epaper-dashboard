@@ -17,7 +17,7 @@ import type { RenderQueue } from '../render/renderQueue.js';
 import { processAndCacheRender } from '../render/pipeline.js';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
-import { validateImage } from './imageValidation.js';
+import { ACCEPTED_MIME_TYPES, detectImageType, validateImage } from './imageValidation.js';
 import { storeImage } from './imageStore.js';
 
 /**
@@ -69,6 +69,76 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
   // GET /api/widgets/types — list registered provider types
   app.get('/api/widgets/types', async () => {
     return { types: getRegisteredTypes() };
+  });
+
+  // GET /api/widgets/test-url — test URL reachability and detect image type
+  app.get<{ Querystring: { url?: string } }>('/api/widgets/test-url', async (request, reply) => {
+    const url = request.query.url;
+    if (!url || typeof url !== 'string') {
+      return reply.code(400).send({ error: 'url query parameter is required' });
+    }
+
+    // Basic URL validation
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      return reply.code(400).send({ reachable: false, error: 'Invalid URL' });
+    }
+
+    if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+      return reply.code(400).send({ reachable: false, error: 'Only HTTP and HTTPS URLs are supported' });
+    }
+
+    const TIMEOUT_MS = 10_000;
+    const acceptedSet = new Set<string>(ACCEPTED_MIME_TYPES);
+
+    // Step 1: Try HEAD request
+    try {
+      const headResponse = await fetch(url, {
+        method: 'HEAD',
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+
+      if (headResponse.ok) {
+        const contentType = headResponse.headers.get('content-type')?.split(';')[0]?.trim();
+        if (contentType && acceptedSet.has(contentType)) {
+          return { reachable: true, detectedType: contentType };
+        }
+      }
+    } catch {
+      // HEAD failed — fall through to ranged GET
+    }
+
+    // Step 2: Ranged GET for magic-byte detection
+    try {
+      const getResponse = await fetch(url, {
+        method: 'GET',
+        headers: { Range: 'bytes=0-8191' },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+
+      if (!getResponse.ok && getResponse.status !== 206) {
+        return { reachable: false, error: `Server returned status ${getResponse.status}` };
+      }
+
+      const arrayBuffer = await getResponse.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
+
+      if (buffer.length === 0) {
+        return { reachable: false, error: 'Empty response body' };
+      }
+
+      const detectedType = await detectImageType(buffer);
+      if (detectedType) {
+        return { reachable: true, detectedType };
+      }
+
+      return { reachable: false, error: 'Could not detect a supported image type' };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Connection failed';
+      return { reachable: false, error: message };
+    }
   });
 
   // GET /api/widgets/:id — get a single widget

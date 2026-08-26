@@ -42,6 +42,7 @@ async function main(): Promise<void> {
     renderQueue,
     internalRenderBaseUrl,
     intervalMs: schedulerIntervalMs,
+    staleFetchTimeoutMs: config.widgetFetchTimeoutMs,
     logger: {
       info: (msg, ...args) => console.log(`[scheduler] ${msg}`, ...args),
       error: (msg, ...args) => console.error(`[scheduler] ${msg}`, ...args),
