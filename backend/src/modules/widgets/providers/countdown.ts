@@ -1,6 +1,7 @@
 import type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
+import { typographyToCss, type TypographyConfig } from './typography.js';
 
-export interface CountdownConfig {
+export interface CountdownConfig extends TypographyConfig {
   /** Target date/time in ISO 8601 format (e.g. '2025-12-31T23:59:59'). */
   targetDate: string;
   /** Label displayed above the countdown (e.g. 'New Year'). */
@@ -64,17 +65,18 @@ export const countdownProvider: WidgetProvider<CountdownConfig, CountdownData> =
     return computeCountdown(now, target, config.label ?? '');
   },
 
-  render(data: CountdownData, _config: CountdownConfig): HtmlFragment {
+  render(data: CountdownData, config: CountdownConfig): HtmlFragment {
+    const css = typographyToCss(config);
     const labelHtml = data.label ? `<div style="font-size:14px;margin-bottom:4px">${escapeHtml(data.label)}</div>` : '';
     if (data.isPast) {
-      return `${labelHtml}<div style="font-size:20px;font-weight:bold">Event passed</div>`;
+      return `<div style="${css}">${labelHtml}<div style="font-size:20px;font-weight:bold">Event passed</div></div>`;
     }
     const parts: string[] = [];
     if (data.days > 0) parts.push(`${data.days}d`);
     if (data.hours > 0 || data.days > 0) parts.push(`${data.hours}h`);
     parts.push(`${data.minutes}m`);
     parts.push(`${data.seconds}s`);
-    return `${labelHtml}<div style="font-size:20px;font-weight:bold">${parts.join(' ')}</div>`;
+    return `<div style="${css}">${labelHtml}<div style="font-size:20px;font-weight:bold">${parts.join(' ')}</div></div>`;
   },
 };
 

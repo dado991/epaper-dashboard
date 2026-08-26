@@ -1,10 +1,17 @@
 import type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
 
 export interface StaticImageConfig {
-  /** URL or local path to the image asset. */
+  /** 'upload' | 'url' */
+  imageSourceMode?: 'upload' | 'url';
+  /** Remote URL (url mode only) */
+  sourceUrl?: string;
+  /** Resolved local file path (set by system, not user) */
   src: string;
   alt?: string;
-  objectFit?: 'contain' | 'cover' | 'fill';
+  objectFit?: 'contain' | 'cover' | 'fill' | 'none';
+  objectPosition?: string;
+  conversionMode?: 'threshold' | 'dither';
+  thresholdValue?: number;
 }
 
 export interface StaticImageData {
@@ -27,7 +34,8 @@ export const staticImageProvider: WidgetProvider<StaticImageConfig, StaticImageD
 
   render(data: StaticImageData, config: StaticImageConfig): HtmlFragment {
     const objectFit = config.objectFit ?? 'contain';
-    return `<img src="${escapeAttr(data.src)}" alt="${escapeAttr(data.alt)}" style="width:100%;height:100%;object-fit:${objectFit}" />`;
+    const objectPosition = config.objectPosition ?? 'center';
+    return `<img src="${escapeAttr(data.src)}" alt="${escapeAttr(data.alt)}" style="width:100%;height:100%;object-fit:${objectFit};object-position:${objectPosition}" />`;
   },
 };
 
