@@ -16,6 +16,52 @@ import {
   type SlotGeometry,
 } from '../dashboards/layoutTemplates.js';
 import { getProvider } from '../widgets/providers/index.js';
+import { FONT_FAMILIES } from '../widgets/providers/typography.js';
+
+/**
+ * Mapping from font family name to its filename prefix (without weight suffix or extension).
+ * "System Default" is excluded — it uses the OS font stack and needs no @font-face.
+ */
+const FONT_FILE_MAP: Record<string, string> = {
+  Inter: 'Inter',
+  'Roboto Slab': 'RobotoSlab',
+  Bitter: 'Bitter',
+  'IBM Plex Sans': 'IBMPlexSans',
+  'IBM Plex Mono': 'IBMPlexMono',
+  Literata: 'Literata',
+  Archivo: 'Archivo',
+  'Space Grotesk': 'SpaceGrotesk',
+  'Public Sans': 'PublicSans',
+};
+
+/**
+ * Generates @font-face CSS declarations for all fonts in FONT_FAMILIES
+ * (excluding "System Default"), with both regular (400) and bold (700) weights.
+ */
+function generateFontFaceDeclarations(baseUrl: string): string {
+  const declarations: string[] = [];
+
+  for (const family of FONT_FAMILIES) {
+    if (family === 'System Default') continue;
+    const filePrefix = FONT_FILE_MAP[family];
+    if (!filePrefix) continue;
+
+    declarations.push(`@font-face {
+  font-family: '${family}';
+  font-style: normal;
+  font-weight: 400;
+  src: url('${baseUrl}/fonts/${filePrefix}-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: '${family}';
+  font-style: normal;
+  font-weight: 700;
+  src: url('${baseUrl}/fonts/${filePrefix}-Bold.woff2') format('woff2');
+}`);
+  }
+
+  return declarations.join('\n');
+}
 
 export interface SlotData {
   slotIndex: number;
@@ -56,18 +102,7 @@ export function renderDashboardHtml(input: RenderDashboardInput, baseUrl = '/sta
 <meta name="viewport" content="width=${input.resolutionWidth}, initial-scale=1" />
 <title>Dashboard ${input.dashboardId}</title>
 <style>
-@font-face {
-  font-family: 'Inter';
-  font-style: normal;
-  font-weight: 400;
-  src: url('${baseUrl}/fonts/Inter-Regular.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Inter';
-  font-style: normal;
-  font-weight: 700;
-  src: url('${baseUrl}/fonts/Inter-Bold.woff2') format('woff2');
-}
+${generateFontFaceDeclarations(baseUrl)}
 @font-face {
   font-family: 'Material Symbols';
   font-style: normal;
