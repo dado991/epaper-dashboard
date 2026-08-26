@@ -280,7 +280,25 @@ export async function removeWidgetFromSlot(
 export async function listDashboardWidgets(db: DbClient, dashboardId: number) {
   await getDashboard(db, dashboardId);
 
-  return db.query.dashboardWidgets.findMany({
+  const rows = await db.query.dashboardWidgets.findMany({
     where: eq(schema.dashboardWidgets.dashboardId, dashboardId),
   });
+
+  // Enrich with widget name and type
+  if (rows.length === 0) return [];
+
+  const widgetIds = rows.map((r) => r.widgetId);
+  const widgets = await db
+    .select({ id: schema.widgets.id, name: schema.widgets.name, type: schema.widgets.type })
+    .from(schema.widgets)
+    .where(inArray(schema.widgets.id, widgetIds));
+
+  const widgetMap = new Map(widgets.map((w) => [w.id, w]));
+
+  return rows.map((r) => ({
+    slotIndex: r.slotIndex,
+    widgetId: r.widgetId,
+    widgetName: widgetMap.get(r.widgetId)?.name ?? null,
+    widgetType: widgetMap.get(r.widgetId)?.type ?? null,
+  }));
 }
