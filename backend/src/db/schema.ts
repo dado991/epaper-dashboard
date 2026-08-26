@@ -21,6 +21,14 @@ export const dashboards = sqliteTable('dashboards', {
   orientation: text('orientation').notNull(),
   // 'monochrome' | 'color'
   colorMode: text('color_mode').notNull(),
+  // Box style: border
+  // 'none' | 'solid' | 'dashed' | 'dotted'
+  boxBorderStyle: text('box_border_style').notNull().default('none'),
+  boxBorderWidth: integer('box_border_width').notNull().default(1),
+  // Hex color string e.g. '#000000'
+  boxBorderColor: text('box_border_color').notNull().default('#000000'),
+  // Box style: background hex color e.g. '#ffffff' or 'transparent'
+  boxBackground: text('box_background').notNull().default('transparent'),
 });
 
 export const devices = sqliteTable('devices', {

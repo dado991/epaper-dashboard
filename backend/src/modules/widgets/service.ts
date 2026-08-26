@@ -96,10 +96,14 @@ export function triggerBackgroundDownload(db: DbClient, widgetId: number, source
       // Update widget: set src in config and status to 'ok'
       currentConfig.src = newPath;
 
+      // Also persist lastDataJson so the dashboard render has data available
+      const dataJson = JSON.stringify({ src: newPath, alt: (currentConfig.alt as string) ?? '' });
+
       await db
         .update(schema.widgets)
         .set({
           config: JSON.stringify(currentConfig),
+          lastDataJson: dataJson,
           lastFetchStatus: 'ok',
           lastFetchedAt: new Date().toISOString(),
         })
@@ -324,7 +328,16 @@ export async function updateWidget(
   const updates: Record<string, unknown> = {};
   if (input.name !== undefined) updates.name = input.name;
   if (input.type !== undefined) updates.type = input.type;
-  if (input.config !== undefined) updates.config = JSON.stringify(input.config);
+  if (input.config !== undefined) {
+    // For static_image widgets, preserve system-managed fields (src) that the
+    // frontend doesn't send back. The upload/download handlers set these.
+    const newConfig = input.config as Record<string, unknown>;
+    const existingConfig = JSON.parse(existing.config) as Record<string, unknown>;
+    if ((input.type ?? existing.type) === 'static_image' && existingConfig.src && newConfig.src === undefined) {
+      newConfig.src = existingConfig.src;
+    }
+    updates.config = JSON.stringify(newConfig);
+  }
   if (input.refreshIntervalSeconds !== undefined) updates.refreshIntervalSeconds = input.refreshIntervalSeconds;
 
   // Enforce zero refresh interval for static widgets (Req 1.2, 1.3)
@@ -344,8 +357,10 @@ export async function updateWidget(
     const oldSourceUrl = getSourceUrl(oldConfig);
     const oldMode = oldConfig.imageSourceMode;
 
-    // Trigger download if: URL changed, or mode switched to 'url' (Req 5.5)
-    if (newSourceUrl !== oldSourceUrl || oldMode !== 'url') {
+    // Trigger download if: URL changed, mode switched to 'url', or local
+    // cached file is missing (e.g. after container recreation) (Req 5.5)
+    const hasLocalCopy = typeof oldConfig.src === 'string' && oldConfig.src.length > 0;
+    if (newSourceUrl !== oldSourceUrl || oldMode !== 'url' || !hasLocalCopy) {
       shouldDownload = true;
       const now = new Date().toISOString();
       updates.lastFetchStatus = 'fetching';

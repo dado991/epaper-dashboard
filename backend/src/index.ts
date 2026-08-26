@@ -50,6 +50,7 @@ async function main(): Promise<void> {
     internalRenderBaseUrl,
     imageBaseUrl: config.imageBaseUrl,
     loggerInstance: adminLogger,
+    disableAuth: config.disableAuth,
   });
   const imageApp = buildApp({
     listener: 'image',
@@ -70,6 +71,10 @@ async function main(): Promise<void> {
     { adminPort: config.adminPort, imagePort: config.imagePort, internalPort: config.internalPort },
     'Backend service started',
   );
+
+  if (config.disableAuth) {
+    rootLogger.warn('Authentication is DISABLED via DISABLE_AUTH env var — do NOT use in production');
+  }
 
   // Start the widget fetch scheduler (Requirements 4.1-4.5)
   const schedulerIntervalMs = Number(process.env.SCHEDULER_INTERVAL_MS) || 60_000;

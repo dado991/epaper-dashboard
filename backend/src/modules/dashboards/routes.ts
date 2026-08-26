@@ -22,6 +22,8 @@ import * as schema from '../../db/schema.js';
 
 const VALID_ORIENTATIONS = new Set(['landscape', 'portrait']);
 const VALID_COLOR_MODES = new Set(['monochrome', 'color']);
+const VALID_BOX_BORDER_STYLES = new Set(['none', 'solid', 'dashed', 'dotted']);
+const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 
 interface CreateDashboardBody {
   name?: unknown;
@@ -30,6 +32,10 @@ interface CreateDashboardBody {
   resolutionHeight?: unknown;
   orientation?: unknown;
   colorMode?: unknown;
+  boxBorderStyle?: unknown;
+  boxBorderWidth?: unknown;
+  boxBorderColor?: unknown;
+  boxBackground?: unknown;
 }
 
 interface UpdateDashboardBody {
@@ -39,6 +45,10 @@ interface UpdateDashboardBody {
   resolutionHeight?: unknown;
   orientation?: unknown;
   colorMode?: unknown;
+  boxBorderStyle?: unknown;
+  boxBorderWidth?: unknown;
+  boxBorderColor?: unknown;
+  boxBackground?: unknown;
 }
 
 interface AssignWidgetBody {
@@ -59,7 +69,8 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient): voi
   // ─── Dashboard CRUD ─────────────────────────────────────────────────────
 
   app.post<{ Body: CreateDashboardBody }>('/api/dashboards', async (request, reply) => {
-    const { name, layoutTemplate, resolutionWidth, resolutionHeight, orientation, colorMode } =
+    const { name, layoutTemplate, resolutionWidth, resolutionHeight, orientation, colorMode,
+      boxBorderStyle, boxBorderWidth, boxBorderColor, boxBackground } =
       request.body ?? {};
 
     if (typeof name !== 'string' || name.trim().length === 0) {
@@ -82,6 +93,18 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient): voi
     if (typeof colorMode !== 'string' || !VALID_COLOR_MODES.has(colorMode)) {
       return reply.code(400).send({ error: "colorMode must be 'monochrome' or 'color'" });
     }
+    if (boxBorderStyle !== undefined && (typeof boxBorderStyle !== 'string' || !VALID_BOX_BORDER_STYLES.has(boxBorderStyle))) {
+      return reply.code(400).send({ error: "boxBorderStyle must be one of: none, solid, dashed, dotted" });
+    }
+    if (boxBorderWidth !== undefined && (typeof boxBorderWidth !== 'number' || boxBorderWidth < 0 || boxBorderWidth > 20)) {
+      return reply.code(400).send({ error: 'boxBorderWidth must be a number between 0 and 20' });
+    }
+    if (boxBorderColor !== undefined && (typeof boxBorderColor !== 'string' || !HEX_COLOR_REGEX.test(boxBorderColor))) {
+      return reply.code(400).send({ error: 'boxBorderColor must be a hex color (e.g. #000000)' });
+    }
+    if (boxBackground !== undefined && boxBackground !== 'transparent' && (typeof boxBackground !== 'string' || !HEX_COLOR_REGEX.test(boxBackground))) {
+      return reply.code(400).send({ error: "boxBackground must be 'transparent' or a hex color (e.g. #ffffff)" });
+    }
 
     const dashboard = await createDashboard(db, {
       name: name.trim(),
@@ -90,6 +113,10 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient): voi
       resolutionHeight,
       orientation,
       colorMode,
+      ...(boxBorderStyle !== undefined && { boxBorderStyle }),
+      ...(boxBorderWidth !== undefined && { boxBorderWidth }),
+      ...(boxBorderColor !== undefined && { boxBorderColor }),
+      ...(boxBackground !== undefined && { boxBackground: boxBackground as string }),
     });
 
     return reply.code(201).send(dashboard);
@@ -124,7 +151,8 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient): voi
         return reply.code(400).send({ error: 'id must be a number' });
       }
 
-      const { name, layoutTemplate, resolutionWidth, resolutionHeight, orientation, colorMode } =
+      const { name, layoutTemplate, resolutionWidth, resolutionHeight, orientation, colorMode,
+        boxBorderStyle, boxBorderWidth, boxBorderColor, boxBackground } =
         request.body ?? {};
 
       const updates: Record<string, unknown> = {};
@@ -166,6 +194,30 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient): voi
           return reply.code(400).send({ error: "colorMode must be 'monochrome' or 'color'" });
         }
         updates.colorMode = colorMode;
+      }
+      if (boxBorderStyle !== undefined) {
+        if (typeof boxBorderStyle !== 'string' || !VALID_BOX_BORDER_STYLES.has(boxBorderStyle)) {
+          return reply.code(400).send({ error: "boxBorderStyle must be one of: none, solid, dashed, dotted" });
+        }
+        updates.boxBorderStyle = boxBorderStyle;
+      }
+      if (boxBorderWidth !== undefined) {
+        if (typeof boxBorderWidth !== 'number' || boxBorderWidth < 0 || boxBorderWidth > 20) {
+          return reply.code(400).send({ error: 'boxBorderWidth must be a number between 0 and 20' });
+        }
+        updates.boxBorderWidth = boxBorderWidth;
+      }
+      if (boxBorderColor !== undefined) {
+        if (typeof boxBorderColor !== 'string' || !HEX_COLOR_REGEX.test(boxBorderColor)) {
+          return reply.code(400).send({ error: 'boxBorderColor must be a hex color (e.g. #000000)' });
+        }
+        updates.boxBorderColor = boxBorderColor;
+      }
+      if (boxBackground !== undefined) {
+        if (boxBackground !== 'transparent' && (typeof boxBackground !== 'string' || !HEX_COLOR_REGEX.test(boxBackground))) {
+          return reply.code(400).send({ error: "boxBackground must be 'transparent' or a hex color (e.g. #ffffff)" });
+        }
+        updates.boxBackground = boxBackground;
       }
 
       if (Object.keys(updates).length === 0) {

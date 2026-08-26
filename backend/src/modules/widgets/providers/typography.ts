@@ -34,9 +34,9 @@ export const TYPOGRAPHY_DEFAULTS: Required<TypographyConfig> = {
 export function resolveFontFamily(family: string | undefined): string {
   const resolved = family ?? TYPOGRAPHY_DEFAULTS.fontFamily;
   if (resolved === 'System Default') {
-    return 'system-ui, -apple-system, sans-serif';
+    return "system-ui, -apple-system, 'Noto Color Emoji', sans-serif";
   }
-  return `'${resolved}', sans-serif`;
+  return `'${resolved}', 'Noto Color Emoji', sans-serif`;
 }
 
 /**

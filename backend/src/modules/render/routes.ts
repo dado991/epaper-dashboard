@@ -92,6 +92,10 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
         resolutionWidth: dashboard.resolutionWidth,
         resolutionHeight: dashboard.resolutionHeight,
         slots,
+        boxBorderStyle: dashboard.boxBorderStyle,
+        boxBorderWidth: dashboard.boxBorderWidth,
+        boxBorderColor: dashboard.boxBorderColor,
+        boxBackground: dashboard.boxBackground,
       });
 
       return reply.type('text/html; charset=utf-8').send(html);

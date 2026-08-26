@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
@@ -12,7 +13,7 @@ import { registerImageServingRoutes } from './modules/image-serving/routes.js';
 import { registerRenderRoutes } from './modules/render/routes.js';
 import type { Logger } from './logger.js';
 import type { RenderQueue } from './modules/render/renderQueue.js';
-import { requireAuth } from './modules/settings/authHook.js';
+import { createAuthHook } from './modules/settings/authHook.js';
 import { registerSettingsRoutes } from './modules/settings/routes.js';
 import { registerWidgetRoutes } from './modules/widgets/routes.js';
 
@@ -78,6 +79,11 @@ export interface BuildAppOptions {
    * Example: 'http://192.168.1.50:8081'
    */
   imageBaseUrl?: string;
+  /**
+   * When true, skip session authentication on the admin listener.
+   * Useful for local development/debugging. NEVER enable in production.
+   */
+  disableAuth?: boolean;
 }
 
 /**
@@ -130,7 +136,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
     registerSettingsRoutes(app, options.db);
 
-    app.addHook('onRequest', requireAuth);
+    app.addHook('onRequest', createAuthHook({ disableAuth: options.disableAuth }));
 
     registerDeviceRoutes(app, options.db);
     registerWidgetRoutes(app, options.db, {
@@ -210,6 +216,16 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       wildcard: false,
     });
 
+    // Serve widget images on the admin listener so in-browser previews
+    // (srcdoc iframes) can load them directly via <img src="/static/widget-images/...">.
+    const adminWidgetImageDir = path.resolve(process.env.WIDGET_IMAGE_DIR || './data/widget-images');
+    mkdirSync(adminWidgetImageDir, { recursive: true });
+    void app.register(fastifyStatic, {
+      root: adminWidgetImageDir,
+      prefix: '/static/widget-images/',
+      decorateReply: false,
+    });
+
     // SPA fallback: any non-API route that doesn't match a static file
     // serves index.html so Vue Router can handle client-side navigation.
     app.setNotFoundHandler(async (_request, reply) => {
@@ -249,6 +265,16 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     void app.register(fastifyStatic, {
       root: path.resolve(immichCacheDir),
       prefix: '/static/immich-cache/',
+      decorateReply: false,
+    });
+
+    // Serve uploaded/downloaded widget images at /static/widget-images/ so
+    // the render container can load them via HTTP during screenshot.
+    const widgetImageDir = path.resolve(process.env.WIDGET_IMAGE_DIR || './data/widget-images');
+    mkdirSync(widgetImageDir, { recursive: true });
+    void app.register(fastifyStatic, {
+      root: widgetImageDir,
+      prefix: '/static/widget-images/',
       decorateReply: false,
     });
 

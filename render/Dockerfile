@@ -18,6 +18,13 @@ FROM ghcr.io/puppeteer/puppeteer:latest AS runtime
 WORKDIR /home/pptruser/app
 ENV NODE_ENV=production
 
+# Install Noto Color Emoji font so Chromium can render emoji characters.
+# Switch to root to install, then back to pptruser.
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-color-emoji \
+    && rm -rf /var/lib/apt/lists/*
+USER pptruser
+
 # Puppeteer in this image already knows where Chrome is; skip redundant download.
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
 

@@ -46,6 +46,12 @@ export interface AppConfig {
    * Defaults to 'info' if unset or invalid.
    */
   logLevel: LogLevel;
+  /**
+   * When true, the admin listener skips session authentication entirely.
+   * Useful for local development/debugging. NEVER enable in production.
+   * Controlled by the `DISABLE_AUTH` environment variable (set to "true" or "1").
+   */
+  disableAuth: boolean;
 }
 
 function parsePort(value: string | undefined, fallback: number): number {
@@ -89,5 +95,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     imageBaseUrl: env.IMAGE_BASE_URL ?? `http://localhost:${imagePort}`,
     widgetFetchTimeoutMs: parseMs(env.WIDGET_FETCH_TIMEOUT_MS, 120_000),
     logLevel: parseLogLevel(env.LOG_LEVEL),
+    disableAuth: env.DISABLE_AUTH === 'true' || env.DISABLE_AUTH === '1',
   };
 }

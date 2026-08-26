@@ -61,7 +61,7 @@ async function handlePreview() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ type: widget.value.type, config }),
+      body: JSON.stringify({ type: widget.value.type, config, widgetId }),
     });
     if (!res.ok) throw new Error('Preview failed');
     previewHtml.value = await res.text();

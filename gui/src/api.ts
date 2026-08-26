@@ -219,6 +219,10 @@ export interface Dashboard {
   resolutionHeight: number;
   orientation: string;
   colorMode: string;
+  boxBorderStyle: string;
+  boxBorderWidth: number;
+  boxBorderColor: string;
+  boxBackground: string;
   widgets?: DashboardWidget[];
 }
 
@@ -249,6 +253,10 @@ export function createDashboard(data: {
   resolutionHeight: number;
   orientation: string;
   colorMode: string;
+  boxBorderStyle?: string;
+  boxBorderWidth?: number;
+  boxBorderColor?: string;
+  boxBackground?: string;
 }) {
   return request<Dashboard>('POST', '/api/dashboards', data);
 }
@@ -262,6 +270,10 @@ export function updateDashboard(
     resolutionHeight?: number;
     orientation?: string;
     colorMode?: string;
+    boxBorderStyle?: string;
+    boxBorderWidth?: number;
+    boxBorderColor?: string;
+    boxBackground?: string;
   },
 ) {
   return request<Dashboard & { removedSlots?: number[] }>('PATCH', `/api/dashboards/${id}`, data);

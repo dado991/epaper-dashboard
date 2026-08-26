@@ -11,6 +11,10 @@ const resolutionWidth = ref(800);
 const resolutionHeight = ref(480);
 const orientation = ref('landscape');
 const colorMode = ref('monochrome');
+const boxBorderStyle = ref('none');
+const boxBorderWidth = ref(1);
+const boxBorderColor = ref('#000000');
+const boxBackground = ref('transparent');
 const error = ref('');
 const submitting = ref(false);
 const templates = ref<Record<string, LayoutTemplate>>({});
@@ -50,6 +54,10 @@ async function handleSubmit() {
       resolutionHeight: resolutionHeight.value,
       orientation: orientation.value,
       colorMode: colorMode.value,
+      boxBorderStyle: boxBorderStyle.value,
+      boxBorderWidth: boxBorderWidth.value,
+      boxBorderColor: boxBorderColor.value,
+      boxBackground: boxBackground.value,
     });
     await router.push(`/dashboards/${dashboard.id}/edit`);
   } catch (err) {
@@ -110,6 +118,40 @@ async function handleSubmit() {
           <option value="monochrome">Monochrome</option>
           <option value="color">Color</option>
         </select>
+      </div>
+
+      <hr style="margin: 1rem 0" />
+      <h3 style="font-size: 0.95rem; margin-bottom: 0.5rem">Box Style</h3>
+
+      <div class="form-group">
+        <label for="dash-border-style">Border Style</label>
+        <select id="dash-border-style" v-model="boxBorderStyle" data-testid="dashboard-border-style">
+          <option value="none">None</option>
+          <option value="solid">Solid</option>
+          <option value="dashed">Dashed</option>
+          <option value="dotted">Dotted</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="dash-border-width">Border Width (px)</label>
+        <input id="dash-border-width" v-model.number="boxBorderWidth" type="number" min="0" max="20" data-testid="dashboard-border-width" />
+      </div>
+
+      <div class="form-group">
+        <label for="dash-border-color">Border Color</label>
+        <input id="dash-border-color" v-model="boxBorderColor" type="color" data-testid="dashboard-border-color" />
+      </div>
+
+      <div class="form-group">
+        <label for="dash-background">Background</label>
+        <div style="display: flex; align-items: center; gap: 0.5rem">
+          <input id="dash-background" v-model="boxBackground" type="color" :disabled="boxBackground === 'transparent'" data-testid="dashboard-background" />
+          <label style="font-size: 0.85rem; display: flex; align-items: center; gap: 0.25rem">
+            <input type="checkbox" :checked="boxBackground === 'transparent'" @change="boxBackground = ($event.target as HTMLInputElement).checked ? 'transparent' : '#ffffff'" data-testid="dashboard-background-transparent" />
+            Transparent
+          </label>
+        </div>
       </div>
 
       <div class="actions" style="margin-top: 1rem">

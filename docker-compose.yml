@@ -11,6 +11,7 @@ services:
       INTERNAL_PORT: 8082
       DB_PATH: ${DB_PATH:-/data/db.sqlite}
       IMMICH_CACHE_DIR: /data/immich-cache
+      WIDGET_IMAGE_DIR: /data/widget-images
       RENDER_SERVICE_URL: http://render:9090
       # URL the render container uses to reach the backend's internal render-target HTML endpoint.
       # Must use the Docker service name (not localhost) so it's reachable cross-container.
@@ -20,7 +21,10 @@ services:
       # .env.example); falls back to an insecure dev-only default otherwise.
       SESSION_SECRET: ${SESSION_SECRET:-dev-only-insecure-session-secret-change-me-32chars}
       # Minimum log level for the Pino structured logger (error, warn, info, debug).
-      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_LEVEL: ${LOG_LEVEL:-debug}
+      # Set to "true" to disable admin authentication (useful for debugging).
+      # NEVER enable in production.
+      DISABLE_AUTH: ${DISABLE_AUTH:-true}
     ports:
       # Admin/API + GUI — safe to route through your existing reverse proxy.
       - '${ADMIN_HOST_PORT:-8080}:8080'

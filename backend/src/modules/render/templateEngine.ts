@@ -76,6 +76,10 @@ export interface RenderDashboardInput {
   resolutionWidth: number;
   resolutionHeight: number;
   slots: SlotData[];
+  boxBorderStyle?: string;
+  boxBorderWidth?: number;
+  boxBorderColor?: string;
+  boxBackground?: string;
 }
 
 /**
@@ -94,6 +98,22 @@ export function renderDashboardHtml(input: RenderDashboardInput, baseUrl = '/sta
   }
 
   const slotFragments = buildSlotFragments(template.slots, input.slots);
+
+  // Box style CSS
+  const borderStyle = input.boxBorderStyle ?? 'none';
+  const borderWidth = input.boxBorderWidth ?? 1;
+  const borderColor = input.boxBorderColor ?? '#000000';
+  const background = input.boxBackground ?? 'transparent';
+
+  const hasBorder = borderStyle !== 'none';
+  const slotBorderCss = hasBorder
+    ? `border: ${borderWidth}px ${borderStyle} ${borderColor};`
+    : '';
+  const slotBackgroundCss = background !== 'transparent'
+    ? `background: ${background};`
+    : '';
+  // Add gap when borders are visible so slots don't merge their borders
+  const gridGap = hasBorder ? `gap: ${borderWidth}px;` : 'gap: 0;';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -118,7 +138,7 @@ html, body {
   width: ${input.resolutionWidth}px;
   height: ${input.resolutionHeight}px;
   overflow: hidden;
-  font-family: 'Inter', sans-serif;
+  font-family: 'Inter', 'Noto Color Emoji', sans-serif;
   font-size: 16px;
   line-height: 1.4;
   color: #000;
@@ -130,7 +150,7 @@ html, body {
   height: 100%;
   grid-template-columns: repeat(${template.columns}, 1fr);
   grid-template-rows: repeat(${template.rows}, 1fr);
-  gap: 0;
+  ${gridGap}
 }
 .slot {
   overflow: hidden;
@@ -138,6 +158,8 @@ html, body {
   align-items: center;
   justify-content: center;
   padding: 8px;
+  ${slotBorderCss}
+  ${slotBackgroundCss}
 }
 .slot-empty {
   background: #f5f5f5;
@@ -226,7 +248,7 @@ html, body {
   width: ${resolution.width}px;
   height: ${resolution.height}px;
   overflow: hidden;
-  font-family: 'Inter', sans-serif;
+  font-family: 'Inter', 'Noto Color Emoji', sans-serif;
   font-size: 16px;
   line-height: 1.4;
   color: #000;

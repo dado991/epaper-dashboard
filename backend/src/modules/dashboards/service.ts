@@ -52,6 +52,10 @@ export interface CreateDashboardInput {
   resolutionHeight: number;
   orientation: string;
   colorMode: string;
+  boxBorderStyle?: string;
+  boxBorderWidth?: number;
+  boxBorderColor?: string;
+  boxBackground?: string;
 }
 
 export interface UpdateDashboardInput {
@@ -61,6 +65,10 @@ export interface UpdateDashboardInput {
   resolutionHeight?: number;
   orientation?: string;
   colorMode?: string;
+  boxBorderStyle?: string;
+  boxBorderWidth?: number;
+  boxBorderColor?: string;
+  boxBackground?: string;
 }
 
 // ─── Dashboard CRUD ─────────────────────────────────────────────────────────
@@ -79,6 +87,10 @@ export async function createDashboard(db: DbClient, input: CreateDashboardInput)
       resolutionHeight: input.resolutionHeight,
       orientation: input.orientation,
       colorMode: input.colorMode,
+      ...(input.boxBorderStyle !== undefined && { boxBorderStyle: input.boxBorderStyle }),
+      ...(input.boxBorderWidth !== undefined && { boxBorderWidth: input.boxBorderWidth }),
+      ...(input.boxBorderColor !== undefined && { boxBorderColor: input.boxBorderColor }),
+      ...(input.boxBackground !== undefined && { boxBackground: input.boxBackground }),
     })
     .returning();
 

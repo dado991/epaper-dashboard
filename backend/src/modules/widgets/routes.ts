@@ -154,8 +154,8 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
   });
 
   // POST /api/widgets/preview — render a widget preview as HTML from unsaved config
-  app.post<{ Body: { type?: unknown; config?: unknown } }>('/api/widgets/preview', async (request, reply) => {
-    const { type, config } = request.body ?? {};
+  app.post<{ Body: { type?: unknown; config?: unknown; widgetId?: unknown } }>('/api/widgets/preview', async (request, reply) => {
+    const { type, config, widgetId } = request.body ?? {};
 
     if (typeof type !== 'string' || type.trim().length === 0) {
       return reply.code(400).send({ error: 'type is required' });
@@ -166,17 +166,36 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
       return reply.code(400).send({ error: `Unknown widget type: ${type}` });
     }
 
+    // For static_image in upload mode, merge the persisted 'src' from the DB
+    // since the frontend form doesn't track system-managed fields.
+    let mergedConfig = (config ?? {}) as Record<string, unknown>;
+    if (type === 'static_image' && typeof widgetId === 'number' && widgetId > 0) {
+      const existingWidget = await db.query.widgets.findFirst({
+        where: eq(schema.widgets.id, widgetId),
+      });
+      if (existingWidget) {
+        try {
+          const existingConfig = JSON.parse(existingWidget.config) as Record<string, unknown>;
+          if (existingConfig.src && mergedConfig.src === undefined) {
+            mergedConfig = { ...mergedConfig, src: existingConfig.src };
+          }
+        } catch {
+          // ignore parse errors
+        }
+      }
+    }
+
     const ctx: ProviderContext = { timezone: 'UTC', unitSystem: 'metric' };
 
     let data: unknown;
     try {
-      data = await provider.fetch(config ?? {}, ctx);
+      data = await provider.fetch(mergedConfig, ctx);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Provider fetch failed';
       return reply.code(500).send({ error: message });
     }
 
-    const html = renderWidgetPreviewHtml(type, config ?? {}, data, { width: 400, height: 300 });
+    const html = renderWidgetPreviewHtml(type, mergedConfig, data, { width: 400, height: 300 });
     return reply.type('text/html').send(html);
   });
 
@@ -434,11 +453,18 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
     config.src = newPath;
     config.imageSourceMode = 'upload';
 
+    // Persist config and also set lastDataJson so the dashboard render route
+    // has data available without needing a scheduler fetch cycle.
+    const dataJson = JSON.stringify({ src: newPath, alt: config.alt ?? '' });
+
     await db
       .update(schema.widgets)
       .set({
         config: JSON.stringify(config),
         refreshIntervalSeconds: 0,
+        lastDataJson: dataJson,
+        lastFetchStatus: 'ok',
+        lastFetchedAt: new Date().toISOString(),
       })
       .where(eq(schema.widgets.id, id));
 

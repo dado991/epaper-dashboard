@@ -4,8 +4,11 @@ import path from 'node:path';
 
 /**
  * Filesystem directory for both uploaded and URL-downloaded widget images.
+ * Uses the WIDGET_IMAGE_DIR env var if set (for Docker deployments where
+ * a persistent volume is mounted at a known path), otherwise falls back to
+ * `data/widget-images` relative to the working directory.
  */
-const IMAGE_DIR = path.resolve('data/widget-images');
+const IMAGE_DIR = path.resolve(process.env.WIDGET_IMAGE_DIR || 'data/widget-images');
 
 /**
  * Maps accepted MIME types to file extensions.
