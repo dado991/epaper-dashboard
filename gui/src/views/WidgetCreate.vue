@@ -7,7 +7,7 @@ const router = useRouter();
 
 const name = ref('');
 const type = ref('static_text');
-const refreshIntervalSeconds = ref(10800);
+const refreshIntervalMinutes = ref(180);
 const conversionMode = ref('threshold');
 const thresholdValue = ref(128);
 const error = ref('');
@@ -90,7 +90,7 @@ async function handleSubmit() {
       name: name.value.trim(),
       type: type.value,
       config: buildConfig(),
-      refreshIntervalSeconds: refreshIntervalSeconds.value,
+      refreshIntervalMinutes: refreshIntervalMinutes.value,
     });
     await router.push('/widgets');
   } catch (err) {
@@ -126,12 +126,13 @@ async function handleSubmit() {
       </div>
 
       <div class="form-group">
-        <label for="widget-refresh">Refresh Interval (seconds)</label>
+        <label for="widget-refresh">Refresh Interval (minutes, 15–1440)</label>
         <input
           id="widget-refresh"
-          v-model.number="refreshIntervalSeconds"
+          v-model.number="refreshIntervalMinutes"
           type="number"
-          min="0"
+          min="15"
+          max="1440"
           data-testid="widget-refresh"
         />
       </div>

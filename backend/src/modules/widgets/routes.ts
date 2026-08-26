@@ -6,12 +6,16 @@ import {
   getWidget,
   listWidgets,
   previewWidgetData,
+  refreshWidgetData,
   updateWidget,
   WidgetNotFoundError,
   WidgetTypeNotFoundError,
 } from './service.js';
 import { getRegisteredTypes } from './providers/index.js';
 import type { ProviderContext } from './providers/types.js';
+import type { RenderQueue } from '../render/renderQueue.js';
+import { processAndCacheRender } from '../render/pipeline.js';
+import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
 
 /**
@@ -30,18 +34,23 @@ interface CreateWidgetBody {
   name?: unknown;
   type?: unknown;
   config?: unknown;
-  refreshIntervalSeconds?: unknown;
+  refreshIntervalMinutes?: unknown;
 }
 
 interface UpdateWidgetBody {
   name?: unknown;
   type?: unknown;
   config?: unknown;
-  refreshIntervalSeconds?: unknown;
+  refreshIntervalMinutes?: unknown;
 }
 
 interface IdParams {
   id: string;
+}
+
+export interface WidgetRouteOptions {
+  renderQueue?: RenderQueue;
+  internalRenderBaseUrl?: string;
 }
 
 /**
@@ -49,7 +58,7 @@ interface IdParams {
  * the admin listener. All routes are protected by the auth hook (admin
  * routes require a valid session).
  */
-export function registerWidgetRoutes(app: FastifyInstance, db: DbClient): void {
+export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options?: WidgetRouteOptions): void {
   // GET /api/widgets — list all widgets
   app.get('/api/widgets', async () => {
     return listWidgets(db);
@@ -79,7 +88,7 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient): void {
 
   // POST /api/widgets — create a widget
   app.post<{ Body: CreateWidgetBody }>('/api/widgets', async (request, reply) => {
-    const { name, type, config, refreshIntervalSeconds } = request.body ?? {};
+    const { name, type, config, refreshIntervalMinutes } = request.body ?? {};
 
     if (typeof name !== 'string' || name.trim().length === 0) {
       return reply.code(400).send({ error: 'name is required' });
@@ -87,9 +96,9 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient): void {
     if (typeof type !== 'string' || type.trim().length === 0) {
       return reply.code(400).send({ error: 'type is required' });
     }
-    if (refreshIntervalSeconds !== undefined) {
-      if (typeof refreshIntervalSeconds !== 'number' || refreshIntervalSeconds < 0) {
-        return reply.code(400).send({ error: 'refreshIntervalSeconds must be a non-negative number' });
+    if (refreshIntervalMinutes !== undefined) {
+      if (typeof refreshIntervalMinutes !== 'number' || refreshIntervalMinutes < 15 || refreshIntervalMinutes > 1440) {
+        return reply.code(400).send({ error: 'refreshIntervalMinutes must be a number between 15 and 1440' });
       }
     }
 
@@ -98,7 +107,7 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient): void {
         name,
         type,
         config,
-        refreshIntervalSeconds: refreshIntervalSeconds as number | undefined,
+        refreshIntervalSeconds: refreshIntervalMinutes != null ? (refreshIntervalMinutes as number) * 60 : undefined,
       });
       return reply.code(201).send(widget);
     } catch (error) {
@@ -116,7 +125,7 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient): void {
       return reply.code(400).send({ error: 'Invalid widget ID' });
     }
 
-    const { name, type, config, refreshIntervalSeconds } = request.body ?? {};
+    const { name, type, config, refreshIntervalMinutes } = request.body ?? {};
 
     const input: Record<string, unknown> = {};
     if (name !== undefined) {
@@ -134,11 +143,11 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient): void {
     if (config !== undefined) {
       input.config = config;
     }
-    if (refreshIntervalSeconds !== undefined) {
-      if (typeof refreshIntervalSeconds !== 'number' || refreshIntervalSeconds < 0) {
-        return reply.code(400).send({ error: 'refreshIntervalSeconds must be a non-negative number' });
+    if (refreshIntervalMinutes !== undefined) {
+      if (typeof refreshIntervalMinutes !== 'number' || refreshIntervalMinutes < 15 || refreshIntervalMinutes > 1440) {
+        return reply.code(400).send({ error: 'refreshIntervalMinutes must be a number between 15 and 1440' });
       }
-      input.refreshIntervalSeconds = refreshIntervalSeconds;
+      input.refreshIntervalSeconds = refreshIntervalMinutes * 60;
     }
 
     try {
@@ -183,6 +192,60 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient): void {
       const ctx = await getProviderContext(db);
       const data = await previewWidgetData(db, id, ctx);
       return { data };
+    } catch (error) {
+      if (error instanceof WidgetNotFoundError) {
+        return reply.code(404).send({ error: error.message });
+      }
+      if (error instanceof WidgetTypeNotFoundError) {
+        return reply.code(400).send({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  // POST /api/widgets/:id/refresh — manually trigger a data fetch, persist result,
+  // and re-render affected dashboards if data changed.
+  app.post<{ Params: IdParams }>('/api/widgets/:id/refresh', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return reply.code(400).send({ error: 'Invalid widget ID' });
+    }
+
+    try {
+      const ctx = await getProviderContext(db);
+      const { widget, dataChanged } = await refreshWidgetData(db, id, ctx);
+
+      // If data changed and render infrastructure is available, trigger re-renders
+      if (dataChanged && options?.renderQueue && options?.internalRenderBaseUrl) {
+        const assignments = await db
+          .select()
+          .from(schema.dashboardWidgets)
+          .where(eq(schema.dashboardWidgets.widgetId, id));
+
+        const dashboardIds = [...new Set(assignments.map((a) => a.dashboardId))];
+
+        for (const dashboardId of dashboardIds) {
+          const dashboard = await db.query.dashboards.findFirst({
+            where: eq(schema.dashboards.id, dashboardId),
+          });
+          if (!dashboard) continue;
+
+          const renderUrl = `${options.internalRenderBaseUrl}/internal/render/${dashboardId}`;
+          try {
+            const result = await options.renderQueue.enqueue({
+              dashboardId,
+              url: renderUrl,
+              width: dashboard.resolutionWidth,
+              height: dashboard.resolutionHeight,
+            });
+            await processAndCacheRender(db, dashboardId, result.screenshot, request.log);
+          } catch (err) {
+            request.log.error(`Re-render failed for dashboard ${dashboardId} after widget ${id} refresh: ${err}`);
+          }
+        }
+      }
+
+      return widget;
     } catch (error) {
       if (error instanceof WidgetNotFoundError) {
         return reply.code(404).send({ error: error.message });

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { createDevice, ApiError } from '../api';
+import { createDevice, getImageBaseUrl, ApiError } from '../api';
 
 const router = useRouter();
 
@@ -14,6 +14,8 @@ const error = ref('');
 const submitting = ref(false);
 const apiKey = ref('');
 const copied = ref(false);
+const imageUrl = ref('');
+const urlCopied = ref(false);
 
 async function handleSubmit() {
   error.value = '';
@@ -33,6 +35,15 @@ async function handleSubmit() {
       colorMode: colorMode.value,
     });
     apiKey.value = result.apiKey;
+
+    // Build the pre-compiled image URL for the device
+    try {
+      const { imageBaseUrl } = await getImageBaseUrl();
+      imageUrl.value = `${imageBaseUrl}/image?api_key=${encodeURIComponent(result.apiKey)}`;
+    } catch {
+      // Fallback: construct with relative hint
+      imageUrl.value = `/image?api_key=${encodeURIComponent(result.apiKey)}`;
+    }
   } catch (err) {
     if (err instanceof ApiError) {
       const body = err.body as { error?: string };
@@ -62,6 +73,23 @@ async function copyKey() {
     }
   }
 }
+
+async function copyUrl() {
+  try {
+    await navigator.clipboard.writeText(imageUrl.value);
+    urlCopied.value = true;
+    setTimeout(() => (urlCopied.value = false), 2000);
+  } catch {
+    const el = document.querySelector('[data-testid="image-url-value"]') as HTMLElement;
+    if (el) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    }
+  }
+}
 </script>
 
 <template>
@@ -80,6 +108,21 @@ async function copyKey() {
           {{ copied ? 'Copied!' : 'Copy' }}
         </button>
       </div>
+
+      <!-- Pre-compiled image URL -->
+      <div v-if="imageUrl" style="margin-top: 1.25rem" data-testid="image-url-display">
+        <h3 style="margin-bottom: 0.5rem">Device Image URL</h3>
+        <p style="margin-bottom: 0.5rem; font-size: 0.9rem">
+          Use this URL on the device to fetch its rendered dashboard image:
+        </p>
+        <div class="key-row">
+          <code data-testid="image-url-value" style="word-break: break-all">{{ imageUrl }}</code>
+          <button class="btn" @click="copyUrl" data-testid="copy-url-btn">
+            {{ urlCopied ? 'Copied!' : 'Copy' }}
+          </button>
+        </div>
+      </div>
+
       <button
         class="btn"
         style="margin-top: 1rem"

@@ -9,7 +9,7 @@ const widgetId = Number(route.params.id);
 
 const name = ref('');
 const type = ref('static_text');
-const refreshIntervalSeconds = ref(10800);
+const refreshIntervalMinutes = ref(180);
 const conversionMode = ref('threshold');
 const thresholdValue = ref(128);
 const error = ref('');
@@ -126,7 +126,7 @@ onMounted(async () => {
     const widget = await getWidget(widgetId);
     name.value = widget.name;
     type.value = widget.type;
-    refreshIntervalSeconds.value = widget.refreshIntervalSeconds;
+    refreshIntervalMinutes.value = widget.refreshIntervalMinutes;
     const cfg = typeof widget.config === 'string' ? JSON.parse(widget.config) : widget.config;
     loadConfig(cfg || {});
   } catch {
@@ -144,7 +144,7 @@ async function handleSubmit() {
       name: name.value.trim(),
       type: type.value,
       config: buildConfig(),
-      refreshIntervalSeconds: refreshIntervalSeconds.value,
+      refreshIntervalMinutes: refreshIntervalMinutes.value,
     });
     await router.push('/widgets');
   } catch (err) {
@@ -162,7 +162,14 @@ async function handleSubmit() {
 
 <template>
   <div class="container">
-    <h1>Edit Widget</h1>
+    <div style="display: flex; justify-content: space-between; align-items: center">
+      <h1>Edit Widget</h1>
+      <div class="actions">
+        <button class="btn btn-secondary" @click="router.push('/widgets')">← Back to Widgets</button>
+        <button class="btn btn-secondary" @click="router.push('/')">Devices</button>
+        <button class="btn btn-secondary" @click="router.push('/dashboards')">Dashboards</button>
+      </div>
+    </div>
 
     <div v-if="loading">Loading...</div>
 
@@ -182,12 +189,13 @@ async function handleSubmit() {
       </div>
 
       <div class="form-group">
-        <label for="widget-refresh">Refresh Interval (seconds)</label>
+        <label for="widget-refresh">Refresh Interval (minutes, 15–1440)</label>
         <input
           id="widget-refresh"
-          v-model.number="refreshIntervalSeconds"
+          v-model.number="refreshIntervalMinutes"
           type="number"
-          min="0"
+          min="15"
+          max="1440"
           data-testid="widget-refresh"
         />
       </div>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getDevice, updateDevice, regenerateApiKey, listDashboards, assignDashboardToDevice, ApiError, type Dashboard } from '../api';
+import { getDevice, updateDevice, regenerateApiKey, listDashboards, assignDashboardToDevice, getImageBaseUrl, ApiError, type Dashboard } from '../api';
 
 const route = useRoute();
 const router = useRouter();
@@ -18,6 +18,8 @@ const submitting = ref(false);
 const loading = ref(true);
 const newApiKey = ref('');
 const copied = ref(false);
+const imageUrl = ref('');
+const urlCopied = ref(false);
 const compatibleDashboards = ref<Dashboard[]>([]);
 const selectedDashboardId = ref<number | ''>('');
 const assignError = ref('');
@@ -77,6 +79,14 @@ async function handleRegenerateKey() {
   try {
     const result = await regenerateApiKey(deviceId);
     newApiKey.value = result.apiKey;
+
+    // Build the pre-compiled image URL for the device
+    try {
+      const { imageBaseUrl } = await getImageBaseUrl();
+      imageUrl.value = `${imageBaseUrl}/image?api_key=${encodeURIComponent(result.apiKey)}`;
+    } catch {
+      imageUrl.value = `/image?api_key=${encodeURIComponent(result.apiKey)}`;
+    }
   } catch (err) {
     if (err instanceof ApiError) {
       const body = err.body as { error?: string };
@@ -121,11 +131,35 @@ async function copyKey() {
     }
   }
 }
+
+async function copyUrl() {
+  try {
+    await navigator.clipboard.writeText(imageUrl.value);
+    urlCopied.value = true;
+    setTimeout(() => (urlCopied.value = false), 2000);
+  } catch {
+    const el = document.querySelector('[data-testid="image-url-value"]') as HTMLElement;
+    if (el) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    }
+  }
+}
 </script>
 
 <template>
   <div class="container">
-    <h1>Edit Device</h1>
+    <div style="display: flex; justify-content: space-between; align-items: center">
+      <h1>Edit Device</h1>
+      <div class="actions">
+        <button class="btn btn-secondary" @click="router.push('/')">← Back to Devices</button>
+        <button class="btn btn-secondary" @click="router.push('/widgets')">Widgets</button>
+        <button class="btn btn-secondary" @click="router.push('/dashboards')">Dashboards</button>
+      </div>
+    </div>
 
     <div v-if="loading">Loading...</div>
 
@@ -141,6 +175,20 @@ async function copyKey() {
           <button class="btn" @click="copyKey">
             {{ copied ? 'Copied!' : 'Copy' }}
           </button>
+        </div>
+
+        <!-- Pre-compiled image URL -->
+        <div v-if="imageUrl" style="margin-top: 1.25rem" data-testid="image-url-display">
+          <h3 style="margin-bottom: 0.5rem">Device Image URL</h3>
+          <p style="margin-bottom: 0.5rem; font-size: 0.9rem">
+            Use this URL on the device to fetch its rendered dashboard image:
+          </p>
+          <div class="key-row">
+            <code data-testid="image-url-value" style="word-break: break-all">{{ imageUrl }}</code>
+            <button class="btn" @click="copyUrl" data-testid="copy-url-btn">
+              {{ urlCopied ? 'Copied!' : 'Copy' }}
+            </button>
+          </div>
         </div>
       </div>
 

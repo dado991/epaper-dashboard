@@ -3,6 +3,7 @@ import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { getProvider, getRegisteredTypes } from './providers/index.js';
 import type { ProviderContext } from './providers/types.js';
+import { computeContentHash } from '../scheduler/contentHash.js';
 
 export interface CreateWidgetInput {
   name: string;
@@ -150,6 +151,72 @@ export async function previewWidgetData(db: DbClient, id: number, ctx: ProviderC
 }
 
 /**
+ * Manually triggers a widget data refresh: fetches from the provider,
+ * persists the result (with content-hash change detection), and returns
+ * the updated widget. Returns `{ widget, dataChanged }` so the caller
+ * can decide whether to trigger re-renders.
+ */
+export async function refreshWidgetData(
+  db: DbClient,
+  id: number,
+  ctx: ProviderContext,
+): Promise<{ widget: ReturnType<typeof formatWidget>; dataChanged: boolean }> {
+  const existing = await db.query.widgets.findFirst({
+    where: eq(schema.widgets.id, id),
+  });
+  if (!existing) {
+    throw new WidgetNotFoundError(id);
+  }
+
+  const provider = getProvider(existing.type);
+  if (!provider) {
+    throw new WidgetTypeNotFoundError(existing.type);
+  }
+
+  const config = JSON.parse(existing.config);
+  const now = new Date();
+
+  try {
+    const data = await provider.fetch(config, ctx);
+
+    // Compute content hash to detect changes
+    const newHash = computeContentHash(data);
+    const oldHash = existing.lastDataJson
+      ? computeContentHash(JSON.parse(existing.lastDataJson))
+      : null;
+    const dataChanged = newHash !== oldHash;
+
+    const updates: Record<string, unknown> = {
+      lastFetchedAt: now.toISOString(),
+      lastFetchStatus: 'ok',
+    };
+    if (dataChanged) {
+      updates.lastDataJson = JSON.stringify(data);
+    }
+
+    const [updated] = await db
+      .update(schema.widgets)
+      .set(updates)
+      .where(eq(schema.widgets.id, id))
+      .returning();
+
+    return { widget: formatWidget(updated!), dataChanged };
+  } catch (err) {
+    // Record failure but preserve existing data
+    const [updated] = await db
+      .update(schema.widgets)
+      .set({
+        lastFetchedAt: now.toISOString(),
+        lastFetchStatus: 'error',
+      })
+      .where(eq(schema.widgets.id, id))
+      .returning();
+
+    return { widget: formatWidget(updated!), dataChanged: false };
+  }
+}
+
+/**
  * Format a DB row into a clean API response object, parsing JSON fields.
  */
 function formatWidget(row: typeof schema.widgets.$inferSelect) {
@@ -158,7 +225,7 @@ function formatWidget(row: typeof schema.widgets.$inferSelect) {
     name: row.name,
     type: row.type,
     config: JSON.parse(row.config),
-    refreshIntervalSeconds: row.refreshIntervalSeconds,
+    refreshIntervalMinutes: Math.round(row.refreshIntervalSeconds / 60),
     lastFetchedAt: row.lastFetchedAt,
     lastDataJson: row.lastDataJson ? JSON.parse(row.lastDataJson) : null,
     lastFetchStatus: row.lastFetchStatus,

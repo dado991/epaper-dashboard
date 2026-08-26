@@ -47,41 +47,41 @@ onMounted(fetchDashboards);
     <div v-if="error" class="error-msg">{{ error }}</div>
     <div v-if="loading">Loading dashboards...</div>
 
-    <table v-else-if="dashboards.length > 0" data-testid="dashboard-table">
-      <thead>
-        <tr>
-          <th>Name</th>
-          <th>Layout</th>
-          <th>Resolution</th>
-          <th>Color Mode</th>
-          <th>Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="dashboard in dashboards" :key="dashboard.id" :data-testid="`dashboard-row-${dashboard.id}`">
-          <td>{{ dashboard.name }}</td>
-          <td>{{ dashboard.layoutTemplate }}</td>
-          <td>{{ dashboard.resolutionWidth }}x{{ dashboard.resolutionHeight }}</td>
-          <td>{{ dashboard.colorMode }}</td>
-          <td class="actions">
-            <button
-              class="btn btn-secondary"
-              @click="router.push(`/dashboards/${dashboard.id}/edit`)"
-              data-testid="edit-dashboard-btn"
-            >
-              Edit
-            </button>
-            <button
-              class="btn btn-danger"
-              @click="handleDelete(dashboard)"
-              data-testid="delete-dashboard-btn"
-            >
-              Delete
-            </button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <div v-else-if="dashboards.length > 0" class="card-grid" data-testid="dashboard-table">
+      <div
+        v-for="dashboard in dashboards"
+        :key="dashboard.id"
+        class="card"
+        :data-testid="`dashboard-row-${dashboard.id}`"
+      >
+        <div class="card-header">
+          <span class="card-title">{{ dashboard.name }}</span>
+          <span class="badge">{{ dashboard.colorMode }}</span>
+        </div>
+
+        <div class="card-meta">
+          <span class="meta-item">{{ dashboard.layoutTemplate }}</span>
+          <span class="meta-item">{{ dashboard.resolutionWidth }}x{{ dashboard.resolutionHeight }}</span>
+        </div>
+
+        <div class="card-actions">
+          <button
+            class="btn btn-secondary"
+            @click="router.push(`/dashboards/${dashboard.id}/edit`)"
+            data-testid="edit-dashboard-btn"
+          >
+            Edit
+          </button>
+          <button
+            class="btn btn-danger"
+            @click="handleDelete(dashboard)"
+            data-testid="delete-dashboard-btn"
+          >
+            Delete
+          </button>
+        </div>
+      </div>
+    </div>
 
     <p v-else style="color: #666; margin-top: 1rem">
       No dashboards yet. Create one to get started.

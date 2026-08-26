@@ -65,6 +65,12 @@ export interface BuildAppOptions {
    * Defaults to 30000 (30 seconds).
    */
   renderTimeoutMs?: number;
+  /**
+   * Public base URL for the device image-serving endpoint. Exposed via
+   * `GET /api/image-url-base` so the frontend can display pre-compiled URLs.
+   * Example: 'http://192.168.1.50:8081'
+   */
+  imageBaseUrl?: string;
 }
 
 /**
@@ -115,8 +121,17 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     app.addHook('onRequest', requireAuth);
 
     registerDeviceRoutes(app, options.db);
-    registerWidgetRoutes(app, options.db);
+    registerWidgetRoutes(app, options.db, {
+      renderQueue: options.renderQueue,
+      internalRenderBaseUrl: options.internalRenderBaseUrl,
+    });
     registerDashboardRoutes(app, options.db);
+
+    // Expose the configured image base URL so the frontend can show a
+    // ready-to-use device image URL (pre-compiled with the API key).
+    app.get('/api/image-url-base', async () => {
+      return { imageBaseUrl: options.imageBaseUrl ?? 'http://localhost:8081' };
+    });
 
     // Preview endpoint for dashboards: triggers a render and returns the image.
     // This requires the render queue and internal render base URL. If not available

@@ -175,7 +175,11 @@ onMounted(loadAll);
   <div class="container">
     <div style="display: flex; justify-content: space-between; align-items: center">
       <h1>Edit Dashboard</h1>
-      <button class="btn btn-secondary" @click="router.push('/dashboards')">Back to List</button>
+      <div class="actions">
+        <button class="btn btn-secondary" @click="router.push('/dashboards')">← Back to Dashboards</button>
+        <button class="btn btn-secondary" @click="router.push('/')">Devices</button>
+        <button class="btn btn-secondary" @click="router.push('/widgets')">Widgets</button>
+      </div>
     </div>
 
     <div v-if="loading">Loading...</div>

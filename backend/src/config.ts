@@ -25,6 +25,13 @@ export interface AppConfig {
    * serves images from here so it never needs network access.
    */
   immichCacheDir: string;
+  /**
+   * Public base URL that devices use to reach the image-serving endpoint.
+   * Shown in the admin GUI so admins can copy a ready-to-use URL.
+   * Example: 'http://192.168.1.50:8081'
+   * Defaults to 'http://localhost:<imagePort>'.
+   */
+  imageBaseUrl: string;
 }
 
 function parsePort(value: string | undefined, fallback: number): number {
@@ -37,14 +44,16 @@ function parsePort(value: string | undefined, fallback: number): number {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const imagePort = parsePort(env.IMAGE_PORT, 8081);
   return {
     host: env.HOST ?? '0.0.0.0',
     adminPort: parsePort(env.ADMIN_PORT, 8080),
-    imagePort: parsePort(env.IMAGE_PORT, 8081),
+    imagePort,
     internalPort: parsePort(env.INTERNAL_PORT, 8082),
     dbPath: env.DB_PATH ?? './data/db.sqlite',
     sessionSecret:
       env.SESSION_SECRET ?? 'dev-only-insecure-session-secret-change-me-32chars',
     immichCacheDir: env.IMMICH_CACHE_DIR ?? './data/immich-cache',
+    imageBaseUrl: env.IMAGE_BASE_URL ?? `http://localhost:${imagePort}`,
   };
 }

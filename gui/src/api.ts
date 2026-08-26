@@ -126,13 +126,17 @@ export function assignDashboardToDevice(deviceId: number, dashboardId: number) {
   );
 }
 
+export function getImageBaseUrl() {
+  return request<{ imageBaseUrl: string }>('GET', '/api/image-url-base');
+}
+
 // --- Widgets ---
 export interface Widget {
   id: number;
   name: string;
   type: string;
   config: string;
-  refreshIntervalSeconds: number;
+  refreshIntervalMinutes: number;
   lastFetchedAt: string | null;
   lastDataJson: string | null;
   lastFetchStatus: string | null;
@@ -150,7 +154,7 @@ export function createWidget(data: {
   name: string;
   type: string;
   config: Record<string, unknown>;
-  refreshIntervalSeconds?: number;
+  refreshIntervalMinutes?: number;
 }) {
   return request<Widget>('POST', '/api/widgets', data);
 }
@@ -161,7 +165,7 @@ export function updateWidget(
     name?: string;
     type?: string;
     config?: Record<string, unknown>;
-    refreshIntervalSeconds?: number;
+    refreshIntervalMinutes?: number;
   },
 ) {
   return request<Widget>('PATCH', `/api/widgets/${id}`, data);
@@ -173,6 +177,10 @@ export function deleteWidget(id: number) {
 
 export function previewWidgetData(id: number) {
   return request<{ data: unknown }>('POST', `/api/widgets/${id}/preview-data`);
+}
+
+export function refreshWidget(id: number) {
+  return request<Widget>('POST', `/api/widgets/${id}/refresh`);
 }
 
 // --- Dashboards ---
