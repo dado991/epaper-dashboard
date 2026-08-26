@@ -58,12 +58,16 @@ async function handleSubmit() {
       config.thresholdValue = thresholdValue.value;
     }
 
-    await updateWidget(props.widgetId, {
+    const payload: Record<string, unknown> = {
       name: name.value.trim(),
       type: props.widgetType,
       config,
-      refreshIntervalMinutes: refreshIntervalMinutes.value,
-    });
+    };
+    if (showRefreshInterval.value) {
+      payload.refreshIntervalMinutes = refreshIntervalMinutes.value;
+    }
+
+    await updateWidget(props.widgetId, payload);
 
     await router.push('/widgets');
   } catch (err) {
