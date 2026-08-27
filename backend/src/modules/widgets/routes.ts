@@ -7,6 +7,7 @@ import {
   listWidgets,
   previewWidgetData,
   refreshWidgetData,
+  triggerPreviewGeneration,
   updateWidget,
   WidgetNotFoundError,
   WidgetTypeNotFoundError,
@@ -397,6 +398,16 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
             request.log.error(`Re-render failed for dashboard ${dashboardId} after widget ${id} refresh: ${err}`);
           }
         }
+
+        // Also regenerate the widget preview thumbnail
+        triggerPreviewGeneration(
+          db,
+          id,
+          widget.type,
+          widget.config,
+          ctx,
+          { renderQueue: options.renderQueue, internalRenderBaseUrl: options.internalRenderBaseUrl },
+        );
       }
 
       return widget;

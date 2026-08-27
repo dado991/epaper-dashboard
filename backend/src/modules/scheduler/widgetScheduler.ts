@@ -22,6 +22,7 @@ import { getProvider } from '../widgets/providers/index.js';
 import type { ProviderContext } from '../widgets/providers/types.js';
 import { computeContentHash } from './contentHash.js';
 import type { RenderQueue } from '../render/renderQueue.js';
+import { triggerPreviewGeneration } from '../widgets/service.js';
 
 export interface SchedulerOptions {
   db: DbClient;
@@ -229,6 +230,16 @@ export class WidgetScheduler {
       // On data change, enqueue re-renders for affected dashboards (Req 4.3)
       if (dataChanged) {
         await this.enqueueRerenders(widget.id);
+
+        // Also regenerate the widget preview thumbnail
+        triggerPreviewGeneration(
+          this.db,
+          widget.id,
+          widget.type,
+          config,
+          ctx,
+          { renderQueue: this.renderQueue, internalRenderBaseUrl: this.internalRenderBaseUrl },
+        );
       }
 
       return dataChanged;

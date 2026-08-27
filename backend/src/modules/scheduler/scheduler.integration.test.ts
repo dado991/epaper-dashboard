@@ -133,7 +133,8 @@ describe('Scheduler -> Re-render -> Image endpoint integration', () => {
     await new Promise((r) => setTimeout(r, 200));
 
     // Verify the render queue was called exactly once for this dashboard
-    expect(mockFetcher).toHaveBeenCalledTimes(1);
+    // (plus one more for the widget preview regeneration)
+    expect(mockFetcher).toHaveBeenCalledTimes(2);
     expect(mockFetcher).toHaveBeenCalledWith(
       `http://localhost:8082/internal/render/${dashboard!.id}`,
       800,
