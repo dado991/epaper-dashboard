@@ -76,6 +76,7 @@ async function main(): Promise<void> {
     sessionSecret: config.sessionSecret,
     renderer: dashboardRenderer,
     internalRenderBaseUrl,
+    renderServiceUrl,
     imageBaseUrl: config.imageBaseUrl,
     imagePort: config.imagePort,
     loggerInstance: adminLogger,

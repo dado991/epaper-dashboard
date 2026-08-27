@@ -69,6 +69,11 @@ export interface BuildAppOptions {
    */
   internalRenderBaseUrl?: string;
   /**
+   * Base URL of the render microservice (e.g. 'http://render:3000'). Used by
+   * the widget preview pipeline to take screenshots via POST /render.
+   */
+  renderServiceUrl?: string;
+  /**
    * Timeout in milliseconds for on-demand renders triggered by the image endpoint.
    * Defaults to 30000 (30 seconds).
    */
@@ -147,6 +152,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     registerDeviceRoutes(app, options.db);
     registerWidgetRoutes(app, options.db, {
       internalRenderBaseUrl: options.internalRenderBaseUrl,
+      renderServiceUrl: options.renderServiceUrl,
     });
     registerDashboardRoutes(app, options.db, {
       renderer: options.renderer,

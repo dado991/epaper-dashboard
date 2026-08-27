@@ -9,8 +9,7 @@ import {
   updateWidget,
   WidgetNotFoundError,
   WidgetTypeNotFoundError,
-  type PreviewGenerationOptions,
-  type RenderQueue,
+  type WidgetPreviewRendererOptions,
 } from './service.js';
 import { getProvider, getRegisteredTypes } from './providers/index.js';
 import type { ProviderContext } from './providers/types.js';
@@ -51,8 +50,9 @@ interface IdParams {
 }
 
 export interface WidgetRouteOptions {
-  renderQueue?: RenderQueue;
   internalRenderBaseUrl?: string;
+  /** The render service URL (e.g. http://render:3000) used to take screenshots. */
+  renderServiceUrl?: string;
 }
 
 /**
@@ -61,11 +61,29 @@ export interface WidgetRouteOptions {
  * routes require a valid session).
  */
 export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options?: WidgetRouteOptions): void {
-  // Build preview generation options if render infrastructure is available
-  const previewGenOptions: PreviewGenerationOptions | undefined =
-    options?.renderQueue && options?.internalRenderBaseUrl
-      ? { renderQueue: options.renderQueue, internalRenderBaseUrl: options.internalRenderBaseUrl }
-      : undefined;
+  // Build preview renderer options if render infrastructure is available.
+  // The fetcher calls the render service's POST /render endpoint to take
+  // a screenshot of the internal widget-preview HTML page.
+  let previewRendererOptions: WidgetPreviewRendererOptions | undefined;
+  if (options?.internalRenderBaseUrl && options?.renderServiceUrl) {
+    const renderServiceUrl = options.renderServiceUrl;
+    previewRendererOptions = {
+      internalRenderBaseUrl: options.internalRenderBaseUrl,
+      fetcher: async (url: string, width: number, height: number): Promise<Buffer> => {
+        const response = await fetch(`${renderServiceUrl}/render`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url, width, height }),
+        });
+        if (!response.ok) {
+          const text = await response.text().catch(() => '');
+          throw new Error(`Render service returned ${response.status}: ${text.slice(0, 200)}`);
+        }
+        const arrayBuf = await response.arrayBuffer();
+        return Buffer.from(arrayBuf);
+      },
+    };
+  }
 
   // GET /api/widgets — list all widgets
   app.get('/api/widgets', async () => {
@@ -253,13 +271,12 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
     }
 
     try {
-      const ctx = await getProviderContext(db);
       const widget = await createWidget(db, {
         name,
         type,
         config,
         refreshIntervalSeconds: refreshIntervalMinutes != null ? (refreshIntervalMinutes as number) * 60 : undefined,
-      }, previewGenOptions ? { preview: previewGenOptions, ctx } : undefined);
+      }, previewRendererOptions);
       return reply.code(201).send(widget);
     } catch (error) {
       if (error instanceof WidgetTypeNotFoundError) {
@@ -302,8 +319,7 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
     }
 
     try {
-      const ctx = await getProviderContext(db);
-      return await updateWidget(db, id, input, previewGenOptions ? { preview: previewGenOptions, ctx } : undefined);
+      return await updateWidget(db, id, input, previewRendererOptions);
     } catch (error) {
       if (error instanceof WidgetNotFoundError) {
         return reply.code(404).send({ error: error.message });
