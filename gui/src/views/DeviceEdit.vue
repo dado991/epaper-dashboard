@@ -296,7 +296,7 @@ function fallbackCopy(text: string) {
   border: 2px solid #ffc107;
   border-radius: 8px;
   padding: 1.5rem;
-  margin-bottom: 1.5rem;
+  margin-top: 1rem;
 }
 
 .key-row {
