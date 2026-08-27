@@ -1,0 +1,71 @@
+# Development docker-compose — builds images from local source.
+# Auth is disabled for convenience. Do NOT use this in production.
+#
+# Usage:
+#   docker compose -f docker-compose.dev.yml up --build
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: epaper-backend-dev
+    environment:
+      HOST: 0.0.0.0
+      ADMIN_PORT: 8080
+      IMAGE_PORT: 8081
+      INTERNAL_PORT: 8082
+      DB_PATH: /data/db.sqlite
+      IMMICH_CACHE_DIR: /data/immich-cache
+      WIDGET_IMAGE_DIR: /data/widget-images
+      RENDER_SERVICE_URL: http://render:9090
+      INTERNAL_RENDER_BASE_URL: http://backend:8082
+      SCHEDULER_INTERVAL_MS: 60000
+      LOG_LEVEL: debug
+      DISABLE_AUTH: "true"
+      IMAGE_BASE_URL: ""
+    ports:
+      - "8080:8080"
+      - "8081:8081"
+    networks:
+      - internal-net
+      - external-net
+    volumes:
+      - db-data:/data
+    depends_on:
+      render:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:8080/health').then(r=>{if(!r.ok)throw 1})"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  render:
+    build:
+      context: .
+      dockerfile: render/Dockerfile
+    container_name: epaper-render-dev
+    environment:
+      HOST: 0.0.0.0
+      RENDER_PORT: 9090
+      BROWSER_IDLE_TIMEOUT_MS: 600000
+    networks:
+      - internal-net
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:9090/health').then(r=>{if(!r.ok)throw 1})"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+networks:
+  internal-net:
+    internal: true
+  external-net: {}
+
+volumes:
+  db-data: {}

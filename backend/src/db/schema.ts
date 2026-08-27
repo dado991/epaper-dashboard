@@ -113,6 +113,16 @@ export const widgetPreviews = sqliteTable('widget_previews', {
   generatedAt: text('generated_at').notNull(),
 });
 
+/**
+ * Internal key-value table for app-level secrets and config that must survive
+ * container restarts (e.g. the auto-generated session signing secret). Not
+ * exposed via any API — purely for backend internal use.
+ */
+export const appConfig = sqliteTable('app_config', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+});
+
 export const settings = sqliteTable(
   'settings',
   {

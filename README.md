@@ -59,28 +59,15 @@ Two Docker networks enforce isolation:
 - Docker and Docker Compose v2+ installed
 - A local network where your e-paper device(s) can reach the server
 
-### 1. Clone and configure
+### 1. Clone and start
 
 ```bash
 git clone <this-repo>
 cd home-dashboard
-cp .env.example .env
-```
-
-Edit `.env` and set at minimum:
-
-```bash
-# REQUIRED: a random string of 32+ characters for session cookie signing
-SESSION_SECRET=your-very-long-random-secret-here
-```
-
-### 2. Start the stack
-
-```bash
 docker compose up -d
 ```
 
-This pulls the pre-built images from GitHub Container Registry (or builds locally if you prefer), applies database migrations automatically, and starts serving the setup wizard.
+That's it. The backend auto-generates a session signing secret on first startup and persists it in the database. No `.env` file or manual configuration needed.
 
 Pre-built multi-arch images (amd64 + arm64) are published on every push to `main`:
 
@@ -89,29 +76,31 @@ ghcr.io/dado991/home-dashboard/backend:latest
 ghcr.io/dado991/home-dashboard/render:latest
 ```
 
-To force a local build instead of pulling:
+#### Development
+
+A separate compose file is provided for local development. It builds from source and disables authentication:
 
 ```bash
-docker compose up -d --build
+docker compose -f docker-compose.dev.yml up --build
 ```
 
-### 3. Complete the setup wizard
+### 2. Complete the setup wizard
 
 Open `http://<your-server-ip>:8080` in a browser. You'll be prompted to create an admin account (username, password) and configure your timezone and unit system (metric/imperial).
 
-### 4. Enroll a device
+### 3. Enroll a device
 
 1. Go to **Devices** and click **Add Device**
 2. Enter a name, resolution (e.g. 800x480), orientation (landscape), and color mode (monochrome)
 3. The system will show you the generated **API key exactly once** — copy it immediately. You'll need it for the device's ESPHome config.
 
-### 5. Create widgets and a dashboard
+### 4. Create widgets and a dashboard
 
 1. Go to **Widgets** and create widgets (static text, calendar, weather, etc.)
 2. Go to **Dashboards**, create a new dashboard matching your device's resolution/orientation/color mode, pick a layout template, and assign widgets to slots
 3. Back in **Devices**, assign the dashboard to your device
 
-### 6. Point the device at the image endpoint
+### 5. Point the device at the image endpoint
 
 Configure your ESPHome device to poll:
 
@@ -123,7 +112,9 @@ See the [ESPHome Configuration](#esphome-configuration-reterminal-e1001) section
 
 ## Configuration
 
-All configuration is via environment variables. Copy `.env.example` to `.env` and customize as needed:
+All configuration is baked into the compose files with sensible defaults. The session signing secret is auto-generated on first startup and stored in the database.
+
+To customize any setting, edit the environment variables directly in `docker-compose.yml`:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -131,7 +122,6 @@ All configuration is via environment variables. Copy `.env.example` to `.env` an
 | `IMAGE_HOST_PORT` | `8081` | Host port for the LAN-only device image endpoint |
 | `IMAGE_BASE_URL` | `http://localhost:<IMAGE_PORT>` | Public URL devices use to reach the image endpoint (shown in GUI) |
 | `DB_PATH` | `/data/db.sqlite` | Path to the SQLite database inside the container |
-| `SESSION_SECRET` | (insecure fallback) | **Required in production.** Random string (32+ chars) for session cookies |
 | `SCHEDULER_INTERVAL_MS` | `60000` | How often (ms) the dashboard scheduler checks for due re-renders |
 | `BROWSER_IDLE_TIMEOUT_MS` | `600000` | How long (ms) Chromium stays alive after the render queue empties |
 | `LOG_LEVEL` | `info` | Minimum log level: `error`, `warn`, `info`, or `debug` |
@@ -165,7 +155,7 @@ The **image port** (default 8081) should **NOT** be exposed through your reverse
 If your server has a public-facing interface, bind the image port to your LAN interface only:
 
 ```bash
-# In .env — bind only to LAN IP, not 0.0.0.0
+# In .env or directly in the ports mapping — bind only to LAN IP, not 0.0.0.0
 IMAGE_HOST_PORT=192.168.1.50:8081:8081
 ```
 
@@ -295,14 +285,14 @@ cd gui && npm run test:e2e
 
 ```
 home-dashboard/
-├── backend/          Node.js/Fastify backend (admin API + image endpoint)
-├── render/           Puppeteer screenshot service (no internet access)
-├── gui/              Vue 3 + Vite admin GUI
+├── backend/              Node.js/Fastify backend (admin API + image endpoint)
+├── render/               Puppeteer screenshot service (no internet access)
+├── gui/                  Vue 3 + Vite admin GUI
 ├── tests/
-│   └── integration/  Integration test suite
-├── docker-compose.yml
-├── .env.example
-└── .kiro/specs/      Requirements, design, and task docs
+│   └── integration/      Integration test suite
+├── docker-compose.yml      Production (pulls GHCR images)
+├── docker-compose.dev.yml  Development (builds locally, auth disabled)
+└── .kiro/specs/          Requirements, design, and task docs
 ```
 
 ## Manual Verification Checklist

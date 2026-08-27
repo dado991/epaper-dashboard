@@ -2,6 +2,7 @@ import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { createDb } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
+import { getOrCreateSessionSecret } from './db/sessionSecret.js';
 import { createRootLogger, VALID_LOG_LEVELS, type LogLevel } from './logger.js';
 import { DashboardRenderer, type RenderFetcher } from './modules/render/dashboardRenderer.js';
 import { DashboardScheduler } from './modules/scheduler/dashboardScheduler.js';
@@ -49,6 +50,10 @@ async function main(): Promise<void> {
 
   const { db } = createDb(config.dbPath);
 
+  // Read or auto-generate the session signing secret. Persisted in the DB so
+  // it survives container restarts without requiring an env var.
+  const sessionSecret = getOrCreateSessionSecret(db);
+
   const renderServiceUrl = process.env.RENDER_SERVICE_URL ?? 'http://render:3000';
   const internalRenderBaseUrl = process.env.INTERNAL_RENDER_BASE_URL ?? `http://localhost:${config.internalPort}`;
 
@@ -73,7 +78,7 @@ async function main(): Promise<void> {
   const adminApp = buildApp({
     listener: 'admin',
     db,
-    sessionSecret: config.sessionSecret,
+    sessionSecret: sessionSecret,
     renderer: dashboardRenderer,
     internalRenderBaseUrl,
     renderServiceUrl,
