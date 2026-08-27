@@ -3,21 +3,17 @@ import type { DbClient } from '../../db/client.js';
 import {
   createWidget,
   deleteWidget,
+  generateWidgetPreview,
   getWidget,
   listWidgets,
   previewWidgetData,
-  refreshWidgetData,
-  triggerPreviewGeneration,
   updateWidget,
   WidgetNotFoundError,
   WidgetTypeNotFoundError,
-  type PreviewGenerationOptions,
+  type WidgetPreviewRendererOptions,
 } from './service.js';
-import { getProvider, getRegisteredTypes } from './providers/index.js';
+import { getRegisteredTypes } from './providers/index.js';
 import type { ProviderContext } from './providers/types.js';
-import type { RenderQueue } from '../render/renderQueue.js';
-import { processAndCacheRender } from '../render/pipeline.js';
-import { renderWidgetPreviewHtml } from '../render/templateEngine.js';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
 import { ACCEPTED_MIME_TYPES, detectImageType, validateImage } from './imageValidation.js';
@@ -54,8 +50,9 @@ interface IdParams {
 }
 
 export interface WidgetRouteOptions {
-  renderQueue?: RenderQueue;
   internalRenderBaseUrl?: string;
+  /** The render service URL (e.g. http://render:3000) used to take screenshots. */
+  renderServiceUrl?: string;
 }
 
 /**
@@ -64,11 +61,29 @@ export interface WidgetRouteOptions {
  * routes require a valid session).
  */
 export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options?: WidgetRouteOptions): void {
-  // Build preview generation options if render infrastructure is available
-  const previewGenOptions: PreviewGenerationOptions | undefined =
-    options?.renderQueue && options?.internalRenderBaseUrl
-      ? { renderQueue: options.renderQueue, internalRenderBaseUrl: options.internalRenderBaseUrl }
-      : undefined;
+  // Build preview renderer options if render infrastructure is available.
+  // The fetcher calls the render service's POST /render endpoint to take
+  // a screenshot of the internal widget-preview HTML page.
+  let previewRendererOptions: WidgetPreviewRendererOptions | undefined;
+  if (options?.internalRenderBaseUrl && options?.renderServiceUrl) {
+    const renderServiceUrl = options.renderServiceUrl;
+    previewRendererOptions = {
+      internalRenderBaseUrl: options.internalRenderBaseUrl,
+      fetcher: async (url: string, width: number, height: number): Promise<Buffer> => {
+        const response = await fetch(`${renderServiceUrl}/render`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url, width, height }),
+        });
+        if (!response.ok) {
+          const text = await response.text().catch(() => '');
+          throw new Error(`Render service returned ${response.status}: ${text.slice(0, 200)}`);
+        }
+        const arrayBuf = await response.arrayBuffer();
+        return Buffer.from(arrayBuf);
+      },
+    };
+  }
 
   // GET /api/widgets — list all widgets
   app.get('/api/widgets', async () => {
@@ -154,52 +169,6 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
     }
   });
 
-  // POST /api/widgets/preview — render a widget preview as HTML from unsaved config
-  app.post<{ Body: { type?: unknown; config?: unknown; widgetId?: unknown } }>('/api/widgets/preview', async (request, reply) => {
-    const { type, config, widgetId } = request.body ?? {};
-
-    if (typeof type !== 'string' || type.trim().length === 0) {
-      return reply.code(400).send({ error: 'type is required' });
-    }
-
-    const provider = getProvider(type);
-    if (!provider) {
-      return reply.code(400).send({ error: `Unknown widget type: ${type}` });
-    }
-
-    // For static_image in upload mode, merge the persisted 'src' from the DB
-    // since the frontend form doesn't track system-managed fields.
-    let mergedConfig = (config ?? {}) as Record<string, unknown>;
-    if (type === 'static_image' && typeof widgetId === 'number' && widgetId > 0) {
-      const existingWidget = await db.query.widgets.findFirst({
-        where: eq(schema.widgets.id, widgetId),
-      });
-      if (existingWidget) {
-        try {
-          const existingConfig = JSON.parse(existingWidget.config) as Record<string, unknown>;
-          if (existingConfig.src && mergedConfig.src === undefined) {
-            mergedConfig = { ...mergedConfig, src: existingConfig.src };
-          }
-        } catch {
-          // ignore parse errors
-        }
-      }
-    }
-
-    const ctx: ProviderContext = { timezone: 'UTC', unitSystem: 'metric' };
-
-    let data: unknown;
-    try {
-      data = await provider.fetch(mergedConfig, ctx);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Provider fetch failed';
-      return reply.code(500).send({ error: message });
-    }
-
-    const html = renderWidgetPreviewHtml(type, mergedConfig, data, { width: 400, height: 300 });
-    return reply.type('text/html').send(html);
-  });
-
   // GET /api/widgets/:id — get a single widget
   app.get<{ Params: IdParams }>('/api/widgets/:id', async (request, reply) => {
     const id = Number(request.params.id);
@@ -256,13 +225,12 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
     }
 
     try {
-      const ctx = await getProviderContext(db);
       const widget = await createWidget(db, {
         name,
         type,
         config,
         refreshIntervalSeconds: refreshIntervalMinutes != null ? (refreshIntervalMinutes as number) * 60 : undefined,
-      }, previewGenOptions ? { preview: previewGenOptions, ctx } : undefined);
+      }, previewRendererOptions);
       return reply.code(201).send(widget);
     } catch (error) {
       if (error instanceof WidgetTypeNotFoundError) {
@@ -305,8 +273,7 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
     }
 
     try {
-      const ctx = await getProviderContext(db);
-      return await updateWidget(db, id, input, previewGenOptions ? { preview: previewGenOptions, ctx } : undefined);
+      return await updateWidget(db, id, input, previewRendererOptions);
     } catch (error) {
       if (error instanceof WidgetNotFoundError) {
         return reply.code(404).send({ error: error.message });
@@ -358,67 +325,38 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
     }
   });
 
-  // POST /api/widgets/:id/refresh — manually trigger a data fetch, persist result,
-  // and re-render affected dashboards if data changed.
-  app.post<{ Params: IdParams }>('/api/widgets/:id/refresh', async (request, reply) => {
+  // POST /api/widgets/:id/generate-preview — live-render a widget using unsaved config (Req 3.1, 3.3, 3.4, 3.5)
+  app.post<{ Params: IdParams; Body: { config?: unknown } }>('/api/widgets/:id/generate-preview', async (request, reply) => {
     const id = Number(request.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return reply.code(400).send({ error: 'Invalid widget ID' });
     }
 
+    const { config } = request.body ?? {};
+    if (config === undefined || config === null) {
+      return reply.code(400).send({ error: 'config is required' });
+    }
+
+    if (!previewRendererOptions) {
+      return reply.code(503).send({ error: 'Render infrastructure not available' });
+    }
+
+    // Look up the widget to get its type
+    const widget = await db.query.widgets.findFirst({
+      where: eq(schema.widgets.id, id),
+    });
+    if (!widget) {
+      return reply.code(404).send({ error: `Widget not found: ${id}` });
+    }
+
+    const ctx = await getProviderContext(db);
+
     try {
-      const ctx = await getProviderContext(db);
-      const { widget, dataChanged } = await refreshWidgetData(db, id, ctx);
-
-      // If data changed and render infrastructure is available, trigger re-renders
-      if (dataChanged && options?.renderQueue && options?.internalRenderBaseUrl) {
-        const assignments = await db
-          .select()
-          .from(schema.dashboardWidgets)
-          .where(eq(schema.dashboardWidgets.widgetId, id));
-
-        const dashboardIds = [...new Set(assignments.map((a) => a.dashboardId))];
-
-        for (const dashboardId of dashboardIds) {
-          const dashboard = await db.query.dashboards.findFirst({
-            where: eq(schema.dashboards.id, dashboardId),
-          });
-          if (!dashboard) continue;
-
-          const renderUrl = `${options.internalRenderBaseUrl}/internal/render/${dashboardId}`;
-          try {
-            const result = await options.renderQueue.enqueue({
-              dashboardId,
-              url: renderUrl,
-              width: dashboard.resolutionWidth,
-              height: dashboard.resolutionHeight,
-            });
-            await processAndCacheRender(db, dashboardId, result.screenshot, request.log);
-          } catch (err) {
-            request.log.error(`Re-render failed for dashboard ${dashboardId} after widget ${id} refresh: ${err}`);
-          }
-        }
-
-        // Also regenerate the widget preview thumbnail
-        triggerPreviewGeneration(
-          db,
-          id,
-          widget.type,
-          widget.config,
-          ctx,
-          { renderQueue: options.renderQueue, internalRenderBaseUrl: options.internalRenderBaseUrl },
-        );
-      }
-
-      return widget;
-    } catch (error) {
-      if (error instanceof WidgetNotFoundError) {
-        return reply.code(404).send({ error: error.message });
-      }
-      if (error instanceof WidgetTypeNotFoundError) {
-        return reply.code(400).send({ error: error.message });
-      }
-      throw error;
+      const png = await generateWidgetPreview(id, widget.type, config, ctx, previewRendererOptions);
+      return reply.header('Content-Type', 'image/png').send(png);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Preview generation failed';
+      return reply.code(500).send({ error: message });
     }
   });
 

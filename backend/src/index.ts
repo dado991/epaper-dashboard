@@ -2,10 +2,33 @@ import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { createDb } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
+import { getOrCreateSessionSecret } from './db/sessionSecret.js';
 import { createRootLogger, VALID_LOG_LEVELS, type LogLevel } from './logger.js';
-import { RenderQueue, createHttpFetcher } from './modules/render/renderQueue.js';
-import { WidgetScheduler } from './modules/scheduler/widgetScheduler.js';
+import { DashboardRenderer, type RenderFetcher } from './modules/render/dashboardRenderer.js';
+import { DashboardScheduler } from './modules/scheduler/dashboardScheduler.js';
 import { setImageDownloadLogger } from './modules/widgets/service.js';
+
+/**
+ * Creates the default HTTP fetcher that calls the render container's
+ * POST /render endpoint. Uses native `fetch` (Node 18+).
+ */
+function createHttpFetcher(renderServiceUrl: string): RenderFetcher {
+  return async (url: string, width: number, height: number): Promise<Buffer> => {
+    const response = await fetch(`${renderServiceUrl}/render`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, width, height }),
+    });
+    if (!response.ok) {
+      const text = await response.text().catch(() => '');
+      throw new Error(
+        `Render service returned ${response.status}: ${text.slice(0, 200)}`,
+      );
+    }
+    const arrayBuf = await response.arrayBuffer();
+    return Buffer.from(arrayBuf);
+  };
+}
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -27,11 +50,21 @@ async function main(): Promise<void> {
 
   const { db } = createDb(config.dbPath);
 
-  // Create the shared render queue used by both the scheduler and the image endpoint
-  const renderServiceUrl = process.env.RENDER_SERVICE_URL ?? 'http://render:3000';
-  const renderQueue = new RenderQueue({ fetcher: createHttpFetcher(renderServiceUrl) });
+  // Read or auto-generate the session signing secret. Persisted in the DB so
+  // it survives container restarts without requiring an env var.
+  const sessionSecret = getOrCreateSessionSecret(db);
 
+  const renderServiceUrl = process.env.RENDER_SERVICE_URL ?? 'http://render:3000';
   const internalRenderBaseUrl = process.env.INTERNAL_RENDER_BASE_URL ?? `http://localhost:${config.internalPort}`;
+
+  // Create the shared DashboardRenderer (Requirement 8.1)
+  const rendererLogger = rootLogger.child({ module: 'dashboard-renderer' });
+  const dashboardRenderer = new DashboardRenderer({
+    db,
+    internalRenderBaseUrl,
+    fetcher: createHttpFetcher(renderServiceUrl),
+    logger: rendererLogger,
+  });
 
   // Create module child logger for image downloads (Requirement 4.1)
   const imageDownloadChildLogger = rootLogger.child({ module: 'image-download' });
@@ -45,9 +78,10 @@ async function main(): Promise<void> {
   const adminApp = buildApp({
     listener: 'admin',
     db,
-    sessionSecret: config.sessionSecret,
-    renderQueue,
+    sessionSecret: sessionSecret,
+    renderer: dashboardRenderer,
     internalRenderBaseUrl,
+    renderServiceUrl,
     imageBaseUrl: config.imageBaseUrl,
     imagePort: config.imagePort,
     loggerInstance: adminLogger,
@@ -56,7 +90,7 @@ async function main(): Promise<void> {
   const imageApp = buildApp({
     listener: 'image',
     db,
-    renderQueue,
+    renderer: dashboardRenderer,
     internalRenderBaseUrl,
     loggerInstance: imageLogger,
   });
@@ -77,15 +111,13 @@ async function main(): Promise<void> {
     rootLogger.warn('Authentication is DISABLED via DISABLE_AUTH env var — do NOT use in production');
   }
 
-  // Start the widget fetch scheduler (Requirements 4.1-4.5)
+  // Start the dashboard render scheduler (Requirements 9.4)
   const schedulerIntervalMs = Number(process.env.SCHEDULER_INTERVAL_MS) || 60_000;
   const schedulerLogger = rootLogger.child({ module: 'scheduler' });
-  const scheduler = new WidgetScheduler({
+  const scheduler = new DashboardScheduler({
     db,
-    renderQueue,
-    internalRenderBaseUrl,
+    renderer: dashboardRenderer,
     intervalMs: schedulerIntervalMs,
-    staleFetchTimeoutMs: config.widgetFetchTimeoutMs,
     logger: schedulerLogger,
   });
   scheduler.start();

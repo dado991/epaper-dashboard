@@ -1,40 +1,28 @@
+# Production docker-compose — pulls pre-built images from GHCR.
+# Works out of the box with:
+#   docker compose up -d
+
 services:
   backend:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
-    image: ${BACKEND_IMAGE:-ghcr.io/dado991/home-dashboard/backend:latest}
+    image: ghcr.io/dado991/home-dashboard/backend:latest
     container_name: epaper-backend
     environment:
       HOST: 0.0.0.0
       ADMIN_PORT: 8080
       IMAGE_PORT: 8081
       INTERNAL_PORT: 8082
-      DB_PATH: ${DB_PATH:-/data/db.sqlite}
+      DB_PATH: /data/db.sqlite
       IMMICH_CACHE_DIR: /data/immich-cache
       WIDGET_IMAGE_DIR: /data/widget-images
       RENDER_SERVICE_URL: http://render:9090
-      # URL the render container uses to reach the backend's internal render-target HTML endpoint.
-      # Must use the Docker service name (not localhost) so it's reachable cross-container.
       INTERNAL_RENDER_BASE_URL: http://backend:8082
-      SCHEDULER_INTERVAL_MS: ${SCHEDULER_INTERVAL_MS:-60000}
-      # Signs the admin session cookie. MUST be overridden in production (see
-      # .env.example); falls back to an insecure dev-only default otherwise.
-      SESSION_SECRET: ${SESSION_SECRET:-dev-only-insecure-session-secret-change-me-32chars}
-      # Minimum log level for the Pino structured logger (error, warn, info, debug).
-      LOG_LEVEL: ${LOG_LEVEL:-info}
-      # Set to "true" to disable admin authentication (useful for debugging).
-      # NEVER enable in production.
-      DISABLE_AUTH: ${DISABLE_AUTH:-false}
-      # Public base URL that devices use to reach the image-serving endpoint.
-      # Set this in your .env to your LAN IP (e.g. http://192.168.1.50:8081)
-      # so the admin GUI displays a correct, ready-to-use image URL.
+      SCHEDULER_INTERVAL_MS: 60000
+      LOG_LEVEL: info
+      DISABLE_AUTH: "false"
       IMAGE_BASE_URL: ${IMAGE_BASE_URL:-}
     ports:
-      # Admin/API + GUI — safe to route through your existing reverse proxy.
-      - '${ADMIN_HOST_PORT:-8080}:8080'
-      # Device image endpoint — keep LAN-only, do NOT expose through a reverse proxy.
-      - '${IMAGE_HOST_PORT:-8081}:8081'
+      - "8080:8080"
+      - "8081:8081"
     networks:
       - internal-net
       - external-net
@@ -44,7 +32,7 @@ services:
       render:
         condition: service_healthy
     healthcheck:
-      test: ['CMD', 'node', '-e', "fetch('http://localhost:8080/health').then(r=>{if(!r.ok)throw 1})"]
+      test: ["CMD", "node", "-e", "fetch('http://localhost:8080/health').then(r=>{if(!r.ok)throw 1})"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -52,19 +40,16 @@ services:
     restart: unless-stopped
 
   render:
-    build:
-      context: .
-      dockerfile: render/Dockerfile
-    image: ${RENDER_IMAGE:-ghcr.io/dado991/home-dashboard/render:latest}
+    image: ghcr.io/dado991/home-dashboard/render:latest
     container_name: epaper-render
     environment:
       HOST: 0.0.0.0
       RENDER_PORT: 9090
-      BROWSER_IDLE_TIMEOUT_MS: ${BROWSER_IDLE_TIMEOUT_MS:-600000}
+      BROWSER_IDLE_TIMEOUT_MS: 600000
     networks:
       - internal-net
     healthcheck:
-      test: ['CMD', 'node', '-e', "fetch('http://localhost:9090/health').then(r=>{if(!r.ok)throw 1})"]
+      test: ["CMD", "node", "-e", "fetch('http://localhost:9090/health').then(r=>{if(!r.ok)throw 1})"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -72,16 +57,9 @@ services:
     restart: unless-stopped
 
 networks:
-  # backend <-> render container only. No internet route.
-  # The render container is attached ONLY to this network, per Requirement 10.1.
   internal-net:
     internal: true
-  # Backend-only. Used for outbound calls to Google Calendar, Immich, and
-  # weather providers, and for the reverse proxy to reach the admin port
-  # (Requirement 10.2).
   external-net: {}
 
 volumes:
-  # Persists the SQLite database and the Immich asset cache across container
-  # restarts, per Requirement 12.3. Mounted at /data inside the backend container.
   db-data: {}

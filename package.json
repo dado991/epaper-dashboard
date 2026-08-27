@@ -28,7 +28,7 @@
     "typescript-eslint": "8.68.0"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "allowScripts": {
     "argon2@0.45.1": true,

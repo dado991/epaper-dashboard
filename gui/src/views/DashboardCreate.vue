@@ -15,6 +15,7 @@ const boxBorderStyle = ref('none');
 const boxBorderWidth = ref(1);
 const boxBorderColor = ref('#000000');
 const boxBackground = ref('transparent');
+const refreshIntervalMinutes = ref(180);
 const error = ref('');
 const submitting = ref(false);
 const templates = ref<Record<string, LayoutTemplate>>({});
@@ -58,6 +59,7 @@ async function handleSubmit() {
       boxBorderWidth: boxBorderWidth.value,
       boxBorderColor: boxBorderColor.value,
       boxBackground: boxBackground.value,
+      refreshIntervalMinutes: refreshIntervalMinutes.value,
     });
     await router.push(`/dashboards/${dashboard.id}/edit`);
   } catch (err) {
@@ -118,6 +120,11 @@ async function handleSubmit() {
           <option value="monochrome">Monochrome</option>
           <option value="color">Color</option>
         </select>
+      </div>
+
+      <div class="form-group">
+        <label for="dash-refresh">Refresh Interval (minutes)</label>
+        <input id="dash-refresh" v-model.number="refreshIntervalMinutes" type="number" min="15" max="1440" data-testid="dashboard-refresh-interval" />
       </div>
 
       <hr style="margin: 1rem 0" />

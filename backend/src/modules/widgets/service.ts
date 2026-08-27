@@ -3,12 +3,10 @@ import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { getProvider, getRegisteredTypes } from './providers/index.js';
 import type { ProviderContext } from './providers/types.js';
-import { computeContentHash } from '../scheduler/contentHash.js';
 import { deleteImage, storeImage } from './imageStore.js';
 import { validateImage } from './imageValidation.js';
-import type { RenderQueue } from '../render/renderQueue.js';
-import { renderWidgetPreviewHtml } from '../render/templateEngine.js';
 import type { Logger } from '../../logger.js';
+import type { RenderFetcher } from '../render/dashboardRenderer.js';
 
 /** Module-level logger for image download operations. Set via setImageDownloadLogger(). */
 let imageDownloadLogger: Logger | undefined;
@@ -46,11 +44,14 @@ function getSourceUrl(config: unknown): string | undefined {
 }
 
 /**
- * Fires a background image download for a static_image widget with url mode.
- * Downloads the image, validates it, stores it, and updates the DB.
- * On failure, sets lastFetchStatus to 'error' and preserves existing image.
+ * Downloads, validates, and stores an image for a static_image widget in url mode.
+ * On success: updates config.src, lastDataJson, lastFetchStatus='ok', lastFetchedAt.
+ * On failure: sets lastFetchStatus='error', preserves existing image.
+ *
+ * Returns a promise so callers can await completion (used by
+ * regenerateWidgetPreview's sequential pipeline).
  */
-export function triggerBackgroundDownload(db: DbClient, widgetId: number, sourceUrl: string): void {
+export async function downloadWidgetImage(db: DbClient, widgetId: number, sourceUrl: string): Promise<void> {
   const log = imageDownloadLogger ?? {
     debug: console.log,
     info: console.log,
@@ -59,136 +60,194 @@ export function triggerBackgroundDownload(db: DbClient, widgetId: number, source
   } as unknown as Logger;
 
   log.debug({ widgetId, sourceUrl }, 'Starting download');
-  setImmediate(async () => {
-    try {
-      const response = await fetch(sourceUrl, {
-        signal: AbortSignal.timeout(30_000),
-      });
+  try {
+    const response = await fetch(sourceUrl, {
+      signal: AbortSignal.timeout(30_000),
+    });
 
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status} ${response.statusText}`);
-      }
-
-      const arrayBuffer = await response.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-      log.debug({ widgetId, bytes: buffer.length }, 'Downloaded');
-
-      // Validate image (size + magic bytes)
-      const mimeType = await validateImage(buffer);
-      log.debug({ widgetId, mimeType }, 'Validated');
-
-      // Get the current widget row to find existing image path
-      const currentRow = await db.query.widgets.findFirst({
-        where: eq(schema.widgets.id, widgetId),
-      });
-      if (!currentRow) {
-        log.warn({ widgetId }, 'Widget not found in DB, aborting');
-        return;
-      }
-
-      const currentConfig = JSON.parse(currentRow.config) as Record<string, unknown>;
-      const previousPath = typeof currentConfig.src === 'string' ? currentConfig.src : undefined;
-
-      // Store the image
-      const newPath = await storeImage(widgetId, buffer, mimeType, previousPath);
-      log.debug({ widgetId, path: newPath }, 'Stored image');
-
-      // Update widget: set src in config and status to 'ok'
-      currentConfig.src = newPath;
-
-      // Also persist lastDataJson so the dashboard render has data available
-      const dataJson = JSON.stringify({ src: newPath, alt: (currentConfig.alt as string) ?? '' });
-
-      await db
-        .update(schema.widgets)
-        .set({
-          config: JSON.stringify(currentConfig),
-          lastDataJson: dataJson,
-          lastFetchStatus: 'ok',
-          lastFetchedAt: new Date().toISOString(),
-        })
-        .where(eq(schema.widgets.id, widgetId));
-
-      log.debug({ widgetId, src: newPath }, 'Download complete');
-    } catch (err) {
-      log.error({ widgetId, err }, 'Download FAILED');
-      // On failure: set status to 'error', preserve existing image
-      await db
-        .update(schema.widgets)
-        .set({
-          lastFetchStatus: 'error',
-        })
-        .where(eq(schema.widgets.id, widgetId))
-        .catch(() => {
-          // If even the error status update fails (e.g. widget deleted), ignore
-        });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} ${response.statusText}`);
     }
+
+    const arrayBuffer = await response.arrayBuffer();
+    const buffer = Buffer.from(arrayBuffer);
+    log.debug({ widgetId, bytes: buffer.length }, 'Downloaded');
+
+    // Validate image (size + magic bytes)
+    const mimeType = await validateImage(buffer);
+    log.debug({ widgetId, mimeType }, 'Validated');
+
+    // Get the current widget row to find existing image path
+    const currentRow = await db.query.widgets.findFirst({
+      where: eq(schema.widgets.id, widgetId),
+    });
+    if (!currentRow) {
+      log.warn({ widgetId }, 'Widget not found in DB, aborting');
+      return;
+    }
+
+    const currentConfig = JSON.parse(currentRow.config) as Record<string, unknown>;
+    const previousPath = typeof currentConfig.src === 'string' ? currentConfig.src : undefined;
+
+    // Store the image
+    const newPath = await storeImage(widgetId, buffer, mimeType, previousPath);
+    log.debug({ widgetId, path: newPath }, 'Stored image');
+
+    // Update widget: set src in config and status to 'ok'
+    currentConfig.src = newPath;
+
+    // Also persist lastDataJson so the dashboard render has data available
+    const dataJson = JSON.stringify({ src: newPath, alt: (currentConfig.alt as string) ?? '' });
+
+    await db
+      .update(schema.widgets)
+      .set({
+        config: JSON.stringify(currentConfig),
+        lastDataJson: dataJson,
+        lastFetchStatus: 'ok',
+        lastFetchedAt: new Date().toISOString(),
+      })
+      .where(eq(schema.widgets.id, widgetId));
+
+    log.debug({ widgetId, src: newPath }, 'Download complete');
+  } catch (err) {
+    log.error({ widgetId, err }, 'Download FAILED');
+    // On failure: set status to 'error', preserve existing image
+    await db
+      .update(schema.widgets)
+      .set({
+        lastFetchStatus: 'error',
+      })
+      .where(eq(schema.widgets.id, widgetId))
+      .catch(() => {
+        // If even the error status update fails (e.g. widget deleted), ignore
+      });
+  }
+}
+
+/**
+ * Fire-and-forget wrapper around downloadWidgetImage for backward compatibility.
+ * Schedules the download on the next microtask and returns immediately.
+ */
+export function triggerBackgroundDownload(db: DbClient, widgetId: number, sourceUrl: string): void {
+  setImmediate(() => {
+    downloadWidgetImage(db, widgetId, sourceUrl).catch(() => {
+      // Errors already handled inside downloadWidgetImage
+    });
   });
 }
 
 /**
- * Options for preview generation, passed through from route registration.
+ * Options for widget preview rendering, passed through from route registration.
+ * The fetcher calls the render service's POST /render endpoint to take a
+ * screenshot of the internal widget-preview HTML page.
  */
-export interface PreviewGenerationOptions {
-  renderQueue: RenderQueue;
+export interface WidgetPreviewRendererOptions {
   internalRenderBaseUrl: string;
+  fetcher: RenderFetcher;
 }
 
 /**
- * Fires a background preview generation for a widget. Renders the widget's
- * current HTML at 400×300 via the render queue, then upserts the screenshot
- * into the widgetPreviews table. Fire-and-forget: errors are logged silently.
+ * Module-level in-flight guard for persisted widget preview regeneration.
+ * Keyed by widgetId — concurrent regenerate calls for the same widget join
+ * the existing promise rather than starting a duplicate render.
+ * Independent of the DashboardRenderer's in-flight guard (Requirement 4.6).
  */
-export function triggerPreviewGeneration(
+const regenerateInFlight = new Map<number, Promise<void>>();
+
+/** Exposed for testing: clear the in-flight guard state. */
+export function _clearRegenerateInFlight(): void {
+  regenerateInFlight.clear();
+}
+
+/** Exposed for testing: returns the in-flight promise for a given widgetId, or undefined. */
+export function _getRegenerateInFlight(widgetId: number): Promise<void> | undefined {
+  return regenerateInFlight.get(widgetId);
+}
+
+/**
+ * Regenerates a widget's persisted preview (Requirement 4.2, 4.3).
+ *
+ * Sequential pipeline triggered by Save:
+ * 1. For `static_image` widgets in `url` Image_Source_Mode, awaits the
+ *    download+validate+store step FIRST (Requirement 4.4).
+ * 2. Then renders a 400×300 screenshot via the render service, targeting
+ *    `/internal/widget-preview/:id`, and upserts the result into
+ *    `widget_previews`.
+ *
+ * Guarded by an in-flight Map<widgetId, Promise> independent of the
+ * dashboard renderer (Requirement 4.5, 4.6). Fire-and-forget from the
+ * caller's perspective — errors are logged silently.
+ */
+export function regenerateWidgetPreview(
   db: DbClient,
   widgetId: number,
   widgetType: string,
   config: unknown,
-  ctx: ProviderContext,
-  options: PreviewGenerationOptions,
+  options: WidgetPreviewRendererOptions,
 ): void {
-  setImmediate(async () => {
-    try {
-      const provider = getProvider(widgetType);
-      if (!provider) return;
+  // In-flight guard: join existing promise if one is in progress
+  const existing = regenerateInFlight.get(widgetId);
+  if (existing) {
+    // Already running — nothing to do; the caller is fire-and-forget anyway
+    return;
+  }
 
-      // Fetch current data for the widget
-      let data: unknown = null;
-      try {
-        data = await provider.fetch(config, ctx);
-      } catch {
-        // If fetch fails, try rendering with null data
+  const promise = doRegenerateWidgetPreview(db, widgetId, widgetType, config, options).finally(() => {
+    regenerateInFlight.delete(widgetId);
+  });
+
+  regenerateInFlight.set(widgetId, promise);
+}
+
+async function doRegenerateWidgetPreview(
+  db: DbClient,
+  widgetId: number,
+  widgetType: string,
+  config: unknown,
+  options: WidgetPreviewRendererOptions,
+): Promise<void> {
+  const log = imageDownloadLogger ?? {
+    debug: console.log,
+    info: console.log,
+    warn: console.warn,
+    error: console.error,
+  } as unknown as Logger;
+
+  try {
+    // Step 1: For static_image/url mode, sequentially download first (Req 4.4)
+    if (needsUrlDownload(widgetType, config)) {
+      const sourceUrl = getSourceUrl(config);
+      if (sourceUrl) {
+        await downloadWidgetImage(db, widgetId, sourceUrl);
       }
+    }
 
-      // The internal endpoint will serve the preview HTML for screenshotting
-      const previewUrl = `${options.internalRenderBaseUrl}/internal/widget-preview/${widgetId}`;
+    // Step 2: Render the preview via the render service
+    const previewUrl = `${options.internalRenderBaseUrl}/internal/widget-preview/${widgetId}`;
+    const screenshot = await options.fetcher(previewUrl, 400, 300);
 
-      const result = await options.renderQueue.enqueue({
-        dashboardId: -widgetId, // Use negative ID to avoid collisions with dashboard renders
-        url: previewUrl,
-        width: 400,
-        height: 300,
+    // Step 3: Upsert the preview into the database
+    await db
+      .insert(schema.widgetPreviews)
+      .values({
+        widgetId,
+        imageData: screenshot,
+        generatedAt: new Date().toISOString(),
+      })
+      .onConflictDoUpdate({
+        target: schema.widgetPreviews.widgetId,
+        set: {
+          imageData: screenshot,
+          generatedAt: new Date().toISOString(),
+        },
       });
 
-      // Upsert the preview into the database
-      await db
-        .insert(schema.widgetPreviews)
-        .values({
-          widgetId,
-          imageData: result.screenshot,
-          generatedAt: new Date().toISOString(),
-        })
-        .onConflictDoUpdate({
-          target: schema.widgetPreviews.widgetId,
-          set: {
-            imageData: result.screenshot,
-            generatedAt: new Date().toISOString(),
-          },
-        });
-    } catch {
-      // Preview generation is fire-and-forget; failure is silent
-    }
-  });
+    log.debug({ widgetId }, 'Widget preview regenerated');
+  } catch (err) {
+    log.error({ widgetId, err }, 'Widget preview regeneration failed');
+    // Fire-and-forget: failure is silent to the caller
+  }
 }
 
 export interface UpdateWidgetInput {
@@ -196,6 +255,63 @@ export interface UpdateWidgetInput {
   type?: string;
   config?: unknown;
   refreshIntervalSeconds?: number;
+}
+
+// ---------------------------------------------------------------------------
+// generateWidgetPreview — ephemeral "Generate Preview" pathway (Req 3.3–3.5, 4.5, 4.6)
+// ---------------------------------------------------------------------------
+
+/**
+ * Module-level in-flight guard for generateWidgetPreview.
+ * SEPARATE Map instance from regenerateWidgetPreview's guard so the two
+ * pathways can never coalesce with each other (Requirement 4.6).
+ */
+const generatePreviewInFlight = new Map<number, Promise<Buffer>>();
+
+/** Exposed for testing: clear the generate-preview in-flight guard state. */
+export function _clearGeneratePreviewInFlight(): void {
+  generatePreviewInFlight.clear();
+}
+
+/**
+ * Renders a widget using an override (possibly unsaved) config, live-fetching
+ * provider data, and returns the resulting 400×300 PNG screenshot bytes.
+ *
+ * - Always live-fetches via `/internal/widget-preview/:id?config=<encoded>`.
+ * - NEVER writes to `widget_previews` (Requirement 3.5).
+ * - Uses its own in-flight guard keyed by widgetId so that concurrent calls
+ *   coalesce (Requirement 4.5) but remain independent of the persisted-preview
+ *   pathway (Requirement 4.6).
+ */
+export function generateWidgetPreview(
+  widgetId: number,
+  _widgetType: string,
+  overrideConfig: unknown,
+  _ctx: ProviderContext,
+  options: WidgetPreviewRendererOptions,
+): Promise<Buffer> {
+  const existing = generatePreviewInFlight.get(widgetId);
+  if (existing) return existing;
+
+  const work = (async (): Promise<Buffer> => {
+    // Build the internal preview URL with the config override as a query param
+    const configJson = JSON.stringify(overrideConfig);
+    const previewUrl =
+      `${options.internalRenderBaseUrl}/internal/widget-preview/${widgetId}` +
+      `?config=${encodeURIComponent(configJson)}`;
+
+    // Render at the standard 400×300 widget preview size
+    const screenshot = await options.fetcher(previewUrl, 400, 300);
+    return screenshot;
+  })();
+
+  // Store and clean up in-flight guard on completion (success or failure)
+  const guarded = work.finally(() => {
+    generatePreviewInFlight.delete(widgetId);
+  });
+  generatePreviewInFlight.set(widgetId, guarded);
+
+  return guarded;
 }
 
 export class WidgetTypeNotFoundError extends Error {
@@ -233,7 +349,7 @@ function shouldForceZeroInterval(type: string, config: unknown): boolean {
 export async function createWidget(
   db: DbClient,
   input: CreateWidgetInput,
-  previewOptions?: { preview: PreviewGenerationOptions; ctx: ProviderContext },
+  previewOptions?: WidgetPreviewRendererOptions,
 ) {
   if (!getProvider(input.type)) {
     throw new WidgetTypeNotFoundError(input.type);
@@ -262,22 +378,14 @@ export async function createWidget(
 
   const widget = { ...formatWidget(inserted!), previewGeneratedAt: null as string | null };
 
-  // Fire background download for url-mode static_image (Req 5.1, 5.2, 5.3)
-  if (isUrlDownload) {
+  // Fire-and-forget: regenerate widget preview (sequential download + preview render)
+  // Replaces the old separate triggerBackgroundDownload + triggerPreviewGeneration calls
+  if (previewOptions) {
+    regenerateWidgetPreview(db, inserted!.id, input.type, input.config ?? {}, previewOptions);
+  } else if (isUrlDownload) {
+    // If no preview options (no render infrastructure), still download the image
     const sourceUrl = getSourceUrl(input.config)!;
     triggerBackgroundDownload(db, inserted!.id, sourceUrl);
-  }
-
-  // Fire-and-forget preview generation (Req 3.5)
-  if (previewOptions) {
-    triggerPreviewGeneration(
-      db,
-      inserted!.id,
-      input.type,
-      input.config ?? {},
-      previewOptions.ctx,
-      previewOptions.preview,
-    );
   }
 
   return widget;
@@ -332,7 +440,7 @@ export async function updateWidget(
   db: DbClient,
   id: number,
   input: UpdateWidgetInput,
-  previewOptions?: { preview: PreviewGenerationOptions; ctx: ProviderContext },
+  previewOptions?: WidgetPreviewRendererOptions,
 ) {
   // Validate type if provided
   if (input.type !== undefined && !getProvider(input.type)) {
@@ -364,6 +472,7 @@ export async function updateWidget(
   // Enforce zero refresh interval for static widgets (Req 1.2, 1.3)
   const effectiveType = input.type ?? existing.type;
   const effectiveConfig = input.config ?? JSON.parse(existing.config);
+
   if (shouldForceZeroInterval(effectiveType, effectiveConfig)) {
     updates.refreshIntervalSeconds = 0;
   }
@@ -409,22 +518,14 @@ export async function updateWidget(
   });
   const widget = { ...formatWidget(updated!), previewGeneratedAt: preview?.generatedAt ?? null };
 
-  // Fire background download if URL changed or mode switched to url (Req 5.1, 5.2, 5.3, 5.5)
-  if (shouldDownload) {
+  // Fire-and-forget: regenerate widget preview (sequential download + preview render)
+  // Replaces the old separate triggerBackgroundDownload + triggerPreviewGeneration calls
+  if (previewOptions) {
+    regenerateWidgetPreview(db, id, effectiveType, effectiveConfig, previewOptions);
+  } else if (shouldDownload) {
+    // If no preview options (no render infrastructure), still download the image
     const sourceUrl = getSourceUrl(effectiveConfig)!;
     triggerBackgroundDownload(db, id, sourceUrl);
-  }
-
-  // Fire-and-forget preview generation (Req 3.5)
-  if (previewOptions) {
-    triggerPreviewGeneration(
-      db,
-      id,
-      effectiveType,
-      effectiveConfig,
-      previewOptions.ctx,
-      previewOptions.preview,
-    );
   }
 
   return widget;
@@ -471,78 +572,6 @@ export async function previewWidgetData(db: DbClient, id: number, ctx: ProviderC
   const config = JSON.parse(widget.config);
   const data = await provider.fetch(config, ctx);
   return data;
-}
-
-/**
- * Manually triggers a widget data refresh: fetches from the provider,
- * persists the result (with content-hash change detection), and returns
- * the updated widget. Returns `{ widget, dataChanged }` so the caller
- * can decide whether to trigger re-renders.
- */
-export async function refreshWidgetData(
-  db: DbClient,
-  id: number,
-  ctx: ProviderContext,
-): Promise<{ widget: ReturnType<typeof formatWidget> & { previewGeneratedAt: string | null }; dataChanged: boolean }> {
-  const existing = await db.query.widgets.findFirst({
-    where: eq(schema.widgets.id, id),
-  });
-  if (!existing) {
-    throw new WidgetNotFoundError(id);
-  }
-
-  const provider = getProvider(existing.type);
-  if (!provider) {
-    throw new WidgetTypeNotFoundError(existing.type);
-  }
-
-  const config = JSON.parse(existing.config);
-  const now = new Date();
-
-  try {
-    const data = await provider.fetch(config, ctx);
-
-    // Compute content hash to detect changes
-    const newHash = computeContentHash(data);
-    const oldHash = existing.lastDataJson
-      ? computeContentHash(JSON.parse(existing.lastDataJson))
-      : null;
-    const dataChanged = newHash !== oldHash;
-
-    const updates: Record<string, unknown> = {
-      lastFetchedAt: now.toISOString(),
-      lastFetchStatus: 'ok',
-    };
-    if (dataChanged) {
-      updates.lastDataJson = JSON.stringify(data);
-    }
-
-    const [updated] = await db
-      .update(schema.widgets)
-      .set(updates)
-      .where(eq(schema.widgets.id, id))
-      .returning();
-
-    const preview = await db.query.widgetPreviews.findFirst({
-      where: eq(schema.widgetPreviews.widgetId, id),
-    });
-    return { widget: { ...formatWidget(updated!), previewGeneratedAt: preview?.generatedAt ?? null }, dataChanged };
-  } catch (err) {
-    // Record failure but preserve existing data
-    const [updated] = await db
-      .update(schema.widgets)
-      .set({
-        lastFetchedAt: now.toISOString(),
-        lastFetchStatus: 'error',
-      })
-      .where(eq(schema.widgets.id, id))
-      .returning();
-
-    const preview = await db.query.widgetPreviews.findFirst({
-      where: eq(schema.widgetPreviews.widgetId, id),
-    });
-    return { widget: { ...formatWidget(updated!), previewGeneratedAt: preview?.generatedAt ?? null }, dataChanged: false };
-  }
 }
 
 /**

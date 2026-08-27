@@ -16,13 +16,6 @@ export interface AppConfig {
   /** Path to the SQLite database file. Mounted as a named volume in docker-compose. */
   dbPath: string;
   /**
-   * Secret used to sign the admin session cookie (`@fastify/session`). Must
-   * be at least 32 characters. Defaults to a fixed dev-only value so local
-   * dev/tests work out of the box; production deployments MUST override this
-   * via the `SESSION_SECRET` env var.
-   */
-  sessionSecret: string;
-  /**
    * Directory for caching Immich image assets locally. The render service
    * serves images from here so it never needs network access.
    */
@@ -89,8 +82,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     imagePort,
     internalPort: parsePort(env.INTERNAL_PORT, 8082),
     dbPath: env.DB_PATH ?? './data/db.sqlite',
-    sessionSecret:
-      env.SESSION_SECRET ?? 'dev-only-insecure-session-secret-change-me-32chars',
     immichCacheDir: env.IMMICH_CACHE_DIR ?? './data/immich-cache',
     imageBaseUrl: env.IMAGE_BASE_URL || `http://localhost`,
     widgetFetchTimeoutMs: parseMs(env.WIDGET_FETCH_TIMEOUT_MS, 120_000),

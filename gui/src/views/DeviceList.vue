@@ -2,8 +2,10 @@
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { listDevices, deleteDevice, type Device } from '../api';
+import { useConfirmDialog } from '../composables/useConfirmDialog';
 
 const router = useRouter();
+const { confirm } = useConfirmDialog();
 const devices = ref<Device[]>([]);
 const loading = ref(true);
 const error = ref('');
@@ -19,7 +21,13 @@ async function fetchDevices() {
 }
 
 async function handleDelete(device: Device) {
-  if (!confirm(`Delete device "${device.name}"?`)) return;
+  const ok = await confirm({
+    title: 'Delete Device',
+    message: `Delete device "${device.name}"?`,
+    confirmLabel: 'Delete',
+    variant: 'danger',
+  });
+  if (!ok) return;
   try {
     await deleteDevice(device.id);
     devices.value = devices.value.filter((d) => d.id !== device.id);

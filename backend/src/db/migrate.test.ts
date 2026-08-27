@@ -36,6 +36,7 @@ describe('runMigrations', () => {
 
     expect(tableNames).toEqual(
       [
+        'app_config',
         'dashboard_widgets',
         'dashboards',
         'devices',

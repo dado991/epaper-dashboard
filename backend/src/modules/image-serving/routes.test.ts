@@ -17,7 +17,7 @@ import { createTestDb } from '../../db/testHelpers.js';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { createDevice } from '../devices/service.js';
-import { RenderQueue, type RenderFetcher } from '../render/renderQueue.js';
+import { DashboardRenderer, type RenderFetcher } from '../render/dashboardRenderer.js';
 import sharp from 'sharp';
 
 /**
@@ -42,7 +42,7 @@ describe('image-serving endpoint (GET /image)', () => {
   let db: DbClient;
   let cleanup: () => void;
   let mockFetcher: RenderFetcher;
-  let renderQueue: RenderQueue;
+  let renderer: DashboardRenderer;
 
   beforeEach(async () => {
     const testDb = createTestDb();
@@ -53,13 +53,16 @@ describe('image-serving endpoint (GET /image)', () => {
     mockFetcher = vi.fn(async (url: string, width: number, height: number) => {
       return createTestPng(width, height);
     });
-    renderQueue = new RenderQueue({ fetcher: mockFetcher });
+    renderer = new DashboardRenderer({
+      db,
+      internalRenderBaseUrl: 'http://localhost:8082',
+      fetcher: mockFetcher,
+    });
 
     imageApp = buildApp({
       listener: 'image',
       db,
-      renderQueue,
-      internalRenderBaseUrl: 'http://localhost:8082',
+      renderer,
       renderTimeoutMs: 5000,
     });
 

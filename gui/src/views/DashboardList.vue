@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { listDashboards, deleteDashboard, refreshDashboard, type Dashboard } from '../api';
+import { listDashboards, deleteDashboard, type Dashboard } from '../api';
+import { useConfirmDialog } from '../composables/useConfirmDialog';
 
 const router = useRouter();
+const { confirm } = useConfirmDialog();
 const dashboards = ref<Dashboard[]>([]);
 const loading = ref(true);
 const error = ref('');
-const refreshing = ref<Record<number, boolean>>({});
 const previewCacheBust = ref<Record<number, string>>({});
 
 async function fetchDashboards() {
@@ -21,7 +22,13 @@ async function fetchDashboards() {
 }
 
 async function handleDelete(dashboard: Dashboard) {
-  if (!confirm(`Delete dashboard "${dashboard.name}"?`)) return;
+  const ok = await confirm({
+    title: 'Delete Dashboard',
+    message: `Delete dashboard "${dashboard.name}"?`,
+    confirmLabel: 'Delete',
+    variant: 'danger',
+  });
+  if (!ok) return;
   try {
     await deleteDashboard(dashboard.id);
     dashboards.value = dashboards.value.filter((d) => d.id !== dashboard.id);
@@ -42,21 +49,6 @@ function onPreviewError(event: Event) {
   const idMatch = img.src.match(/\/api\/dashboards\/(\d+)\/preview\.png/);
   if (idMatch) {
     previewHidden.value[Number(idMatch[1])] = true;
-  }
-}
-
-async function handleRefresh(dashboard: Dashboard) {
-  refreshing.value[dashboard.id] = true;
-  error.value = '';
-  try {
-    const result = await refreshDashboard(dashboard.id);
-    previewCacheBust.value = { ...previewCacheBust.value, [dashboard.id]: result.renderedAt };
-    // Show the image again in case it was hidden from a previous error
-    delete previewHidden.value[dashboard.id];
-  } catch {
-    error.value = `Failed to refresh dashboard "${dashboard.name}"`;
-  } finally {
-    refreshing.value[dashboard.id] = false;
   }
 }
 
@@ -108,14 +100,6 @@ onMounted(fetchDashboards);
         </div>
 
         <div class="card-actions">
-          <button
-            class="btn btn-secondary"
-            @click="handleRefresh(dashboard)"
-            :disabled="refreshing[dashboard.id]"
-            data-testid="refresh-dashboard-btn"
-          >
-            {{ refreshing[dashboard.id] ? 'Refreshing...' : 'Refresh' }}
-          </button>
           <button
             class="btn btn-secondary"
             @click="router.push(`/dashboards/${dashboard.id}/edit`)"

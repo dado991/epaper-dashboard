@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # --- Build stage: compile TypeScript ---
-FROM node:22-bookworm-slim AS build
+FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json* ./
 COPY tsconfig.base.json ./
@@ -11,7 +11,7 @@ RUN npm install --workspace=render --include-workspace-root
 RUN npm run build --workspace=render
 
 # --- Runtime: official Puppeteer image (includes Chrome + all system deps) ---
-FROM ghcr.io/puppeteer/puppeteer:latest AS runtime
+FROM ghcr.io/puppeteer/puppeteer:25.9.0 AS runtime
 
 # The base image sets USER pptruser and WORKDIR /home/pptruser.
 # We use /home/pptruser/app for our code.

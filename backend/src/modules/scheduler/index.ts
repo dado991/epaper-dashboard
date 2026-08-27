@@ -1,5 +1,4 @@
-export { computeContentHash } from './contentHash.js';
-export { WidgetScheduler, isWidgetDue, type SchedulerOptions } from './widgetScheduler.js';
+export { DashboardScheduler, isDashboardDue, type DashboardSchedulerOptions } from './dashboardScheduler.js';
 export {
   resolveDashboardForDevice,
   assignDashboardToDevice,

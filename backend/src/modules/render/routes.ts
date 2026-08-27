@@ -102,7 +102,7 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
     },
   );
 
-  app.get<{ Params: { id: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { config?: string } }>(
     '/internal/widget-preview/:id',
     async (request, reply) => {
       const widgetId = Number.parseInt(request.params.id, 10);
@@ -119,11 +119,29 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
         return reply.status(404).send({ error: 'Widget not found' });
       }
 
+      // Determine whether a config override was supplied via query param
+      const rawConfigOverride = (request.query as { config?: string }).config;
+      let configOverride: unknown | undefined;
+      if (rawConfigOverride !== undefined) {
+        try {
+          configOverride = JSON.parse(rawConfigOverride);
+        } catch {
+          return reply.status(400).send({ error: 'Invalid JSON in config query parameter' });
+        }
+      }
+
+      const hasOverride = configOverride !== undefined;
+
+      // Use the override config when present, otherwise parse stored config
       let config: unknown = {};
-      try {
-        config = JSON.parse(widget.config);
-      } catch {
-        // Leave config as empty object if parse fails
+      if (hasOverride) {
+        config = configOverride;
+      } else {
+        try {
+          config = JSON.parse(widget.config);
+        } catch {
+          // Leave config as empty object if parse fails
+        }
       }
 
       const provider = getProvider(widget.type);
@@ -131,14 +149,18 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
         return reply.status(500).send({ error: `No provider for widget type: ${widget.type}` });
       }
 
-      // Fetch fresh data using a default context (UTC timezone, metric units)
+      // Fetch fresh data using a default context (UTC timezone, metric units).
+      // When a config override is present, do NOT fall back to cached data on
+      // fetch failure (the caller explicitly wants to test live fetching with
+      // the overridden config — masking a failure with stale data would be
+      // misleading). When no override is present, retain the existing fallback
+      // to cached lastDataJson.
       let data: unknown = null;
       try {
         data = await provider.fetch(config, { timezone: 'UTC', unitSystem: 'metric' });
       } catch (err) {
         request.log.error(`Widget preview fetch failed for widget ${widgetId}: ${err}`);
-        // Fall back to cached data if available
-        if (widget.lastDataJson) {
+        if (!hasOverride && widget.lastDataJson) {
           try {
             data = JSON.parse(widget.lastDataJson);
           } catch {

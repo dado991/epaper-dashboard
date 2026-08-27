@@ -1,10 +1,21 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { createDevice, resolveImageBaseUrl, ApiError } from '../api';
+import {
+  createDevice,
+  listDashboards,
+  assignDashboardToDevice,
+  resolveImageBaseUrl,
+  ApiError,
+  type Dashboard,
+} from '../api';
 
 const router = useRouter();
 
+// Step control: 'form' -> 'assign' -> 'apikey'
+const step = ref<'form' | 'assign' | 'apikey'>('form');
+
+// Step 1 — Form fields
 const name = ref('');
 const resolutionWidth = ref(800);
 const resolutionHeight = ref(480);
@@ -12,6 +23,16 @@ const orientation = ref('landscape');
 const colorMode = ref('monochrome');
 const error = ref('');
 const submitting = ref(false);
+
+// Step 2 — Dashboard assignment
+const deviceId = ref(0);
+const compatibleDashboards = ref<Dashboard[]>([]);
+const selectedDashboardId = ref<number | null>(null);
+const loadingDashboards = ref(false);
+const assigning = ref(false);
+const assignError = ref('');
+
+// Step 3 — API key display
 const apiKey = ref('');
 const copied = ref(false);
 const imageUrl = ref('');
@@ -34,15 +55,36 @@ async function handleSubmit() {
       orientation: orientation.value,
       colorMode: colorMode.value,
     });
+
+    // Store device info for later steps
+    deviceId.value = result.id;
     apiKey.value = result.apiKey;
 
-    // Build the pre-compiled image URL for the device
+    // Build the image URL
     try {
       const imageBaseUrl = await resolveImageBaseUrl();
       imageUrl.value = `${imageBaseUrl}/image?api_key=${encodeURIComponent(result.apiKey)}`;
     } catch {
-      // Fallback: construct with relative hint
       imageUrl.value = `/image?api_key=${encodeURIComponent(result.apiKey)}`;
+    }
+
+    // Transition to step 2 — load compatible dashboards
+    loadingDashboards.value = true;
+    step.value = 'assign';
+    try {
+      const allDashboards = await listDashboards();
+      compatibleDashboards.value = allDashboards.filter(
+        (d) =>
+          d.resolutionWidth === resolutionWidth.value &&
+          d.resolutionHeight === resolutionHeight.value &&
+          d.orientation === orientation.value &&
+          d.colorMode === colorMode.value,
+      );
+    } catch {
+      // If we can't load dashboards, still allow proceeding
+      compatibleDashboards.value = [];
+    } finally {
+      loadingDashboards.value = false;
     }
   } catch (err) {
     if (err instanceof ApiError) {
@@ -54,6 +96,30 @@ async function handleSubmit() {
   } finally {
     submitting.value = false;
   }
+}
+
+async function handleAssign() {
+  if (selectedDashboardId.value === null) return;
+
+  assignError.value = '';
+  assigning.value = true;
+  try {
+    await assignDashboardToDevice(deviceId.value, selectedDashboardId.value);
+    step.value = 'apikey';
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      assignError.value = body?.error ?? `Failed to assign dashboard (${err.status})`;
+    } else {
+      assignError.value = 'An unexpected error occurred';
+    }
+  } finally {
+    assigning.value = false;
+  }
+}
+
+function skipAssign() {
+  step.value = 'apikey';
 }
 
 function fallbackCopy(text: string): boolean {
@@ -117,8 +183,8 @@ async function copyUrl() {
   <div class="container">
     <h1>Create Device</h1>
 
-    <!-- API Key display (shown only after successful creation) -->
-    <div v-if="apiKey" class="api-key-box" data-testid="api-key-display">
+    <!-- Step 3: API Key display -->
+    <div v-if="step === 'apikey'" class="api-key-box" data-testid="api-key-display">
       <h2 style="color: #c0392b; margin-bottom: 0.5rem">API Key Generated</h2>
       <p style="margin-bottom: 0.75rem; font-size: 0.9rem">
         Copy this key now. It will <strong>not be shown again</strong>.
@@ -154,7 +220,77 @@ async function copyUrl() {
       </button>
     </div>
 
-    <!-- Creation form -->
+    <!-- Step 2: Assign Dashboard -->
+    <div v-else-if="step === 'assign'" data-testid="assign-step">
+      <h2>Assign Dashboard</h2>
+      <p style="margin-bottom: 1rem; font-size: 0.9rem; color: #555">
+        Select a compatible dashboard for this device, or skip this step.
+      </p>
+
+      <div v-if="assignError" class="error-msg">{{ assignError }}</div>
+
+      <div v-if="loadingDashboards">Loading dashboards...</div>
+
+      <template v-else-if="compatibleDashboards.length > 0">
+        <div class="dashboard-options">
+          <div
+            v-for="dashboard in compatibleDashboards"
+            :key="dashboard.id"
+            :class="[
+              'card',
+              'dashboard-option',
+              { 'dashboard-option--selected': selectedDashboardId === dashboard.id },
+            ]"
+            :data-testid="`dashboard-option-${dashboard.id}`"
+            @click="selectedDashboardId = dashboard.id"
+          >
+            <div class="card-header">
+              <span class="card-title">{{ dashboard.name }}</span>
+            </div>
+            <div class="card-meta">
+              <span class="meta-item">{{ dashboard.layoutTemplate }}</span>
+              <span class="meta-item">
+                {{ dashboard.resolutionWidth }}×{{ dashboard.resolutionHeight }}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="assign-actions">
+          <button
+            class="btn"
+            :disabled="selectedDashboardId === null || assigning"
+            data-testid="assign-continue-btn"
+            @click="handleAssign"
+          >
+            {{ assigning ? 'Assigning...' : 'Assign & Continue' }}
+          </button>
+          <button
+            class="btn btn-secondary"
+            data-testid="assign-skip-btn"
+            @click="skipAssign"
+          >
+            Skip
+          </button>
+        </div>
+      </template>
+
+      <template v-else>
+        <p style="margin-bottom: 1rem; font-size: 0.9rem; color: #888">
+          No compatible dashboards found. Create a dashboard with matching resolution, orientation,
+          and color mode.
+        </p>
+        <button
+          class="btn"
+          data-testid="assign-skip-btn"
+          @click="skipAssign"
+        >
+          Continue
+        </button>
+      </template>
+    </div>
+
+    <!-- Step 1: Creation form -->
     <form v-else @submit.prevent="handleSubmit">
       <div v-if="error" class="error-msg">{{ error }}</div>
 
@@ -234,5 +370,34 @@ async function copyUrl() {
   flex: 1;
   font-size: 0.85rem;
   word-break: break-all;
+}
+
+.dashboard-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+
+.dashboard-option {
+  cursor: pointer;
+  border: 2px solid #e0e0e0;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.dashboard-option:hover {
+  border-color: #999;
+}
+
+.dashboard-option--selected {
+  border-color: #333;
+  box-shadow: 0 0 0 1px #333;
+}
+
+.assign-actions {
+  display: flex;
+  gap: 0.5rem;
 }
 </style>

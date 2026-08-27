@@ -2,9 +2,11 @@
 import { ref, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getDevice, updateDevice, regenerateApiKey, listDashboards, assignDashboardToDevice, resolveImageBaseUrl, ApiError, type Dashboard } from '../api';
+import { useConfirmDialog } from '../composables/useConfirmDialog';
 
 const route = useRoute();
 const router = useRouter();
+const { confirm: confirmDialog } = useConfirmDialog();
 
 const deviceId = Number(route.params.id);
 
@@ -75,7 +77,13 @@ async function handleSubmit() {
 }
 
 async function handleRegenerateKey() {
-  if (!confirm('Regenerate API key? The current key will be permanently invalidated.')) return;
+  const ok = await confirmDialog({
+    title: 'Regenerate API Key',
+    message: 'Regenerate API key? The current key will be permanently invalidated.',
+    confirmLabel: 'Regenerate',
+    variant: 'danger',
+  });
+  if (!ok) return;
   try {
     const result = await regenerateApiKey(deviceId);
     newApiKey.value = result.apiKey;
