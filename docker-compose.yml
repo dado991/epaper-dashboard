@@ -4,7 +4,7 @@
 
 services:
   backend:
-    image: ghcr.io/dado991/home-dashboard/backend:latest
+    image: ghcr.io/dado991/epaper-dashboard/backend:latest
     container_name: epaper-backend
     environment:
       HOST: 0.0.0.0
@@ -40,7 +40,7 @@ services:
     restart: unless-stopped
 
   render:
-    image: ghcr.io/dado991/home-dashboard/render:latest
+    image: ghcr.io/dado991/epaper-dashboard/render:latest
     container_name: epaper-render
     environment:
       HOST: 0.0.0.0

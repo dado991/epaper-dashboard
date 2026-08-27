@@ -72,8 +72,8 @@ That's it. The backend auto-generates a session signing secret on first startup 
 Pre-built multi-arch images (amd64 + arm64) are published on every push to `main`:
 
 ```
-ghcr.io/dado991/home-dashboard/backend:latest
-ghcr.io/dado991/home-dashboard/render:latest
+ghcr.io/dado991/epaper-dashboard/backend:latest
+ghcr.io/dado991/epaper-dashboard/render:latest
 ```
 
 #### Development
