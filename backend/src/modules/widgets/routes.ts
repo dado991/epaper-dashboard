@@ -6,17 +6,14 @@ import {
   getWidget,
   listWidgets,
   previewWidgetData,
-  refreshWidgetData,
-  triggerPreviewGeneration,
   updateWidget,
   WidgetNotFoundError,
   WidgetTypeNotFoundError,
   type PreviewGenerationOptions,
+  type RenderQueue,
 } from './service.js';
 import { getProvider, getRegisteredTypes } from './providers/index.js';
 import type { ProviderContext } from './providers/types.js';
-import type { RenderQueue } from '../render/renderQueue.js';
-import { processAndCacheRender } from '../render/pipeline.js';
 import { renderWidgetPreviewHtml } from '../render/templateEngine.js';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
@@ -347,70 +344,6 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
       const ctx = await getProviderContext(db);
       const data = await previewWidgetData(db, id, ctx);
       return { data };
-    } catch (error) {
-      if (error instanceof WidgetNotFoundError) {
-        return reply.code(404).send({ error: error.message });
-      }
-      if (error instanceof WidgetTypeNotFoundError) {
-        return reply.code(400).send({ error: error.message });
-      }
-      throw error;
-    }
-  });
-
-  // POST /api/widgets/:id/refresh — manually trigger a data fetch, persist result,
-  // and re-render affected dashboards if data changed.
-  app.post<{ Params: IdParams }>('/api/widgets/:id/refresh', async (request, reply) => {
-    const id = Number(request.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return reply.code(400).send({ error: 'Invalid widget ID' });
-    }
-
-    try {
-      const ctx = await getProviderContext(db);
-      const { widget, dataChanged } = await refreshWidgetData(db, id, ctx);
-
-      // If data changed and render infrastructure is available, trigger re-renders
-      if (dataChanged && options?.renderQueue && options?.internalRenderBaseUrl) {
-        const assignments = await db
-          .select()
-          .from(schema.dashboardWidgets)
-          .where(eq(schema.dashboardWidgets.widgetId, id));
-
-        const dashboardIds = [...new Set(assignments.map((a) => a.dashboardId))];
-
-        for (const dashboardId of dashboardIds) {
-          const dashboard = await db.query.dashboards.findFirst({
-            where: eq(schema.dashboards.id, dashboardId),
-          });
-          if (!dashboard) continue;
-
-          const renderUrl = `${options.internalRenderBaseUrl}/internal/render/${dashboardId}`;
-          try {
-            const result = await options.renderQueue.enqueue({
-              dashboardId,
-              url: renderUrl,
-              width: dashboard.resolutionWidth,
-              height: dashboard.resolutionHeight,
-            });
-            await processAndCacheRender(db, dashboardId, result.screenshot, request.log);
-          } catch (err) {
-            request.log.error(`Re-render failed for dashboard ${dashboardId} after widget ${id} refresh: ${err}`);
-          }
-        }
-
-        // Also regenerate the widget preview thumbnail
-        triggerPreviewGeneration(
-          db,
-          id,
-          widget.type,
-          widget.config,
-          ctx,
-          { renderQueue: options.renderQueue, internalRenderBaseUrl: options.internalRenderBaseUrl },
-        );
-      }
-
-      return widget;
     } catch (error) {
       if (error instanceof WidgetNotFoundError) {
         return reply.code(404).send({ error: error.message });

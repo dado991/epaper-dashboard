@@ -201,10 +201,6 @@ export function previewWidgetData(id: number) {
   return request<{ data: unknown }>('POST', `/api/widgets/${id}/preview-data`);
 }
 
-export function refreshWidget(id: number) {
-  return request<Widget>('POST', `/api/widgets/${id}/refresh`);
-}
-
 export async function uploadWidgetImage(widgetId: number, file: File): Promise<void> {
   const formData = new FormData();
   formData.append('file', file);

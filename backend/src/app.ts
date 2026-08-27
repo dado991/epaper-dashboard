@@ -13,7 +13,6 @@ import { registerImageServingRoutes } from './modules/image-serving/routes.js';
 import { registerRenderRoutes } from './modules/render/routes.js';
 import type { Logger } from './logger.js';
 import type { DashboardRenderer } from './modules/render/dashboardRenderer.js';
-import type { RenderQueue } from './modules/render/renderQueue.js';
 import { createAuthHook } from './modules/settings/authHook.js';
 import { registerSettingsRoutes } from './modules/settings/routes.js';
 import { registerWidgetRoutes } from './modules/widgets/routes.js';
@@ -59,11 +58,6 @@ export interface BuildAppOptions {
    * IMMICH_CACHE_DIR env var or './data/immich-cache'.
    */
   immichCacheDir?: string;
-  /**
-   * The render queue instance for on-demand renders. Used by the image listener
-   * to trigger a render when no cached image exists (Requirement 6.2).
-   */
-  renderQueue?: RenderQueue;
   /**
    * DashboardRenderer instance for the single-code-path dashboard render.
    * Used by the admin and image listeners (Requirement 6.2, 8.1, 8.2).
@@ -152,7 +146,6 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
     registerDeviceRoutes(app, options.db);
     registerWidgetRoutes(app, options.db, {
-      renderQueue: options.renderQueue,
       internalRenderBaseUrl: options.internalRenderBaseUrl,
     });
     registerDashboardRoutes(app, options.db, {

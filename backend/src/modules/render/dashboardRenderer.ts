@@ -21,7 +21,7 @@ import type { ProviderContext } from '../widgets/providers/types.js';
 import { processAndCacheRender } from './pipeline.js';
 
 /**
- * The same shape used by the existing `RenderQueue`; injected for testability
+ * Render fetcher function shape; injected for testability
  * so unit tests can supply a fake without hitting the real render service.
  */
 export type RenderFetcher = (

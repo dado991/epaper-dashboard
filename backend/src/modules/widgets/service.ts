@@ -3,12 +3,18 @@ import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { getProvider, getRegisteredTypes } from './providers/index.js';
 import type { ProviderContext } from './providers/types.js';
-import { computeContentHash } from '../scheduler/contentHash.js';
 import { deleteImage, storeImage } from './imageStore.js';
 import { validateImage } from './imageValidation.js';
-import type { RenderQueue } from '../render/renderQueue.js';
-import { renderWidgetPreviewHtml } from '../render/templateEngine.js';
 import type { Logger } from '../../logger.js';
+
+/**
+ * Minimal RenderQueue interface retained for the legacy triggerPreviewGeneration
+ * code path until Task 7.1 replaces it with the new widget preview pipeline.
+ * The original renderQueue.ts module was removed in Task 6.1.
+ */
+export interface RenderQueue {
+  enqueue(job: { dashboardId: number; url: string; width: number; height: number }): Promise<{ screenshot: Buffer }>;
+}
 
 /** Module-level logger for image download operations. Set via setImageDownloadLogger(). */
 let imageDownloadLogger: Logger | undefined;
@@ -471,78 +477,6 @@ export async function previewWidgetData(db: DbClient, id: number, ctx: ProviderC
   const config = JSON.parse(widget.config);
   const data = await provider.fetch(config, ctx);
   return data;
-}
-
-/**
- * Manually triggers a widget data refresh: fetches from the provider,
- * persists the result (with content-hash change detection), and returns
- * the updated widget. Returns `{ widget, dataChanged }` so the caller
- * can decide whether to trigger re-renders.
- */
-export async function refreshWidgetData(
-  db: DbClient,
-  id: number,
-  ctx: ProviderContext,
-): Promise<{ widget: ReturnType<typeof formatWidget> & { previewGeneratedAt: string | null }; dataChanged: boolean }> {
-  const existing = await db.query.widgets.findFirst({
-    where: eq(schema.widgets.id, id),
-  });
-  if (!existing) {
-    throw new WidgetNotFoundError(id);
-  }
-
-  const provider = getProvider(existing.type);
-  if (!provider) {
-    throw new WidgetTypeNotFoundError(existing.type);
-  }
-
-  const config = JSON.parse(existing.config);
-  const now = new Date();
-
-  try {
-    const data = await provider.fetch(config, ctx);
-
-    // Compute content hash to detect changes
-    const newHash = computeContentHash(data);
-    const oldHash = existing.lastDataJson
-      ? computeContentHash(JSON.parse(existing.lastDataJson))
-      : null;
-    const dataChanged = newHash !== oldHash;
-
-    const updates: Record<string, unknown> = {
-      lastFetchedAt: now.toISOString(),
-      lastFetchStatus: 'ok',
-    };
-    if (dataChanged) {
-      updates.lastDataJson = JSON.stringify(data);
-    }
-
-    const [updated] = await db
-      .update(schema.widgets)
-      .set(updates)
-      .where(eq(schema.widgets.id, id))
-      .returning();
-
-    const preview = await db.query.widgetPreviews.findFirst({
-      where: eq(schema.widgetPreviews.widgetId, id),
-    });
-    return { widget: { ...formatWidget(updated!), previewGeneratedAt: preview?.generatedAt ?? null }, dataChanged };
-  } catch (err) {
-    // Record failure but preserve existing data
-    const [updated] = await db
-      .update(schema.widgets)
-      .set({
-        lastFetchedAt: now.toISOString(),
-        lastFetchStatus: 'error',
-      })
-      .where(eq(schema.widgets.id, id))
-      .returning();
-
-    const preview = await db.query.widgetPreviews.findFirst({
-      where: eq(schema.widgetPreviews.widgetId, id),
-    });
-    return { widget: { ...formatWidget(updated!), previewGeneratedAt: preview?.generatedAt ?? null }, dataChanged: false };
-  }
 }
 
 /**
