@@ -3,6 +3,7 @@ import type { DbClient } from '../../db/client.js';
 import {
   createWidget,
   deleteWidget,
+  generateWidgetPreview,
   getWidget,
   listWidgets,
   previewWidgetData,
@@ -368,6 +369,41 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
         return reply.code(400).send({ error: error.message });
       }
       throw error;
+    }
+  });
+
+  // POST /api/widgets/:id/generate-preview — live-render a widget using unsaved config (Req 3.1, 3.3, 3.4, 3.5)
+  app.post<{ Params: IdParams; Body: { config?: unknown } }>('/api/widgets/:id/generate-preview', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return reply.code(400).send({ error: 'Invalid widget ID' });
+    }
+
+    const { config } = request.body ?? {};
+    if (config === undefined || config === null) {
+      return reply.code(400).send({ error: 'config is required' });
+    }
+
+    if (!previewRendererOptions) {
+      return reply.code(503).send({ error: 'Render infrastructure not available' });
+    }
+
+    // Look up the widget to get its type
+    const widget = await db.query.widgets.findFirst({
+      where: eq(schema.widgets.id, id),
+    });
+    if (!widget) {
+      return reply.code(404).send({ error: `Widget not found: ${id}` });
+    }
+
+    const ctx = await getProviderContext(db);
+
+    try {
+      const png = await generateWidgetPreview(id, widget.type, config, ctx, previewRendererOptions);
+      return reply.header('Content-Type', 'image/png').send(png);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Preview generation failed';
+      return reply.code(500).send({ error: message });
     }
   });
 
