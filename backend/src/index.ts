@@ -3,6 +3,7 @@ import { loadConfig } from './config.js';
 import { createDb } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
 import { createRootLogger, VALID_LOG_LEVELS, type LogLevel } from './logger.js';
+import { DashboardRenderer } from './modules/render/dashboardRenderer.js';
 import { RenderQueue, createHttpFetcher } from './modules/render/renderQueue.js';
 import { WidgetScheduler } from './modules/scheduler/widgetScheduler.js';
 import { setImageDownloadLogger } from './modules/widgets/service.js';
@@ -33,6 +34,15 @@ async function main(): Promise<void> {
 
   const internalRenderBaseUrl = process.env.INTERNAL_RENDER_BASE_URL ?? `http://localhost:${config.internalPort}`;
 
+  // Create the shared DashboardRenderer (Requirement 8.1)
+  const rendererLogger = rootLogger.child({ module: 'dashboard-renderer' });
+  const dashboardRenderer = new DashboardRenderer({
+    db,
+    internalRenderBaseUrl,
+    fetcher: createHttpFetcher(renderServiceUrl),
+    logger: rendererLogger,
+  });
+
   // Create module child logger for image downloads (Requirement 4.1)
   const imageDownloadChildLogger = rootLogger.child({ module: 'image-download' });
   setImageDownloadLogger(imageDownloadChildLogger);
@@ -47,6 +57,7 @@ async function main(): Promise<void> {
     db,
     sessionSecret: config.sessionSecret,
     renderQueue,
+    renderer: dashboardRenderer,
     internalRenderBaseUrl,
     imageBaseUrl: config.imageBaseUrl,
     imagePort: config.imagePort,

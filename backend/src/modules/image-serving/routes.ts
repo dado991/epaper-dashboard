@@ -15,8 +15,7 @@ import { eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { findDeviceByApiKey } from '../devices/service.js';
-import type { RenderQueue } from '../render/renderQueue.js';
-import { processAndCacheRender } from '../render/pipeline.js';
+import type { DashboardRenderer } from '../render/dashboardRenderer.js';
 import { resolveDashboardForDevice } from '../scheduler/scheduleResolution.js';
 
 /** Uniform 401 response body — identical regardless of failure reason (Req 1.4). */
@@ -25,15 +24,10 @@ const UNAUTHORIZED_RESPONSE = { error: 'Unauthorized' };
 export interface ImageServingOptions {
   db: DbClient;
   /**
-   * The render queue used to trigger on-demand renders when no cache exists.
+   * The DashboardRenderer used to trigger on-demand renders when no cache exists.
    * If not provided, cache-miss renders will be skipped and a 503 returned.
    */
-  renderQueue?: RenderQueue;
-  /**
-   * Base URL template for the internal render endpoint.
-   * e.g. 'http://localhost:8082' — the route appends `/internal/render/:dashboardId`.
-   */
-  internalRenderBaseUrl?: string;
+  renderer?: DashboardRenderer;
   /**
    * Timeout in milliseconds for a synchronous on-demand render (default: 30000).
    */
@@ -41,7 +35,7 @@ export interface ImageServingOptions {
 }
 
 export function registerImageServingRoutes(app: FastifyInstance, options: ImageServingOptions): void {
-  const { db, renderQueue, internalRenderBaseUrl, renderTimeoutMs = 30_000 } = options;
+  const { db, renderer, renderTimeoutMs = 30_000 } = options;
 
   app.get<{ Querystring: { api_key?: string } }>('/image', async (request, reply) => {
     const apiKey = request.query.api_key;
@@ -79,41 +73,24 @@ export function registerImageServingRoutes(app: FastifyInstance, options: ImageS
     });
 
     // If no cached render exists, trigger a synchronous render (Req 6.2)
-    if (!cacheRow && renderQueue && internalRenderBaseUrl) {
-      // Get dashboard dimensions for the render request
-      const dashboard = await db.query.dashboards.findFirst({
-        where: eq(schema.dashboards.id, dashboardId),
-      });
+    if (!cacheRow && renderer) {
+      try {
+        // Race the render against a timeout
+        const renderPromise = renderer.renderNow(dashboardId);
 
-      if (dashboard) {
-        const renderUrl = `${internalRenderBaseUrl}/internal/render/${dashboardId}`;
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error('Render timeout')), renderTimeoutMs);
+        });
 
-        try {
-          // Race the render against a timeout
-          const renderPromise = renderQueue.enqueue({
-            dashboardId,
-            url: renderUrl,
-            width: dashboard.resolutionWidth,
-            height: dashboard.resolutionHeight,
-          });
+        await Promise.race([renderPromise, timeoutPromise]);
 
-          const timeoutPromise = new Promise<never>((_, reject) => {
-            setTimeout(() => reject(new Error('Render timeout')), renderTimeoutMs);
-          });
-
-          const result = await Promise.race([renderPromise, timeoutPromise]);
-
-          // Process and cache the render result
-          await processAndCacheRender(db, dashboardId, result.screenshot, request.log);
-
-          // Re-read the cache row
-          cacheRow = await db.query.renderCache.findFirst({
-            where: eq(schema.renderCache.dashboardId, dashboardId),
-          });
-        } catch (err) {
-          request.log.error(`On-demand render failed for dashboard ${dashboardId}: ${err}`);
-          // Fall through — if we still have no cache, return 503 below
-        }
+        // Re-read the cache row (renderNow persists to render_cache internally)
+        cacheRow = await db.query.renderCache.findFirst({
+          where: eq(schema.renderCache.dashboardId, dashboardId),
+        });
+      } catch (err) {
+        request.log.error(`On-demand render failed for dashboard ${dashboardId}: ${err}`);
+        // Fall through — if we still have no cache, return 503 below
       }
     }
 

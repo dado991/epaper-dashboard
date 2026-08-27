@@ -18,8 +18,7 @@ import {
 } from './service.js';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
-import type { RenderQueue } from '../render/renderQueue.js';
-import { processAndCacheRender } from '../render/pipeline.js';
+import type { DashboardRenderer } from '../render/dashboardRenderer.js';
 
 
 const VALID_ORIENTATIONS = new Set(['landscape', 'portrait']);
@@ -38,6 +37,7 @@ interface CreateDashboardBody {
   boxBorderWidth?: unknown;
   boxBorderColor?: unknown;
   boxBackground?: unknown;
+  refreshIntervalMinutes?: unknown;
 }
 
 interface UpdateDashboardBody {
@@ -51,6 +51,7 @@ interface UpdateDashboardBody {
   boxBorderWidth?: unknown;
   boxBorderColor?: unknown;
   boxBackground?: unknown;
+  refreshIntervalMinutes?: unknown;
 }
 
 interface AssignWidgetBody {
@@ -58,8 +59,7 @@ interface AssignWidgetBody {
 }
 
 export interface DashboardRouteOptions {
-  renderQueue?: RenderQueue;
-  internalRenderBaseUrl?: string;
+  renderer?: DashboardRenderer;
 }
 
 /**
@@ -77,7 +77,7 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
 
   app.post<{ Body: CreateDashboardBody }>('/api/dashboards', async (request, reply) => {
     const { name, layoutTemplate, resolutionWidth, resolutionHeight, orientation, colorMode,
-      boxBorderStyle, boxBorderWidth, boxBorderColor, boxBackground } =
+      boxBorderStyle, boxBorderWidth, boxBorderColor, boxBackground, refreshIntervalMinutes } =
       request.body ?? {};
 
     if (typeof name !== 'string' || name.trim().length === 0) {
@@ -112,6 +112,11 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
     if (boxBackground !== undefined && boxBackground !== 'transparent' && (typeof boxBackground !== 'string' || !HEX_COLOR_REGEX.test(boxBackground))) {
       return reply.code(400).send({ error: "boxBackground must be 'transparent' or a hex color (e.g. #ffffff)" });
     }
+    if (refreshIntervalMinutes !== undefined) {
+      if (typeof refreshIntervalMinutes !== 'number' || refreshIntervalMinutes < 15 || refreshIntervalMinutes > 1440) {
+        return reply.code(400).send({ error: 'refreshIntervalMinutes must be a number between 15 and 1440' });
+      }
+    }
 
     const dashboard = await createDashboard(db, {
       name: name.trim(),
@@ -124,6 +129,7 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
       ...(boxBorderWidth !== undefined && { boxBorderWidth }),
       ...(boxBorderColor !== undefined && { boxBorderColor }),
       ...(boxBackground !== undefined && { boxBackground: boxBackground as string }),
+      ...(refreshIntervalMinutes != null && { refreshIntervalSeconds: (refreshIntervalMinutes as number) * 60 }),
     });
 
     return reply.code(201).send(dashboard);
@@ -159,7 +165,7 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
       }
 
       const { name, layoutTemplate, resolutionWidth, resolutionHeight, orientation, colorMode,
-        boxBorderStyle, boxBorderWidth, boxBorderColor, boxBackground } =
+        boxBorderStyle, boxBorderWidth, boxBorderColor, boxBackground, refreshIntervalMinutes } =
         request.body ?? {};
 
       const updates: Record<string, unknown> = {};
@@ -225,6 +231,12 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
           return reply.code(400).send({ error: "boxBackground must be 'transparent' or a hex color (e.g. #ffffff)" });
         }
         updates.boxBackground = boxBackground;
+      }
+      if (refreshIntervalMinutes !== undefined) {
+        if (typeof refreshIntervalMinutes !== 'number' || refreshIntervalMinutes < 15 || refreshIntervalMinutes > 1440) {
+          return reply.code(400).send({ error: 'refreshIntervalMinutes must be a number between 15 and 1440' });
+        }
+        updates.refreshIntervalSeconds = refreshIntervalMinutes * 60;
       }
 
       if (Object.keys(updates).length === 0) {
@@ -399,33 +411,14 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
         return reply.code(404).send({ error: 'Dashboard not found' });
       }
 
-      if (!options?.renderQueue || !options?.internalRenderBaseUrl) {
+      if (!options?.renderer) {
         return reply.code(503).send({ error: 'Render service not available' });
       }
 
-      const renderUrl = `${options.internalRenderBaseUrl}/internal/render/${id}`;
       try {
-        const result = await Promise.race([
-          options.renderQueue.enqueue({
-            dashboardId: id,
-            url: renderUrl,
-            width: dashboard.resolutionWidth,
-            height: dashboard.resolutionHeight,
-          }),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Render timeout')), 30_000),
-          ),
-        ]);
-
-        const imageBuffer = await processAndCacheRender(
-          db,
-          id,
-          result.screenshot,
-          request.log,
-        );
-
-        if (!imageBuffer) {
-          return reply.code(500).send({ error: 'Render processing failed' });
+        const result = await options.renderer.renderNow(id);
+        if (!result) {
+          return reply.code(503).send({ error: 'Render failed' });
         }
 
         return {

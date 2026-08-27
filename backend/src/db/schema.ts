@@ -29,6 +29,8 @@ export const dashboards = sqliteTable('dashboards', {
   boxBorderColor: text('box_border_color').notNull().default('#000000'),
   // Box style: background hex color e.g. '#ffffff' or 'transparent'
   boxBackground: text('box_background').notNull().default('transparent'),
+  // seconds; default 3h — governs how often the dashboard scheduler re-renders this dashboard
+  refreshIntervalSeconds: integer('refresh_interval_seconds').notNull().default(10800),
 });
 
 export const devices = sqliteTable('devices', {

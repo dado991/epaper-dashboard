@@ -56,6 +56,7 @@ export interface CreateDashboardInput {
   boxBorderWidth?: number;
   boxBorderColor?: string;
   boxBackground?: string;
+  refreshIntervalSeconds?: number;
 }
 
 export interface UpdateDashboardInput {
@@ -69,6 +70,7 @@ export interface UpdateDashboardInput {
   boxBorderWidth?: number;
   boxBorderColor?: string;
   boxBackground?: string;
+  refreshIntervalSeconds?: number;
 }
 
 // ─── Dashboard CRUD ─────────────────────────────────────────────────────────
@@ -91,14 +93,16 @@ export async function createDashboard(db: DbClient, input: CreateDashboardInput)
       ...(input.boxBorderWidth !== undefined && { boxBorderWidth: input.boxBorderWidth }),
       ...(input.boxBorderColor !== undefined && { boxBorderColor: input.boxBorderColor }),
       ...(input.boxBackground !== undefined && { boxBackground: input.boxBackground }),
+      ...(input.refreshIntervalSeconds !== undefined && { refreshIntervalSeconds: input.refreshIntervalSeconds }),
     })
     .returning();
 
-  return inserted!;
+  return formatDashboard(inserted!);
 }
 
 export async function listDashboards(db: DbClient) {
-  return db.query.dashboards.findMany();
+  const rows = await db.query.dashboards.findMany();
+  return rows.map(formatDashboard);
 }
 
 export async function getDashboard(db: DbClient, id: number) {
@@ -106,7 +110,7 @@ export async function getDashboard(db: DbClient, id: number) {
     where: eq(schema.dashboards.id, id),
   });
   if (!dashboard) throw new DashboardNotFoundError(id);
-  return dashboard;
+  return formatDashboard(dashboard);
 }
 
 /**
@@ -119,7 +123,7 @@ export async function updateDashboard(
   db: DbClient,
   id: number,
   input: UpdateDashboardInput,
-): Promise<{ dashboard: typeof schema.dashboards.$inferSelect; removedSlots: number[] }> {
+): Promise<{ dashboard: ReturnType<typeof formatDashboard>; removedSlots: number[] }> {
   // Ensure the dashboard exists
   await getDashboard(db, id);
 
@@ -163,7 +167,7 @@ export async function updateDashboard(
     }
   }
 
-  return { dashboard: updated, removedSlots };
+  return { dashboard: formatDashboard(updated), removedSlots };
 }
 
 /**
@@ -313,4 +317,18 @@ export async function listDashboardWidgets(db: DbClient, dashboardId: number) {
     widgetName: widgetMap.get(r.widgetId)?.name ?? null,
     widgetType: widgetMap.get(r.widgetId)?.type ?? null,
   }));
+}
+
+// ─── Formatting ─────────────────────────────────────────────────────────────
+
+/**
+ * Format a DB row into a clean API response object, converting
+ * refreshIntervalSeconds to refreshIntervalMinutes (matching the widget pattern).
+ */
+function formatDashboard(row: typeof schema.dashboards.$inferSelect) {
+  const { refreshIntervalSeconds, ...rest } = row;
+  return {
+    ...rest,
+    refreshIntervalMinutes: Math.round(refreshIntervalSeconds / 60),
+  };
 }

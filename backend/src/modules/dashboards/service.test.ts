@@ -10,6 +10,7 @@ import {
   deleteDashboard,
   getDashboard,
   InvalidLayoutTemplateError,
+  listDashboards,
   listDashboardWidgets,
   removeWidgetFromSlot,
   SlotIndexOutOfRangeError,
@@ -463,5 +464,85 @@ describe('dashboard service: deletion protection', () => {
     await deleteDashboard(db, dashboard.id);
 
     await expect(getDashboard(db, dashboard.id)).rejects.toThrow(DashboardNotFoundError);
+  });
+});
+
+describe('dashboard service: refreshIntervalMinutes', () => {
+  let db: DbClient;
+  let cleanup: () => void;
+
+  beforeEach(() => {
+    const created = createTestDb();
+    db = created.db;
+    cleanup = created.cleanup;
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  const baseDashboardInput = {
+    name: 'Test Dashboard',
+    layoutTemplate: 'single' as const,
+    resolutionWidth: 800,
+    resolutionHeight: 480,
+    orientation: 'landscape',
+    colorMode: 'monochrome',
+  };
+
+  it('defaults refreshIntervalMinutes to 180 (10800 seconds / 60) when not provided', async () => {
+    const dashboard = await createDashboard(db, baseDashboardInput);
+
+    expect(dashboard.refreshIntervalMinutes).toBe(180);
+    // The raw seconds field should not appear in the formatted output
+    expect((dashboard as any).refreshIntervalSeconds).toBeUndefined();
+  });
+
+  it('accepts a custom refreshIntervalSeconds and returns it as minutes', async () => {
+    const dashboard = await createDashboard(db, {
+      ...baseDashboardInput,
+      refreshIntervalSeconds: 900, // 15 minutes
+    });
+
+    expect(dashboard.refreshIntervalMinutes).toBe(15);
+  });
+
+  it('returns refreshIntervalMinutes in getDashboard', async () => {
+    const created = await createDashboard(db, {
+      ...baseDashboardInput,
+      refreshIntervalSeconds: 5400, // 90 minutes
+    });
+
+    const fetched = await getDashboard(db, created.id);
+    expect(fetched.refreshIntervalMinutes).toBe(90);
+    expect((fetched as any).refreshIntervalSeconds).toBeUndefined();
+  });
+
+  it('returns refreshIntervalMinutes in listDashboards', async () => {
+    await createDashboard(db, {
+      ...baseDashboardInput,
+      refreshIntervalSeconds: 1800, // 30 minutes
+    });
+
+    const dashboards = await listDashboards(db);
+    expect(dashboards).toHaveLength(1);
+    expect(dashboards[0]!.refreshIntervalMinutes).toBe(30);
+    expect((dashboards[0] as any).refreshIntervalSeconds).toBeUndefined();
+  });
+
+  it('persists and returns updated refreshIntervalMinutes via updateDashboard', async () => {
+    const created = await createDashboard(db, baseDashboardInput);
+    expect(created.refreshIntervalMinutes).toBe(180); // default
+
+    const { dashboard: updated } = await updateDashboard(db, created.id, {
+      refreshIntervalSeconds: 43200, // 720 minutes
+    });
+
+    expect(updated.refreshIntervalMinutes).toBe(720);
+    expect((updated as any).refreshIntervalSeconds).toBeUndefined();
+
+    // Verify persistence via getDashboard
+    const fetched = await getDashboard(db, created.id);
+    expect(fetched.refreshIntervalMinutes).toBe(720);
   });
 });
