@@ -12,9 +12,8 @@ import {
   WidgetTypeNotFoundError,
   type WidgetPreviewRendererOptions,
 } from './service.js';
-import { getProvider, getRegisteredTypes } from './providers/index.js';
+import { getRegisteredTypes } from './providers/index.js';
 import type { ProviderContext } from './providers/types.js';
-import { renderWidgetPreviewHtml } from '../render/templateEngine.js';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
 import { ACCEPTED_MIME_TYPES, detectImageType, validateImage } from './imageValidation.js';
@@ -168,52 +167,6 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
       const message = err instanceof Error ? err.message : 'Connection failed';
       return { reachable: false, error: message };
     }
-  });
-
-  // POST /api/widgets/preview — render a widget preview as HTML from unsaved config
-  app.post<{ Body: { type?: unknown; config?: unknown; widgetId?: unknown } }>('/api/widgets/preview', async (request, reply) => {
-    const { type, config, widgetId } = request.body ?? {};
-
-    if (typeof type !== 'string' || type.trim().length === 0) {
-      return reply.code(400).send({ error: 'type is required' });
-    }
-
-    const provider = getProvider(type);
-    if (!provider) {
-      return reply.code(400).send({ error: `Unknown widget type: ${type}` });
-    }
-
-    // For static_image in upload mode, merge the persisted 'src' from the DB
-    // since the frontend form doesn't track system-managed fields.
-    let mergedConfig = (config ?? {}) as Record<string, unknown>;
-    if (type === 'static_image' && typeof widgetId === 'number' && widgetId > 0) {
-      const existingWidget = await db.query.widgets.findFirst({
-        where: eq(schema.widgets.id, widgetId),
-      });
-      if (existingWidget) {
-        try {
-          const existingConfig = JSON.parse(existingWidget.config) as Record<string, unknown>;
-          if (existingConfig.src && mergedConfig.src === undefined) {
-            mergedConfig = { ...mergedConfig, src: existingConfig.src };
-          }
-        } catch {
-          // ignore parse errors
-        }
-      }
-    }
-
-    const ctx: ProviderContext = { timezone: 'UTC', unitSystem: 'metric' };
-
-    let data: unknown;
-    try {
-      data = await provider.fetch(mergedConfig, ctx);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Provider fetch failed';
-      return reply.code(500).send({ error: message });
-    }
-
-    const html = renderWidgetPreviewHtml(type, mergedConfig, data, { width: 400, height: 300 });
-    return reply.type('text/html').send(html);
   });
 
   // GET /api/widgets/:id — get a single widget

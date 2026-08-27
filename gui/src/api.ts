@@ -201,6 +201,26 @@ export function previewWidgetData(id: number) {
   return request<{ data: unknown }>('POST', `/api/widgets/${id}/preview-data`);
 }
 
+export async function generateWidgetPreview(id: number, config: unknown): Promise<Blob> {
+  const res = await fetch(`/api/widgets/${id}/generate-preview`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ config }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+    throw new ApiError(res.status, parsed);
+  }
+  return res.blob();
+}
+
 export async function uploadWidgetImage(widgetId: number, file: File): Promise<void> {
   const formData = new FormData();
   formData.append('file', file);
@@ -241,6 +261,7 @@ export interface Dashboard {
   boxBorderWidth: number;
   boxBorderColor: string;
   boxBackground: string;
+  refreshIntervalMinutes: number;
   widgets?: DashboardWidget[];
 }
 
@@ -275,6 +296,7 @@ export function createDashboard(data: {
   boxBorderWidth?: number;
   boxBorderColor?: string;
   boxBackground?: string;
+  refreshIntervalMinutes?: number;
 }) {
   return request<Dashboard>('POST', '/api/dashboards', data);
 }
@@ -292,6 +314,7 @@ export function updateDashboard(
     boxBorderWidth?: number;
     boxBorderColor?: string;
     boxBackground?: string;
+    refreshIntervalMinutes?: number;
   },
 ) {
   return request<Dashboard & { removedSlots?: number[] }>('PATCH', `/api/dashboards/${id}`, data);

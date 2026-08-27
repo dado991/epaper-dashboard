@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { listWidgets, deleteWidget, refreshWidget, type Widget } from '../api';
+import { listWidgets, deleteWidget, type Widget } from '../api';
 
 const router = useRouter();
 const widgets = ref<Widget[]>([]);
 const loading = ref(true);
 const error = ref('');
 const previewFailed = ref<Record<number, boolean>>({});
-const refreshing = ref<Record<number, boolean>>({});
 
 function timeAgo(dateStr: string | null): string {
   if (!dateStr) return 'Never';
@@ -50,21 +49,6 @@ async function handleDelete(widget: Widget) {
     widgets.value = widgets.value.filter((w) => w.id !== widget.id);
   } catch {
     error.value = 'Failed to delete widget. It may be in use by a dashboard.';
-  }
-}
-
-async function handleRefresh(widget: Widget) {
-  refreshing.value[widget.id] = true;
-  try {
-    const updated = await refreshWidget(widget.id);
-    const idx = widgets.value.findIndex((w) => w.id === widget.id);
-    if (idx >= 0) widgets.value[idx] = updated;
-    // Clear preview failure state so it reloads
-    delete previewFailed.value[widget.id];
-  } catch {
-    error.value = `Failed to refresh widget "${widget.name}"`;
-  } finally {
-    refreshing.value[widget.id] = false;
   }
 }
 
@@ -127,14 +111,6 @@ onMounted(async () => {
         </div>
 
         <div class="card-actions">
-          <button
-            class="btn btn-secondary"
-            @click="handleRefresh(widget)"
-            :disabled="refreshing[widget.id]"
-            data-testid="refresh-widget-btn"
-          >
-            {{ refreshing[widget.id] ? 'Refreshing...' : 'Refresh' }}
-          </button>
           <button
             class="btn btn-secondary"
             @click="router.push(`/widgets/${widget.id}/edit`)"

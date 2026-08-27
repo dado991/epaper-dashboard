@@ -9,6 +9,7 @@ import {
   listWidgets,
   assignWidgetToSlot,
   removeWidgetFromSlot,
+  refreshDashboard,
   ApiError,
   type Dashboard,
   type DashboardWidget,
@@ -26,8 +27,9 @@ const allWidgets = ref<Widget[]>([]);
 const error = ref('');
 const loading = ref(true);
 const saving = ref(false);
-const previewUrl = ref('');
+const previewUrl = ref(`/api/dashboards/${dashboardId}/preview.png?t=${Date.now()}`);
 const previewLoading = ref(false);
+const previewHidden = ref(false);
 
 // Edit form fields
 const name = ref('');
@@ -40,6 +42,7 @@ const boxBorderStyle = ref('none');
 const boxBorderWidth = ref(1);
 const boxBorderColor = ref('#000000');
 const boxBackground = ref('transparent');
+const refreshIntervalMinutes = ref(180);
 
 const currentTemplate = computed(() => templates.value[layoutTemplate.value]);
 const slotCount = computed(() => currentTemplate.value?.slotCount ?? 0);
@@ -83,6 +86,7 @@ async function loadAll() {
     boxBorderWidth.value = dash.boxBorderWidth;
     boxBorderColor.value = dash.boxBorderColor;
     boxBackground.value = dash.boxBackground;
+    refreshIntervalMinutes.value = dash.refreshIntervalMinutes;
 
     rebuildSlots(dash.layoutTemplate, dashWidgets);
   } catch {
@@ -119,6 +123,7 @@ async function handleSaveDetails() {
       boxBorderWidth: boxBorderWidth.value,
       boxBorderColor: boxBorderColor.value,
       boxBackground: boxBackground.value,
+      refreshIntervalMinutes: refreshIntervalMinutes.value,
     });
     // If layout changed, slots may have been removed
     if (result.removedSlots && result.removedSlots.length > 0) {
@@ -171,24 +176,25 @@ async function handleRemoveWidget(slotIndex: number) {
 
 async function handlePreview() {
   previewLoading.value = true;
-  previewUrl.value = '';
+  error.value = '';
   try {
-    // Use the render pipeline preview — fetch image from internal render
-    const res = await fetch(`/api/dashboards/${dashboardId}/preview`, {
-      method: 'POST',
-      credentials: 'include',
-    });
-    if (!res.ok) {
-      error.value = 'Preview failed — render may not be available';
-      return;
+    const result = await refreshDashboard(dashboardId);
+    previewUrl.value = `/api/dashboards/${dashboardId}/preview.png?t=${encodeURIComponent(result.renderedAt)}`;
+    previewHidden.value = false;
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      error.value = body?.error ?? `Preview failed (${err.status})`;
+    } else {
+      error.value = 'Preview failed';
     }
-    const blob = await res.blob();
-    previewUrl.value = URL.createObjectURL(blob);
-  } catch {
-    error.value = 'Preview failed';
   } finally {
     previewLoading.value = false;
   }
+}
+
+function onPreviewError() {
+  previewHidden.value = true;
 }
 
 function getWidgetLabel(dw: DashboardWidget) {
@@ -246,6 +252,13 @@ onMounted(loadAll);
               <option value="monochrome">Monochrome</option>
               <option value="color">Color</option>
             </select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="dash-refresh">Refresh Interval (minutes)</label>
+            <input id="dash-refresh" v-model.number="refreshIntervalMinutes" type="number" min="15" max="1440" data-testid="dashboard-refresh-interval" />
           </div>
         </div>
 
@@ -334,10 +347,17 @@ onMounted(loadAll);
       <!-- Preview -->
       <div class="preview-section">
         <button class="btn" @click="handlePreview" :disabled="previewLoading" data-testid="dashboard-preview-btn">
-          {{ previewLoading ? 'Rendering...' : 'Preview Dashboard' }}
+          {{ previewLoading ? 'Rendering...' : 'Refresh Preview' }}
         </button>
-        <div v-if="previewUrl" class="preview-image" data-testid="dashboard-preview">
-          <img :src="previewUrl" alt="Dashboard preview" style="max-width: 100%; border: 1px solid #ccc; margin-top: 1rem" />
+        <div class="preview-image" data-testid="dashboard-preview">
+          <img
+            v-if="!previewHidden"
+            :src="previewUrl"
+            alt="Dashboard preview"
+            class="preview-img"
+            @error="onPreviewError"
+          />
+          <span v-else class="meta-muted">No preview available</span>
         </div>
       </div>
     </template>
@@ -410,5 +430,29 @@ onMounted(loadAll);
 
 .preview-section {
   margin-top: 0.5rem;
+}
+
+.preview-image {
+  margin-top: 1rem;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #f5f5f5;
+  min-height: 80px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.preview-img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+.meta-muted {
+  color: #999;
+  font-size: 0.9rem;
+  padding: 1rem;
 }
 </style>

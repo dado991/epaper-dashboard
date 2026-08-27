@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
-import { getWidget } from '../api';
+import { getWidget, generateWidgetPreview } from '../api';
 import { WIDGET_TYPE_REGISTRY } from '../components/widgets/index';
 import WidgetFormShell from '../components/widgets/WidgetFormShell.vue';
 
@@ -12,9 +12,12 @@ const widget = ref<{ name: string; type: string; refreshIntervalMinutes: number 
 const parsedConfig = ref<Record<string, unknown>>({});
 const loading = ref(true);
 const error = ref('');
-const previewHtml = ref('');
-const showPreview = ref(false);
 const previewing = ref(false);
+
+/** URL for the preview image: starts as the persisted preview, replaced by Generate Preview blob */
+const previewImageUrl = ref('');
+/** Track blob URLs so we can revoke them on cleanup */
+let currentBlobUrl: string | null = null;
 
 const shellRef = ref<InstanceType<typeof WidgetFormShell> | null>(null);
 
@@ -43,6 +46,10 @@ onMounted(async () => {
     widget.value = { name: w.name, type: w.type, refreshIntervalMinutes: w.refreshIntervalMinutes };
     const cfg = typeof w.config === 'string' ? JSON.parse(w.config) : w.config;
     parsedConfig.value = cfg || {};
+
+    // Show the persisted preview by default (with cache-busting)
+    const bust = w.previewGeneratedAt ? '?t=' + encodeURIComponent(w.previewGeneratedAt) : '';
+    previewImageUrl.value = `/api/widgets/${widgetId}/preview.png${bust}`;
   } catch {
     error.value = 'Failed to load widget';
   } finally {
@@ -50,22 +57,27 @@ onMounted(async () => {
   }
 });
 
-async function handlePreview() {
+onUnmounted(() => {
+  if (currentBlobUrl) {
+    URL.revokeObjectURL(currentBlobUrl);
+    currentBlobUrl = null;
+  }
+});
+
+async function handleGeneratePreview() {
   if (!widget.value || !shellRef.value) return;
   previewing.value = true;
-  previewHtml.value = '';
   error.value = '';
   try {
     const config = shellRef.value.buildFullConfig();
-    const res = await fetch('/api/widgets/preview', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ type: widget.value.type, config, widgetId }),
-    });
-    if (!res.ok) throw new Error('Preview failed');
-    previewHtml.value = await res.text();
-    showPreview.value = true;
+    const blob = await generateWidgetPreview(widgetId, config);
+
+    // Revoke the previous blob URL if any
+    if (currentBlobUrl) {
+      URL.revokeObjectURL(currentBlobUrl);
+    }
+    currentBlobUrl = URL.createObjectURL(blob);
+    previewImageUrl.value = currentBlobUrl;
   } catch {
     error.value = 'Failed to generate preview';
   } finally {
@@ -115,24 +127,29 @@ async function handlePreview() {
 
       <div v-if="error" class="error-msg" style="margin-top: 0.5rem">{{ error }}</div>
 
-      <div class="preview-actions" style="margin-top: 0.5rem">
-        <button
-          type="button"
-          class="btn btn-secondary"
-          :disabled="previewing"
-          data-testid="widget-preview-btn"
-          @click="handlePreview"
-        >
-          {{ previewing ? 'Loading...' : 'Preview' }}
-        </button>
-      </div>
-
-      <div v-if="showPreview" class="preview-modal">
+      <div class="preview-section" style="margin-top: 1rem">
         <div class="preview-header">
-          <span>Widget Preview</span>
-          <button class="btn btn-secondary" @click="showPreview = false">Close</button>
+          <span class="preview-title">Preview</span>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="previewing"
+            data-testid="widget-preview-btn"
+            @click="handleGeneratePreview"
+          >
+            {{ previewing ? 'Generating...' : 'Generate Preview' }}
+          </button>
         </div>
-        <iframe :srcdoc="previewHtml" class="preview-iframe" sandbox="allow-same-origin"></iframe>
+        <div class="preview-box">
+          <img
+            :src="previewImageUrl"
+            alt="Widget preview"
+            class="preview-image"
+            data-testid="widget-preview-image"
+            @error="previewImageUrl = ''"
+          />
+          <span v-if="!previewImageUrl" class="preview-placeholder">No preview available</span>
+        </div>
       </div>
     </template>
   </div>
@@ -161,8 +178,7 @@ async function handlePreview() {
   border-left: 3px solid #ccc;
 }
 
-.preview-modal {
-  margin-top: 1rem;
+.preview-section {
   border: 1px solid #ddd;
   border-radius: 4px;
   overflow: hidden;
@@ -176,9 +192,28 @@ async function handlePreview() {
   background: #f5f5f5;
 }
 
-.preview-iframe {
-  width: 100%;
-  height: 300px;
-  border: none;
+.preview-title {
+  font-weight: 600;
+}
+
+.preview-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem;
+  min-height: 150px;
+  background: #fafafa;
+}
+
+.preview-image {
+  max-width: 100%;
+  max-height: 300px;
+  border-radius: 4px;
+  object-fit: contain;
+}
+
+.preview-placeholder {
+  color: #999;
+  font-style: italic;
 }
 </style>
