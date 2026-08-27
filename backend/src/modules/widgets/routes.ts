@@ -233,7 +233,8 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
 
     return reply
       .header('Content-Type', 'image/png')
-      .header('Cache-Control', 'public, max-age=60')
+      .header('Cache-Control', 'public, max-age=31536000, immutable')
+      .header('ETag', `"${preview.generatedAt}"`)
       .send(preview.imageData);
   });
 

@@ -260,7 +260,7 @@ export async function createWidget(
     })
     .returning();
 
-  const widget = formatWidget(inserted!);
+  const widget = { ...formatWidget(inserted!), previewGeneratedAt: null as string | null };
 
   // Fire background download for url-mode static_image (Req 5.1, 5.2, 5.3)
   if (isUrlDownload) {
@@ -284,24 +284,45 @@ export async function createWidget(
 }
 
 /**
- * Lists all widgets.
+ * Lists all widgets, including the preview generation timestamp for
+ * cache-busting on the frontend.
  */
 export async function listWidgets(db: DbClient) {
-  const rows = await db.query.widgets.findMany();
-  return rows.map(formatWidget);
+  const rows = await db
+    .select({
+      widget: schema.widgets,
+      previewGeneratedAt: schema.widgetPreviews.generatedAt,
+    })
+    .from(schema.widgets)
+    .leftJoin(schema.widgetPreviews, eq(schema.widgets.id, schema.widgetPreviews.widgetId));
+
+  return rows.map((r) => ({
+    ...formatWidget(r.widget),
+    previewGeneratedAt: r.previewGeneratedAt ?? null,
+  }));
 }
 
 /**
- * Gets a single widget by ID.
+ * Gets a single widget by ID, including the preview generation timestamp.
  */
 export async function getWidget(db: DbClient, id: number) {
-  const row = await db.query.widgets.findFirst({
-    where: eq(schema.widgets.id, id),
-  });
-  if (!row) {
+  const rows = await db
+    .select({
+      widget: schema.widgets,
+      previewGeneratedAt: schema.widgetPreviews.generatedAt,
+    })
+    .from(schema.widgets)
+    .leftJoin(schema.widgetPreviews, eq(schema.widgets.id, schema.widgetPreviews.widgetId))
+    .where(eq(schema.widgets.id, id));
+
+  if (rows.length === 0) {
     throw new WidgetNotFoundError(id);
   }
-  return formatWidget(row);
+  const row = rows[0]!;
+  return {
+    ...formatWidget(row.widget),
+    previewGeneratedAt: row.previewGeneratedAt ?? null,
+  };
 }
 
 /**
@@ -369,7 +390,11 @@ export async function updateWidget(
   }
 
   if (Object.keys(updates).length === 0) {
-    return formatWidget(existing);
+    // Look up existing preview timestamp for consistent response shape
+    const preview = await db.query.widgetPreviews.findFirst({
+      where: eq(schema.widgetPreviews.widgetId, id),
+    });
+    return { ...formatWidget(existing), previewGeneratedAt: preview?.generatedAt ?? null };
   }
 
   const [updated] = await db
@@ -378,7 +403,11 @@ export async function updateWidget(
     .where(eq(schema.widgets.id, id))
     .returning();
 
-  const widget = formatWidget(updated!);
+  // Look up existing preview timestamp (new preview is generated async)
+  const preview = await db.query.widgetPreviews.findFirst({
+    where: eq(schema.widgetPreviews.widgetId, id),
+  });
+  const widget = { ...formatWidget(updated!), previewGeneratedAt: preview?.generatedAt ?? null };
 
   // Fire background download if URL changed or mode switched to url (Req 5.1, 5.2, 5.3, 5.5)
   if (shouldDownload) {
@@ -454,7 +483,7 @@ export async function refreshWidgetData(
   db: DbClient,
   id: number,
   ctx: ProviderContext,
-): Promise<{ widget: ReturnType<typeof formatWidget>; dataChanged: boolean }> {
+): Promise<{ widget: ReturnType<typeof formatWidget> & { previewGeneratedAt: string | null }; dataChanged: boolean }> {
   const existing = await db.query.widgets.findFirst({
     where: eq(schema.widgets.id, id),
   });
@@ -494,7 +523,10 @@ export async function refreshWidgetData(
       .where(eq(schema.widgets.id, id))
       .returning();
 
-    return { widget: formatWidget(updated!), dataChanged };
+    const preview = await db.query.widgetPreviews.findFirst({
+      where: eq(schema.widgetPreviews.widgetId, id),
+    });
+    return { widget: { ...formatWidget(updated!), previewGeneratedAt: preview?.generatedAt ?? null }, dataChanged };
   } catch (err) {
     // Record failure but preserve existing data
     const [updated] = await db
@@ -506,7 +538,10 @@ export async function refreshWidgetData(
       .where(eq(schema.widgets.id, id))
       .returning();
 
-    return { widget: formatWidget(updated!), dataChanged: false };
+    const preview = await db.query.widgetPreviews.findFirst({
+      where: eq(schema.widgetPreviews.widgetId, id),
+    });
+    return { widget: { ...formatWidget(updated!), previewGeneratedAt: preview?.generatedAt ?? null }, dataChanged: false };
   }
 }
 

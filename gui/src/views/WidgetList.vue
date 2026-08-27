@@ -117,7 +117,7 @@ onMounted(async () => {
         <div class="card-preview">
           <img
             v-if="!previewFailed[widget.id]"
-            :src="`/api/widgets/${widget.id}/preview.png`"
+            :src="`/api/widgets/${widget.id}/preview.png${widget.previewGeneratedAt ? '?t=' + encodeURIComponent(widget.previewGeneratedAt) : ''}`"
             :alt="`Preview of ${widget.name}`"
             class="preview-image"
             loading="lazy"

@@ -140,6 +140,7 @@ export interface Widget {
   lastFetchedAt: string | null;
   lastDataJson: string | null;
   lastFetchStatus: string | null;
+  previewGeneratedAt: string | null;
 }
 
 export function listWidgets() {
