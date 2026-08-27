@@ -2,8 +2,10 @@
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { listWidgets, deleteWidget, type Widget } from '../api';
+import { useConfirmDialog } from '../composables/useConfirmDialog';
 
 const router = useRouter();
+const { confirm } = useConfirmDialog();
 const widgets = ref<Widget[]>([]);
 const loading = ref(true);
 const error = ref('');
@@ -43,7 +45,13 @@ function onPreviewError(widget: Widget) {
 }
 
 async function handleDelete(widget: Widget) {
-  if (!confirm(`Delete widget "${widget.name}"?`)) return;
+  const ok = await confirm({
+    title: 'Delete Widget',
+    message: `Delete widget "${widget.name}"?`,
+    confirmLabel: 'Delete',
+    variant: 'danger',
+  });
+  if (!ok) return;
   try {
     await deleteWidget(widget.id);
     widgets.value = widgets.value.filter((w) => w.id !== widget.id);

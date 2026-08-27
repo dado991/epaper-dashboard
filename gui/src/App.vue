@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getSetupStatus, getMe, ApiError } from './api';
 import AppLayout from './components/AppLayout.vue';
+import ConfirmDialog from './components/ConfirmDialog.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -49,6 +50,7 @@ onMounted(async () => {
       <router-view v-if="isBareRoute" />
       <AppLayout v-else />
     </template>
+    <ConfirmDialog />
   </div>
 </template>
 

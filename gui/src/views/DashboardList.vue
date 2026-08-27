@@ -2,8 +2,10 @@
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { listDashboards, deleteDashboard, type Dashboard } from '../api';
+import { useConfirmDialog } from '../composables/useConfirmDialog';
 
 const router = useRouter();
+const { confirm } = useConfirmDialog();
 const dashboards = ref<Dashboard[]>([]);
 const loading = ref(true);
 const error = ref('');
@@ -20,7 +22,13 @@ async function fetchDashboards() {
 }
 
 async function handleDelete(dashboard: Dashboard) {
-  if (!confirm(`Delete dashboard "${dashboard.name}"?`)) return;
+  const ok = await confirm({
+    title: 'Delete Dashboard',
+    message: `Delete dashboard "${dashboard.name}"?`,
+    confirmLabel: 'Delete',
+    variant: 'danger',
+  });
+  if (!ok) return;
   try {
     await deleteDashboard(dashboard.id);
     dashboards.value = dashboards.value.filter((d) => d.id !== dashboard.id);
