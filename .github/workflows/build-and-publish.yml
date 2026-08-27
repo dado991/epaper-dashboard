@@ -101,4 +101,6 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          platforms: linux/amd64,linux/arm64
+          # amd64 only — the Puppeteer base image (ghcr.io/puppeteer/puppeteer)
+          # does not publish arm64 manifests, so cross-compilation fails under QEMU.
+          platforms: linux/amd64
