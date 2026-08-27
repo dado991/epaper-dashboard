@@ -15,12 +15,6 @@ export function createTestDb(): { db: DbClient; sqlite: Database.Database; clean
   const dbPath = path.join(dir, 'test.sqlite');
   const { db, sqlite } = migrateAndOpen(dbPath);
 
-  // Schema additions not yet covered by a Drizzle migration file
-  // (pre-release dev data; the real DB is drop-and-recreated).
-  sqlite.exec(`
-    ALTER TABLE dashboards ADD COLUMN refresh_interval_seconds INTEGER NOT NULL DEFAULT 10800;
-  `);
-
   return {
     db,
     sqlite,

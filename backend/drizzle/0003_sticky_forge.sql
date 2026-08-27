@@ -1,0 +1,1 @@
+ALTER TABLE `dashboards` ADD `refresh_interval_seconds` integer DEFAULT 10800 NOT NULL;
