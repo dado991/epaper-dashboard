@@ -132,7 +132,7 @@ export async function applyConversionPipeline(
 
     // Determine conversion mode for this slot
     const config = configMap.get(i);
-    const mode: ConversionMode = config?.conversionMode ?? 'threshold';
+    const mode: ConversionMode = config?.conversionMode ?? 'dither';
     const thresholdValue = config?.thresholdValue ?? 128;
 
     // Apply the conversion
@@ -297,7 +297,7 @@ export async function processAndCacheRender(
       }
 
       const conversionMode: ConversionMode =
-        config.conversionMode === 'dither' ? 'dither' : 'threshold';
+        config.conversionMode === 'threshold' ? 'threshold' : 'dither';
       const thresholdValue =
         typeof config.thresholdValue === 'number' ? config.thresholdValue : 128;
 

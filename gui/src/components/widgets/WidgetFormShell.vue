@@ -125,8 +125,8 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
       <label for="widget-conversion">Black &amp; White Method</label>
       <p class="help-text">The e-paper display only shows black and white. Choose how colors and grays are converted.</p>
       <select id="widget-conversion" v-model="conversionMode" data-testid="widget-conversion-mode">
-        <option value="threshold">Threshold — pixels above a brightness cutoff become white, the rest become black</option>
         <option value="dither">Dither — simulates shades of gray using a dot pattern (Floyd-Steinberg)</option>
+        <option value="threshold">Threshold — pixels above a brightness cutoff become white, the rest become black</option>
       </select>
     </div>
 

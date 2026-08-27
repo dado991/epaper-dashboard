@@ -12,7 +12,7 @@
 /**
  * The two supported monochrome conversion modes for a widget region.
  * Stored in the widget's config JSON as `conversionMode`.
- * Defaults to 'threshold' if unspecified.
+ * Defaults to 'dither' if unspecified.
  */
 export type ConversionMode = 'threshold' | 'dither';
 

@@ -102,7 +102,7 @@ async function handleGeneratePreview() {
         :widget-type="widget.type"
         :initial-name="widget.name"
         :initial-refresh-interval-minutes="widget.refreshIntervalMinutes"
-        :initial-conversion-mode="(parsedConfig.conversionMode as string) || 'threshold'"
+        :initial-conversion-mode="(parsedConfig.conversionMode as string) || 'dither'"
         :initial-threshold-value="(parsedConfig.thresholdValue as number) || 128"
       >
         <fieldset class="config-section">
