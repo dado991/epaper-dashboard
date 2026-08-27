@@ -305,6 +305,10 @@ export function deleteDashboard(id: number) {
   return request<void>('DELETE', `/api/dashboards/${id}`);
 }
 
+export function refreshDashboard(id: number) {
+  return request<{ id: number; name: string; renderedAt: string }>('POST', `/api/dashboards/${id}/refresh`);
+}
+
 export function getDashboardWidgets(dashboardId: number) {
   return request<DashboardWidget[]>('GET', `/api/dashboards/${dashboardId}/widgets`);
 }

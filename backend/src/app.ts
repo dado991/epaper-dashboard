@@ -149,7 +149,10 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       renderQueue: options.renderQueue,
       internalRenderBaseUrl: options.internalRenderBaseUrl,
     });
-    registerDashboardRoutes(app, options.db);
+    registerDashboardRoutes(app, options.db, {
+      renderQueue: options.renderQueue,
+      internalRenderBaseUrl: options.internalRenderBaseUrl,
+    });
 
     // Expose the configured image base URL so the frontend can show a
     // ready-to-use device image URL (pre-compiled with the API key).

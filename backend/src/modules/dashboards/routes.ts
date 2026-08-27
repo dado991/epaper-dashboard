@@ -18,6 +18,8 @@ import {
 } from './service.js';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
+import type { RenderQueue } from '../render/renderQueue.js';
+import { processAndCacheRender } from '../render/pipeline.js';
 
 
 const VALID_ORIENTATIONS = new Set(['landscape', 'portrait']);
@@ -55,11 +57,16 @@ interface AssignWidgetBody {
   widgetId?: unknown;
 }
 
+export interface DashboardRouteOptions {
+  renderQueue?: RenderQueue;
+  internalRenderBaseUrl?: string;
+}
+
 /**
  * Registers dashboard and dashboard-widget CRUD routes on the admin listener.
  * All routes are protected by the auth hook (they are not in PUBLIC_ADMIN_ROUTES).
  */
-export function registerDashboardRoutes(app: FastifyInstance, db: DbClient): void {
+export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, options?: DashboardRouteOptions): void {
   // ─── Layout template registry (public info, useful for the GUI) ─────────
 
   app.get('/api/layout-templates', async () => {
@@ -373,6 +380,63 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient): voi
         .header('Content-Type', 'image/png')
         .header('Cache-Control', 'public, max-age=60')
         .send(cached.imageData);
+    },
+  );
+
+  // POST /api/dashboards/:id/refresh — manually re-render a dashboard and update the cached preview
+  app.post<{ Params: { id: string } }>(
+    '/api/dashboards/:id/refresh',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(400).send({ error: 'Invalid dashboard ID' });
+      }
+
+      const dashboard = await db.query.dashboards.findFirst({
+        where: eq(schema.dashboards.id, id),
+      });
+      if (!dashboard) {
+        return reply.code(404).send({ error: 'Dashboard not found' });
+      }
+
+      if (!options?.renderQueue || !options?.internalRenderBaseUrl) {
+        return reply.code(503).send({ error: 'Render service not available' });
+      }
+
+      const renderUrl = `${options.internalRenderBaseUrl}/internal/render/${id}`;
+      try {
+        const result = await Promise.race([
+          options.renderQueue.enqueue({
+            dashboardId: id,
+            url: renderUrl,
+            width: dashboard.resolutionWidth,
+            height: dashboard.resolutionHeight,
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Render timeout')), 30_000),
+          ),
+        ]);
+
+        const imageBuffer = await processAndCacheRender(
+          db,
+          id,
+          result.screenshot,
+          request.log,
+        );
+
+        if (!imageBuffer) {
+          return reply.code(500).send({ error: 'Render processing failed' });
+        }
+
+        return {
+          id: dashboard.id,
+          name: dashboard.name,
+          renderedAt: new Date().toISOString(),
+        };
+      } catch (err) {
+        request.log.error(`Dashboard refresh render failed: ${err}`);
+        return reply.code(503).send({ error: 'Render failed' });
+      }
     },
   );
 

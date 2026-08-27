@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { listDashboards, deleteDashboard, type Dashboard } from '../api';
+import { listDashboards, deleteDashboard, refreshDashboard, type Dashboard } from '../api';
 
 const router = useRouter();
 const dashboards = ref<Dashboard[]>([]);
 const loading = ref(true);
 const error = ref('');
+const refreshing = ref<Record<number, boolean>>({});
+const previewCacheBust = ref<Record<number, string>>({});
 
 async function fetchDashboards() {
   try {
@@ -29,12 +31,26 @@ async function handleDelete(dashboard: Dashboard) {
 }
 
 function previewUrl(id: number): string {
-  return `/api/dashboards/${id}/preview.png`;
+  const bust = previewCacheBust.value[id];
+  return `/api/dashboards/${id}/preview.png${bust ? '?t=' + encodeURIComponent(bust) : ''}`;
 }
 
 function onPreviewError(event: Event) {
   const img = event.target as HTMLImageElement;
   img.style.display = 'none';
+}
+
+async function handleRefresh(dashboard: Dashboard) {
+  refreshing.value[dashboard.id] = true;
+  error.value = '';
+  try {
+    const result = await refreshDashboard(dashboard.id);
+    previewCacheBust.value[dashboard.id] = result.renderedAt;
+  } catch {
+    error.value = `Failed to refresh dashboard "${dashboard.name}"`;
+  } finally {
+    refreshing.value[dashboard.id] = false;
+  }
 }
 
 onMounted(fetchDashboards);
@@ -82,6 +98,14 @@ onMounted(fetchDashboards);
         </div>
 
         <div class="card-actions">
+          <button
+            class="btn btn-secondary"
+            @click="handleRefresh(dashboard)"
+            :disabled="refreshing[dashboard.id]"
+            data-testid="refresh-dashboard-btn"
+          >
+            {{ refreshing[dashboard.id] ? 'Refreshing...' : 'Refresh' }}
+          </button>
           <button
             class="btn btn-secondary"
             @click="router.push(`/dashboards/${dashboard.id}/edit`)"
