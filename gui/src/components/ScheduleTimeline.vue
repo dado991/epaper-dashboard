@@ -488,6 +488,25 @@ function blockTimeLabel(block: PositionedBlock): string {
   return `${cellToTime(block.startCell)} – ${cellToTime(block.endCell)}`;
 }
 
+// ─── Color legend ────────────────────────────────────────────────────────────
+
+/** Unique dashboards used in the current schedule entries. */
+const legendItems = computed(() => {
+  const seen = new Set<number>();
+  const items: { id: number; name: string; color: string }[] = [];
+  for (const s of props.schedules) {
+    if (!seen.has(s.dashboardId)) {
+      seen.add(s.dashboardId);
+      items.push({
+        id: s.dashboardId,
+        name: dashboardName(s.dashboardId),
+        color: dashboardColor(s.dashboardId),
+      });
+    }
+  }
+  return items;
+});
+
 // ─── Cursor logic ───────────────────────────────────────────────────────────
 
 function blockCursorClass(block: PositionedBlock): string {
@@ -506,84 +525,100 @@ function blockCursorClass(block: PositionedBlock): string {
     aria-label="Dashboard schedule timeline"
   >
     <!-- Hour labels row -->
-    <div class="timeline-hours">
-      <span
-        v-for="label in hourLabels"
-        :key="label.hour"
-        class="hour-label"
-        :style="{ left: label.left }"
-      >
-        {{ String(label.hour).padStart(2, '0') }}
-      </span>
-    </div>
+    <div class="timeline-scroll-wrapper">
+      <div class="timeline-inner">
+        <div class="timeline-hours">
+          <span
+            v-for="label in hourLabels"
+            :key="label.hour"
+            class="hour-label"
+            :style="{ left: label.left }"
+          >
+            {{ String(label.hour).padStart(2, '0') }}
+          </span>
+        </div>
 
-    <!-- Main track -->
-    <div
-      ref="trackRef"
-      class="timeline-track"
-      @click="handleTrackClick"
-    >
-      <!-- Grid lines (every 2 hours) -->
-      <div
-        v-for="label in hourLabels"
-        :key="'grid-' + label.hour"
-        class="grid-line"
-        :class="{ 'grid-line-major': label.hour % 6 === 0 }"
-        :style="{ left: label.left }"
-      />
+        <!-- Main track -->
+        <div
+          ref="trackRef"
+          class="timeline-track"
+          @click="handleTrackClick"
+        >
+          <!-- Grid lines (every 2 hours) -->
+          <div
+            v-for="label in hourLabels"
+            :key="'grid-' + label.hour"
+            class="grid-line"
+            :class="{ 'grid-line-major': label.hour % 6 === 0 }"
+            :style="{ left: label.left }"
+          />
 
-      <!-- Default dashboard background indicator -->
-      <div class="default-bg" :title="`Default: ${defaultDashboardName()}`" />
+          <!-- Default dashboard background indicator -->
+          <div class="default-bg" :title="`Default: ${defaultDashboardName()}`" />
 
-      <!-- Schedule blocks -->
-      <div
-        v-for="block in blocks"
-        :key="block.id"
-        class="schedule-block"
-        :class="[
-          blockCursorClass(block),
-          { 'is-dragging': drag && drag.blockId === block.id && isDragging },
-        ]"
-        :style="{
-          left: block.left,
-          width: block.width,
-          backgroundColor: block.color,
-          borderColor: block.colorDark,
-        }"
-        :title="`${block.name}\n${blockTimeLabel(block)}`"
-        :aria-label="`Dashboard ${block.name}, ${blockTimeLabel(block)}. Use arrow keys to move, Shift+arrow to resize.`"
-        role="button"
-        tabindex="0"
-        :data-schedule-id="block.id"
-        @click="handleBlockClick(block.id, $event)"
-        @keydown="handleBlockKeydown(block.id, $event)"
-        @pointerdown="handleBlockPointerDown(block.id, $event)"
-        @pointermove="handleBlockPointerMove"
-        @pointerup="handleBlockPointerUp"
-      >
-        <!-- Left resize handle -->
-        <div class="resize-handle resize-handle-left" />
-        <!-- Right resize handle -->
-        <div class="resize-handle resize-handle-right" />
-        <!-- Block content -->
-        <span v-if="isBlockWide(block)" class="block-label">{{ block.name }}</span>
-        <span v-if="isBlockWide(block)" class="block-time">{{ blockTimeLabel(block) }}</span>
+          <!-- Schedule blocks -->
+          <div
+            v-for="block in blocks"
+            :key="block.id"
+            class="schedule-block"
+            :class="[
+              blockCursorClass(block),
+              { 'is-dragging': drag && drag.blockId === block.id && isDragging },
+            ]"
+            :style="{
+              left: block.left,
+              width: block.width,
+              backgroundColor: block.color,
+              borderColor: block.colorDark,
+            }"
+            :title="`${block.name}\n${blockTimeLabel(block)}`"
+            :aria-label="`Dashboard ${block.name}, ${blockTimeLabel(block)}. Use arrow keys to move, Shift+arrow to resize.`"
+            role="button"
+            tabindex="0"
+            :data-schedule-id="block.id"
+            @click="handleBlockClick(block.id, $event)"
+            @keydown="handleBlockKeydown(block.id, $event)"
+            @pointerdown="handleBlockPointerDown(block.id, $event)"
+            @pointermove="handleBlockPointerMove"
+            @pointerup="handleBlockPointerUp"
+          >
+            <!-- Left resize handle -->
+            <div class="resize-handle resize-handle-left" />
+            <!-- Right resize handle -->
+            <div class="resize-handle resize-handle-right" />
+            <!-- Block content -->
+            <span v-if="isBlockWide(block)" class="block-label">{{ block.name }}</span>
+            <span v-if="isBlockWide(block)" class="block-time">{{ blockTimeLabel(block) }}</span>
+          </div>
+
+          <!-- Current time indicator -->
+          <div
+            v-if="nowPosition"
+            class="now-indicator"
+            :style="{ left: nowPosition }"
+            title="Current time"
+          />
+        </div>
       </div>
-
-      <!-- Current time indicator -->
-      <div
-        v-if="nowPosition"
-        class="now-indicator"
-        :style="{ left: nowPosition }"
-        title="Current time"
-      />
     </div>
 
-    <!-- Default dashboard label below -->
+    <!-- Footer: default label + color legend -->
     <div class="timeline-footer">
-      <span class="default-label">
-        Gaps show: <strong>{{ defaultDashboardName() }}</strong>
-      </span>
+      <div class="footer-row">
+        <span class="default-label">
+          Gaps show: <strong>{{ defaultDashboardName() }}</strong>
+        </span>
+        <span v-if="nowPosition" class="now-label">
+          <span class="now-dot" /> Now
+        </span>
+      </div>
+      <!-- Color legend -->
+      <div v-if="legendItems.length > 0" class="color-legend">
+        <div v-for="item in legendItems" :key="item.id" class="legend-item">
+          <span class="legend-swatch" :style="{ backgroundColor: item.color }" />
+          <span class="legend-name">{{ item.name }}</span>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -592,6 +627,17 @@ function blockCursorClass(block: PositionedBlock): string {
 .schedule-timeline {
   width: 100%;
   user-select: none;
+}
+
+/* ─── Scroll wrapper for narrow viewports ──────────────────────────────── */
+
+.timeline-scroll-wrapper {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.timeline-inner {
+  min-width: 600px;
 }
 
 /* ─── Hour labels ──────────────────────────────────────────────────────── */
@@ -776,7 +822,57 @@ function blockCursorClass(block: PositionedBlock): string {
   color: #888;
 }
 
+.footer-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
 .default-label strong {
+  color: #555;
+}
+
+.now-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: #e74c3c;
+}
+
+.now-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: #e74c3c;
+  border-radius: 50%;
+}
+
+/* ─── Color legend ─────────────────────────────────────────────────────── */
+
+.color-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin-top: 0.5rem;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.legend-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.legend-name {
+  font-size: 0.78rem;
   color: #555;
 }
 </style>

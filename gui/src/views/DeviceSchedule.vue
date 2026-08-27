@@ -328,7 +328,12 @@ function formatTime(time: string | null): string {
       <!-- Timeline -->
       <div class="section">
         <h2 class="section-title">Daily Timeline</h2>
+        <div v-if="compatibleDashboards.length === 0" class="no-dashboards-msg">
+          No compatible dashboards found. Create a dashboard with matching resolution,
+          orientation, and color mode before setting up a schedule.
+        </div>
         <ScheduleTimeline
+          v-else
           :schedules="schedules"
           :dashboards="compatibleDashboards"
           :default-dashboard-id="device?.activeDashboardId ?? null"
@@ -486,5 +491,15 @@ function formatTime(time: string | null): string {
 .btn-sm {
   padding: 0.25rem 0.6rem;
   font-size: 0.8rem;
+}
+
+.no-dashboards-msg {
+  padding: 1.5rem;
+  border: 2px dashed #d0d0d0;
+  border-radius: 8px;
+  color: #888;
+  text-align: center;
+  font-size: 0.9rem;
+  background: #fafafa;
 }
 </style>
