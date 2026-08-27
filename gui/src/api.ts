@@ -72,6 +72,7 @@ export interface Device {
   resolutionHeight: number;
   orientation: string;
   colorMode: string;
+  activeDashboardId: number | null;
   createdAt: string;
 }
 

@@ -22,10 +22,16 @@ const newApiKey = ref('');
 const copied = ref(false);
 const imageUrl = ref('');
 const urlCopied = ref(false);
+
+// Dashboard assignment
 const compatibleDashboards = ref<Dashboard[]>([]);
 const selectedDashboardId = ref<number | ''>('');
+const currentDashboardId = ref<number | null>(null);
 const assignError = ref('');
 const assignSuccess = ref(false);
+
+// Hardware section toggle
+const showHardware = ref(false);
 
 onMounted(async () => {
   try {
@@ -35,6 +41,7 @@ onMounted(async () => {
     resolutionHeight.value = device.resolutionHeight;
     orientation.value = device.orientation;
     colorMode.value = device.colorMode;
+    currentDashboardId.value = device.activeDashboardId;
 
     // Load compatible dashboards for assignment
     const allDashboards = await listDashboards();
@@ -45,6 +52,11 @@ onMounted(async () => {
         d.orientation === device.orientation &&
         d.colorMode === device.colorMode,
     );
+
+    // Pre-select the currently assigned dashboard
+    if (device.activeDashboardId) {
+      selectedDashboardId.value = device.activeDashboardId;
+    }
   } catch {
     error.value = 'Failed to load device';
   } finally {
@@ -88,7 +100,6 @@ async function handleRegenerateKey() {
     const result = await regenerateApiKey(deviceId);
     newApiKey.value = result.apiKey;
 
-    // Build the pre-compiled image URL for the device
     try {
       const imageBaseUrl = await resolveImageBaseUrl();
       imageUrl.value = `${imageBaseUrl}/image?api_key=${encodeURIComponent(result.apiKey)}`;
@@ -111,7 +122,9 @@ async function handleAssignDashboard() {
   if (!selectedDashboardId.value) return;
   try {
     await assignDashboardToDevice(deviceId, Number(selectedDashboardId.value));
+    currentDashboardId.value = Number(selectedDashboardId.value);
     assignSuccess.value = true;
+    setTimeout(() => (assignSuccess.value = false), 3000);
   } catch (err) {
     if (err instanceof ApiError) {
       const body = err.body as { error?: string };
@@ -128,7 +141,6 @@ async function copyKey() {
     copied.value = true;
     setTimeout(() => (copied.value = false), 2000);
   } catch {
-    // Fallback for non-secure contexts
     fallbackCopy(newApiKey.value);
     copied.value = true;
     setTimeout(() => (copied.value = false), 2000);
@@ -141,7 +153,6 @@ async function copyUrl() {
     urlCopied.value = true;
     setTimeout(() => (urlCopied.value = false), 2000);
   } catch {
-    // Fallback for non-secure contexts
     fallbackCopy(imageUrl.value);
     urlCopied.value = true;
     setTimeout(() => (urlCopied.value = false), 2000);
@@ -169,50 +180,103 @@ function fallbackCopy(text: string) {
     <div v-if="loading">Loading...</div>
 
     <template v-else>
-      <form @submit.prevent="handleSubmit">
-        <div v-if="error" class="error-msg">{{ error }}</div>
+      <div v-if="error" class="error-msg">{{ error }}</div>
 
+      <!-- Device name -->
+      <form @submit.prevent="handleSubmit">
         <div class="form-group">
           <label for="edit-name">Name</label>
           <input id="edit-name" v-model="name" type="text" data-testid="device-name" />
         </div>
 
-        <div class="form-group">
-          <label for="edit-width">Resolution Width</label>
-          <input
-            id="edit-width"
-            v-model.number="resolutionWidth"
-            type="number"
-            min="1"
-            data-testid="device-width"
-          />
+        <!-- Dashboard assignment — primary action -->
+        <div class="section">
+          <h2 class="section-title">Dashboard</h2>
+          <p class="section-help">Select which dashboard to display on this device.</p>
+          <div v-if="assignError" class="error-msg">{{ assignError }}</div>
+          <div v-if="assignSuccess" class="success-msg">Dashboard assigned successfully.</div>
+          <div v-if="compatibleDashboards.length === 0" class="meta-muted">
+            No compatible dashboards found. Create a dashboard with matching resolution, orientation, and color mode.
+          </div>
+          <div v-else class="assign-row">
+            <select v-model="selectedDashboardId" data-testid="assign-dashboard-select">
+              <option value="" disabled>Select a dashboard...</option>
+              <option v-for="d in compatibleDashboards" :key="d.id" :value="d.id">
+                {{ d.name }} ({{ d.layoutTemplate }})
+              </option>
+            </select>
+            <button
+              type="button"
+              class="btn"
+              :disabled="!selectedDashboardId || selectedDashboardId === currentDashboardId"
+              @click="handleAssignDashboard"
+              data-testid="assign-dashboard-btn"
+            >
+              Assign
+            </button>
+          </div>
+          <!-- Preview of selected dashboard -->
+          <div v-if="selectedDashboardId" class="dashboard-preview">
+            <img
+              :src="`/api/dashboards/${selectedDashboardId}/preview.png`"
+              :alt="'Dashboard preview'"
+              class="preview-img"
+              @error="($event.target as HTMLImageElement).style.display = 'none'"
+            />
+          </div>
         </div>
 
-        <div class="form-group">
-          <label for="edit-height">Resolution Height</label>
-          <input
-            id="edit-height"
-            v-model.number="resolutionHeight"
-            type="number"
-            min="1"
-            data-testid="device-height"
-          />
-        </div>
+        <!-- Hardware settings — collapsible, rarely changed -->
+        <div class="section">
+          <button
+            type="button"
+            class="section-toggle"
+            @click="showHardware = !showHardware"
+          >
+            <span class="toggle-icon">{{ showHardware ? '▾' : '▸' }}</span>
+            Hardware Settings
+            <span class="section-help-inline">Resolution, orientation, color mode</span>
+          </button>
 
-        <div class="form-group">
-          <label for="edit-orientation">Orientation</label>
-          <select id="edit-orientation" v-model="orientation" data-testid="device-orientation">
-            <option value="landscape">Landscape</option>
-            <option value="portrait">Portrait</option>
-          </select>
-        </div>
+          <div v-if="showHardware" class="section-body">
+            <div class="form-group">
+              <label for="edit-width">Resolution Width</label>
+              <input
+                id="edit-width"
+                v-model.number="resolutionWidth"
+                type="number"
+                min="1"
+                data-testid="device-width"
+              />
+            </div>
 
-        <div class="form-group">
-          <label for="edit-color-mode">Color Mode</label>
-          <select id="edit-color-mode" v-model="colorMode" data-testid="device-color-mode">
-            <option value="monochrome">Monochrome</option>
-            <option value="color">Color</option>
-          </select>
+            <div class="form-group">
+              <label for="edit-height">Resolution Height</label>
+              <input
+                id="edit-height"
+                v-model.number="resolutionHeight"
+                type="number"
+                min="1"
+                data-testid="device-height"
+              />
+            </div>
+
+            <div class="form-group">
+              <label for="edit-orientation">Orientation</label>
+              <select id="edit-orientation" v-model="orientation" data-testid="device-orientation">
+                <option value="landscape">Landscape</option>
+                <option value="portrait">Portrait</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="edit-color-mode">Color Mode</label>
+              <select id="edit-color-mode" v-model="colorMode" data-testid="device-color-mode">
+                <option value="monochrome">Monochrome</option>
+                <option value="color">Color</option>
+              </select>
+            </div>
+          </div>
         </div>
 
         <div class="actions" style="margin-bottom: 1rem">
@@ -225,16 +289,16 @@ function fallbackCopy(text: string) {
 
       <hr style="margin: 1.5rem 0" />
 
+      <!-- API Key section -->
       <div>
-        <h2 style="font-size: 1.1rem; margin-bottom: 0.5rem">API Key</h2>
-        <p style="font-size: 0.9rem; color: #666; margin-bottom: 0.75rem">
+        <h2 class="section-title">API Key</h2>
+        <p class="section-help">
           Regenerate the API key for this device. The current key will be invalidated immediately.
         </p>
         <button class="btn btn-danger" @click="handleRegenerateKey" data-testid="regenerate-key-btn">
           Regenerate API Key
         </button>
 
-        <!-- Regenerated key display -->
         <div v-if="newApiKey" class="api-key-box" data-testid="regenerated-key-display">
           <h3 style="color: #c0392b; margin-bottom: 0.5rem">New API Key</h3>
           <p style="margin-bottom: 0.75rem; font-size: 0.9rem">
@@ -247,7 +311,6 @@ function fallbackCopy(text: string) {
             </button>
           </div>
 
-          <!-- Pre-compiled image URL -->
           <div v-if="imageUrl" style="margin-top: 1.25rem" data-testid="image-url-display">
             <h3 style="margin-bottom: 0.5rem">Device Image URL</h3>
             <p style="margin-bottom: 0.5rem; font-size: 0.9rem">
@@ -262,43 +325,107 @@ function fallbackCopy(text: string) {
           </div>
         </div>
       </div>
-
-      <hr style="margin: 1.5rem 0" />
-
-      <div>
-        <h2 style="font-size: 1.1rem; margin-bottom: 0.5rem">Assign Dashboard</h2>
-        <p style="font-size: 0.9rem; color: #666; margin-bottom: 0.75rem">
-          Select a compatible dashboard to display on this device.
-        </p>
-        <div v-if="assignError" class="error-msg">{{ assignError }}</div>
-        <div v-if="assignSuccess" style="color: #27ae60; margin-bottom: 0.5rem; font-size: 0.9rem">
-          Dashboard assigned successfully.
-        </div>
-        <div v-if="compatibleDashboards.length === 0" style="color: #888; font-size: 0.9rem">
-          No compatible dashboards found. Create a dashboard with matching resolution, orientation, and color mode.
-        </div>
-        <div v-else class="assign-row">
-          <select v-model="selectedDashboardId" data-testid="assign-dashboard-select">
-            <option value="">Select a dashboard...</option>
-            <option v-for="d in compatibleDashboards" :key="d.id" :value="d.id">
-              {{ d.name }} ({{ d.layoutTemplate }})
-            </option>
-          </select>
-          <button
-            class="btn"
-            :disabled="!selectedDashboardId"
-            @click="handleAssignDashboard"
-            data-testid="assign-dashboard-btn"
-          >
-            Assign
-          </button>
-        </div>
-      </div>
     </template>
   </div>
 </template>
 
 <style scoped>
+.section {
+  margin-bottom: 1.5rem;
+}
+
+.section-title {
+  font-size: 1.1rem;
+  margin-bottom: 0.25rem;
+}
+
+.section-help {
+  font-size: 0.9rem;
+  color: #666;
+  margin-bottom: 0.75rem;
+}
+
+.section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: none;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  padding: 0.6rem 0.8rem;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  color: #333;
+}
+
+.section-toggle:hover {
+  background: #f8f8f8;
+}
+
+.toggle-icon {
+  font-size: 0.85rem;
+  width: 1rem;
+  text-align: center;
+}
+
+.section-help-inline {
+  font-weight: 400;
+  font-size: 0.85rem;
+  color: #999;
+  margin-left: auto;
+}
+
+.section-body {
+  margin-top: 0.75rem;
+  padding-left: 0.25rem;
+}
+
+.meta-muted {
+  color: #999;
+  font-size: 0.9rem;
+  font-style: italic;
+}
+
+.success-msg {
+  color: #27ae60;
+  margin-bottom: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.assign-row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.assign-row select {
+  flex: 1;
+  padding: 0.5rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font-size: 1rem;
+}
+
+.dashboard-preview {
+  margin-top: 0.75rem;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #f5f5f5;
+  max-width: 480px;
+}
+
+.preview-img {
+  width: 100%;
+  height: auto;
+  max-height: 240px;
+  object-fit: contain;
+  display: block;
+}
+
 .api-key-box {
   background: #fff3cd;
   border: 2px solid #ffc107;
@@ -321,19 +448,5 @@ function fallbackCopy(text: string) {
   flex: 1;
   font-size: 0.85rem;
   word-break: break-all;
-}
-
-.assign-row {
-  display: flex;
-  gap: 0.75rem;
-  align-items: center;
-}
-
-.assign-row select {
-  flex: 1;
-  padding: 0.5rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  font-size: 1rem;
 }
 </style>

@@ -38,6 +38,13 @@ const copied = ref(false);
 const imageUrl = ref('');
 const urlCopied = ref(false);
 
+// Preview thumbnails for dashboard cards
+const previewHidden = ref<Record<number, boolean>>({});
+
+function onPreviewError(_event: Event, id: number) {
+  previewHidden.value[id] = true;
+}
+
 async function handleSubmit() {
   error.value = '';
 
@@ -244,6 +251,17 @@ async function copyUrl() {
             :data-testid="`dashboard-option-${dashboard.id}`"
             @click="selectedDashboardId = dashboard.id"
           >
+            <div class="card-preview">
+              <img
+                v-if="!previewHidden[dashboard.id]"
+                :src="`/api/dashboards/${dashboard.id}/preview.png`"
+                :alt="`Preview of ${dashboard.name}`"
+                class="preview-img"
+                loading="lazy"
+                @error="onPreviewError($event, dashboard.id)"
+              />
+              <span v-else class="meta-muted">No preview</span>
+            </div>
             <div class="card-header">
               <span class="card-title">{{ dashboard.name }}</span>
             </div>
@@ -385,6 +403,26 @@ async function copyUrl() {
   transition:
     border-color 0.15s ease,
     box-shadow 0.15s ease;
+}
+
+.dashboard-option .card-preview {
+  border-bottom: 1px solid #f0f0f0;
+  margin: -1rem -1rem 0.75rem -1rem;
+  border-radius: 6px 6px 0 0;
+  overflow: hidden;
+  background: #f5f5f5;
+  min-height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dashboard-option .preview-img {
+  width: 100%;
+  height: auto;
+  max-height: 150px;
+  object-fit: contain;
+  display: block;
 }
 
 .dashboard-option:hover {

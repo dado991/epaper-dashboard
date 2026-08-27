@@ -1,18 +1,34 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { listDevices, deleteDevice, type Device } from '../api';
+import { listDevices, listDashboards, deleteDevice, type Device, type Dashboard } from '../api';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 
 const router = useRouter();
 const { confirm } = useConfirmDialog();
 const devices = ref<Device[]>([]);
+const dashboards = ref<Dashboard[]>([]);
 const loading = ref(true);
 const error = ref('');
 
-async function fetchDevices() {
+const dashboardNameMap = computed(() => {
+  const map = new Map<number, string>();
+  for (const d of dashboards.value) {
+    map.set(d.id, d.name);
+  }
+  return map;
+});
+
+function dashboardName(device: Device): string | null {
+  if (!device.activeDashboardId) return null;
+  return dashboardNameMap.value.get(device.activeDashboardId) ?? null;
+}
+
+async function fetchData() {
   try {
-    devices.value = await listDevices();
+    const [devs, dashs] = await Promise.all([listDevices(), listDashboards()]);
+    devices.value = devs;
+    dashboards.value = dashs;
   } catch {
     error.value = 'Failed to load devices';
   } finally {
@@ -36,7 +52,7 @@ async function handleDelete(device: Device) {
   }
 }
 
-onMounted(fetchDevices);
+onMounted(fetchData);
 </script>
 
 <template>
@@ -57,6 +73,7 @@ onMounted(fetchDevices);
       <thead>
         <tr>
           <th>Name</th>
+          <th>Dashboard</th>
           <th>Resolution</th>
           <th>Orientation</th>
           <th>Color Mode</th>
@@ -66,6 +83,10 @@ onMounted(fetchDevices);
       <tbody>
         <tr v-for="device in devices" :key="device.id" :data-testid="`device-row-${device.id}`">
           <td>{{ device.name }}</td>
+          <td>
+            <span v-if="dashboardName(device)">{{ dashboardName(device) }}</span>
+            <span v-else class="meta-muted">None</span>
+          </td>
           <td>{{ device.resolutionWidth }}x{{ device.resolutionHeight }}</td>
           <td>{{ device.orientation }}</td>
           <td>{{ device.colorMode }}</td>
@@ -94,3 +115,10 @@ onMounted(fetchDevices);
     </p>
   </div>
 </template>
+
+<style scoped>
+.meta-muted {
+  color: #999;
+  font-style: italic;
+}
+</style>
