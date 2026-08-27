@@ -62,82 +62,151 @@ async function handleSubmit() {
 </script>
 
 <template>
-  <div class="container">
-    <h1>First-Run Setup</h1>
-    <p style="margin-bottom: 1.5rem; color: #666">
-      Configure your admin account to get started.
-    </p>
-
-    <form @submit.prevent="handleSubmit">
-      <div v-if="error" class="error-msg">{{ error }}</div>
-
-      <div class="form-group">
-        <label for="username">Username</label>
-        <input
-          id="username"
-          v-model="username"
-          type="text"
-          autocomplete="username"
-          data-testid="setup-username"
-        />
+  <div class="setup-page">
+    <div class="setup-card">
+      <div class="setup-header">
+        <img src="/favicon.svg" alt="ePaper Dashboard" class="setup-logo" />
+        <h1 class="setup-title">ePaper Dashboard</h1>
+        <p class="setup-subtitle">Configure your admin account to get started.</p>
       </div>
 
-      <div class="form-group">
-        <label for="password">Password</label>
-        <input
-          id="password"
-          v-model="password"
-          type="password"
-          autocomplete="new-password"
-          data-testid="setup-password"
-        />
-      </div>
+      <form @submit.prevent="handleSubmit">
+        <div v-if="error" class="error-msg">{{ error }}</div>
 
-      <div class="form-group">
-        <label for="password-confirm">Confirm Password</label>
-        <input
-          id="password-confirm"
-          v-model="passwordConfirm"
-          type="password"
-          autocomplete="new-password"
-          data-testid="setup-password-confirm"
-        />
-      </div>
-
-      <div class="form-group">
-        <label for="timezone">Timezone</label>
-        <select id="timezone" v-model="timezone" data-testid="setup-timezone">
-          <option v-for="tz in timezones" :key="tz" :value="tz">{{ tz }}</option>
-        </select>
-      </div>
-
-      <div class="form-group">
-        <label>Unit System</label>
-        <div style="display: flex; gap: 1rem; margin-top: 0.25rem">
-          <label style="font-weight: normal">
-            <input
-              type="radio"
-              v-model="unitSystem"
-              value="metric"
-              data-testid="setup-unit-metric"
-            />
-            Metric
-          </label>
-          <label style="font-weight: normal">
-            <input
-              type="radio"
-              v-model="unitSystem"
-              value="imperial"
-              data-testid="setup-unit-imperial"
-            />
-            Imperial
-          </label>
+        <div class="form-group">
+          <label for="username">Username</label>
+          <input
+            id="username"
+            v-model="username"
+            type="text"
+            autocomplete="username"
+            placeholder="Choose a username"
+            data-testid="setup-username"
+          />
         </div>
-      </div>
 
-      <button type="submit" class="btn" :disabled="submitting" data-testid="setup-submit">
-        {{ submitting ? 'Setting up...' : 'Complete Setup' }}
-      </button>
-    </form>
+        <div class="form-group">
+          <label for="password">Password</label>
+          <input
+            id="password"
+            v-model="password"
+            type="password"
+            autocomplete="new-password"
+            placeholder="At least 8 characters"
+            data-testid="setup-password"
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="password-confirm">Confirm Password</label>
+          <input
+            id="password-confirm"
+            v-model="passwordConfirm"
+            type="password"
+            autocomplete="new-password"
+            placeholder="Re-enter your password"
+            data-testid="setup-password-confirm"
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="timezone">Timezone</label>
+          <select id="timezone" v-model="timezone" data-testid="setup-timezone">
+            <option v-for="tz in timezones" :key="tz" :value="tz">{{ tz }}</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label>Unit System</label>
+          <div class="unit-options">
+            <label class="unit-option">
+              <input
+                type="radio"
+                v-model="unitSystem"
+                value="metric"
+                data-testid="setup-unit-metric"
+              />
+              Metric
+            </label>
+            <label class="unit-option">
+              <input
+                type="radio"
+                v-model="unitSystem"
+                value="imperial"
+                data-testid="setup-unit-imperial"
+              />
+              Imperial
+            </label>
+          </div>
+        </div>
+
+        <button type="submit" class="btn setup-btn" :disabled="submitting" data-testid="setup-submit">
+          {{ submitting ? 'Setting up...' : 'Complete Setup' }}
+        </button>
+      </form>
+    </div>
   </div>
 </template>
+
+<style scoped>
+.setup-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 1rem;
+  background: #fafafa;
+}
+
+.setup-card {
+  width: 100%;
+  max-width: 400px;
+  background: #fff;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  padding: 2rem;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+.setup-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 1.75rem;
+}
+
+.setup-logo {
+  width: 48px;
+  height: 48px;
+  margin-bottom: 0.75rem;
+}
+
+.setup-title {
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: #1a1a1a;
+  margin: 0;
+}
+
+.setup-subtitle {
+  margin-top: 0.5rem;
+  font-size: 0.875rem;
+  color: #666;
+}
+
+.unit-options {
+  display: flex;
+  gap: 1rem;
+  margin-top: 0.25rem;
+}
+
+.unit-option {
+  font-weight: normal;
+}
+
+.setup-btn {
+  width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.6rem 1rem;
+}
+</style>
