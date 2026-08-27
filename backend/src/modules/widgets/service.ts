@@ -263,6 +263,11 @@ export interface UpdateWidgetInput {
  */
 const generatePreviewInFlight = new Map<number, Promise<Buffer>>();
 
+/** Exposed for testing: clear the generate-preview in-flight guard state. */
+export function _clearGeneratePreviewInFlight(): void {
+  generatePreviewInFlight.clear();
+}
+
 /**
  * Renders a widget using an override (possibly unsaved) config, live-fetching
  * provider data, and returns the resulting 400×300 PNG screenshot bytes.
