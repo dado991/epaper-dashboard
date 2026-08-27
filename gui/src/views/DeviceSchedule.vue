@@ -13,6 +13,7 @@ import {
   type Schedule,
 } from '../api';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
+import ScheduleTimeline from '../components/ScheduleTimeline.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -130,6 +131,16 @@ async function refreshSchedules() {
   }
 }
 
+function handleTimelineCreate(startTime: string, endTime: string) {
+  // Will be wired to the popover in Task 4
+  console.log('Create schedule:', startTime, endTime);
+}
+
+function handleTimelineEdit(scheduleId: number) {
+  // Will be wired to the popover in Task 4
+  console.log('Edit schedule:', scheduleId);
+}
+
 function formatTime(time: string | null): string {
   return time ?? '--:--';
 }
@@ -201,15 +212,17 @@ function formatTime(time: string | null): string {
         </div>
       </div>
 
-      <!-- Timeline placeholder (Task 3) -->
+      <!-- Timeline -->
       <div class="section">
         <h2 class="section-title">Daily Timeline</h2>
-        <div class="timeline-placeholder" data-testid="schedule-timeline">
-          <!-- ScheduleTimeline component will go here in Task 3 -->
-          <div class="timeline-placeholder-inner">
-            Timeline loading...
-          </div>
-        </div>
+        <ScheduleTimeline
+          :schedules="schedules"
+          :dashboards="compatibleDashboards"
+          :default-dashboard-id="device?.activeDashboardId ?? null"
+          data-testid="schedule-timeline"
+          @create="handleTimelineCreate"
+          @edit="handleTimelineEdit"
+        />
       </div>
 
       <!-- Schedule summary table -->
@@ -339,20 +352,6 @@ function formatTime(time: string | null): string {
   max-height: 240px;
   object-fit: contain;
   display: block;
-}
-
-.timeline-placeholder {
-  border: 2px dashed #d0d0d0;
-  border-radius: 8px;
-  min-height: 80px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.timeline-placeholder-inner {
-  color: #999;
-  font-size: 0.9rem;
 }
 
 .btn-sm {
