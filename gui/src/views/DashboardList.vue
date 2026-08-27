@@ -35,9 +35,14 @@ function previewUrl(id: number): string {
   return `/api/dashboards/${id}/preview.png${bust ? '?t=' + encodeURIComponent(bust) : ''}`;
 }
 
+const previewHidden = ref<Record<number, boolean>>({});
+
 function onPreviewError(event: Event) {
   const img = event.target as HTMLImageElement;
-  img.style.display = 'none';
+  const idMatch = img.src.match(/\/api\/dashboards\/(\d+)\/preview\.png/);
+  if (idMatch) {
+    previewHidden.value[Number(idMatch[1])] = true;
+  }
 }
 
 async function handleRefresh(dashboard: Dashboard) {
@@ -45,7 +50,9 @@ async function handleRefresh(dashboard: Dashboard) {
   error.value = '';
   try {
     const result = await refreshDashboard(dashboard.id);
-    previewCacheBust.value[dashboard.id] = result.renderedAt;
+    previewCacheBust.value = { ...previewCacheBust.value, [dashboard.id]: result.renderedAt };
+    // Show the image again in case it was hidden from a previous error
+    delete previewHidden.value[dashboard.id];
   } catch {
     error.value = `Failed to refresh dashboard "${dashboard.name}"`;
   } finally {
@@ -79,12 +86,15 @@ onMounted(fetchDashboards);
       >
         <div class="card-preview">
           <img
+            v-if="!previewHidden[dashboard.id]"
             :src="previewUrl(dashboard.id)"
             :alt="`Preview of ${dashboard.name}`"
+            :key="previewCacheBust[dashboard.id] || 'initial'"
             class="preview-img"
             loading="lazy"
             @error="onPreviewError"
           />
+          <span v-else class="meta-muted">No preview available</span>
         </div>
 
         <div class="card-header">
