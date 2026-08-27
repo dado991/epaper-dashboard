@@ -10,7 +10,15 @@ import {
   regenerateApiKey,
   updateDevice,
 } from './service.js';
-import { assignDashboardToDevice } from '../scheduler/scheduleResolution.js';
+import {
+  assignDashboardToDevice,
+  createScheduleEntry,
+  deleteScheduleEntry,
+  isValid15MinTime,
+  listSchedules,
+  ScheduleOverlapError,
+  updateScheduleEntry,
+} from '../scheduler/scheduleResolution.js';
 
 const ORIENTATIONS = new Set(['landscape', 'portrait']);
 const COLOR_MODES = new Set(['monochrome', 'color']);
@@ -171,8 +179,8 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
     },
   );
 
-  // Assign a dashboard to a device (Requirement 7.1).
-  // Creates/updates a single always-active Schedule row and sets activeDashboardId.
+  // Assign a dashboard to a device as the default (Requirement 7.1).
+  // Only sets activeDashboardId — schedule entries are managed separately.
   app.post<{ Params: IdParams; Body: { dashboardId?: unknown } }>(
     '/api/devices/:id/assign-dashboard',
     async (request, reply) => {
@@ -215,6 +223,272 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
       await assignDashboardToDevice(db, id, dashboardId);
 
       return { success: true, deviceId: id, dashboardId };
+    },
+  );
+
+  // ─── Default dashboard management ───────────────────────────────────────
+
+  // Set or clear the default dashboard for a device.
+  // Body: { dashboardId: number } to set, { dashboardId: null } to clear.
+  app.put<{ Params: IdParams; Body: { dashboardId?: unknown } }>(
+    '/api/devices/:id/default-dashboard',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(400).send({ error: 'Invalid device id' });
+      }
+
+      const device = await getDevice(db, id);
+      if (!device) {
+        return reply.code(404).send({ error: 'Device not found' });
+      }
+
+      const { dashboardId } = request.body ?? {};
+
+      // Allow null to clear the default dashboard
+      if (dashboardId === null) {
+        await db
+          .update(schema.devices)
+          .set({ activeDashboardId: null })
+          .where(eq(schema.devices.id, id));
+        return { success: true, deviceId: id, dashboardId: null };
+      }
+
+      if (typeof dashboardId !== 'number' || !Number.isInteger(dashboardId) || dashboardId <= 0) {
+        return reply.code(400).send({ error: 'dashboardId must be a positive integer or null' });
+      }
+
+      const dashboard = await db.query.dashboards.findFirst({
+        where: eq(schema.dashboards.id, dashboardId),
+      });
+      if (!dashboard) {
+        return reply.code(404).send({ error: 'Dashboard not found' });
+      }
+
+      // Check compatibility
+      if (
+        device.resolutionWidth !== dashboard.resolutionWidth ||
+        device.resolutionHeight !== dashboard.resolutionHeight ||
+        device.orientation !== dashboard.orientation ||
+        device.colorMode !== dashboard.colorMode
+      ) {
+        return reply.code(400).send({
+          error: 'Dashboard is not compatible with this device (resolution, orientation, or colorMode mismatch)',
+        });
+      }
+
+      await assignDashboardToDevice(db, id, dashboardId);
+
+      return { success: true, deviceId: id, dashboardId };
+    },
+  );
+
+  // ─── Schedule entry CRUD ────────────────────────────────────────────────
+
+  // List all schedule entries for a device, ordered by startTime.
+  app.get<{ Params: IdParams }>(
+    '/api/devices/:id/schedules',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(400).send({ error: 'Invalid device id' });
+      }
+
+      const device = await getDevice(db, id);
+      if (!device) {
+        return reply.code(404).send({ error: 'Device not found' });
+      }
+
+      return listSchedules(db, id);
+    },
+  );
+
+  // Create a schedule entry for a device.
+  app.post<{
+    Params: IdParams;
+    Body: { dashboardId?: unknown; startTime?: unknown; endTime?: unknown };
+  }>(
+    '/api/devices/:id/schedules',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(400).send({ error: 'Invalid device id' });
+      }
+
+      const device = await getDevice(db, id);
+      if (!device) {
+        return reply.code(404).send({ error: 'Device not found' });
+      }
+
+      const { dashboardId, startTime, endTime } = request.body ?? {};
+
+      // Validate dashboardId
+      if (typeof dashboardId !== 'number' || !Number.isInteger(dashboardId) || dashboardId <= 0) {
+        return reply.code(400).send({ error: 'dashboardId must be a positive integer' });
+      }
+
+      // Validate times
+      if (typeof startTime !== 'string' || !isValid15MinTime(startTime)) {
+        return reply.code(400).send({ error: 'startTime must be a valid HH:MM time on a 15-minute boundary' });
+      }
+      if (typeof endTime !== 'string' || !isValid15MinTime(endTime)) {
+        return reply.code(400).send({ error: 'endTime must be a valid HH:MM time on a 15-minute boundary' });
+      }
+      if (startTime >= endTime) {
+        return reply.code(400).send({ error: 'startTime must be before endTime' });
+      }
+
+      // Verify dashboard exists and is compatible
+      const dashboard = await db.query.dashboards.findFirst({
+        where: eq(schema.dashboards.id, dashboardId),
+      });
+      if (!dashboard) {
+        return reply.code(404).send({ error: 'Dashboard not found' });
+      }
+      if (
+        device.resolutionWidth !== dashboard.resolutionWidth ||
+        device.resolutionHeight !== dashboard.resolutionHeight ||
+        device.orientation !== dashboard.orientation ||
+        device.colorMode !== dashboard.colorMode
+      ) {
+        return reply.code(400).send({
+          error: 'Dashboard is not compatible with this device (resolution, orientation, or colorMode mismatch)',
+        });
+      }
+
+      try {
+        const entry = await createScheduleEntry(db, id, dashboardId, startTime, endTime);
+        return reply.code(201).send(entry);
+      } catch (err) {
+        if (err instanceof ScheduleOverlapError) {
+          return reply.code(409).send({ error: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  // Update a schedule entry.
+  app.patch<{
+    Params: { id?: string; scheduleId?: string };
+    Body: { dashboardId?: unknown; startTime?: unknown; endTime?: unknown };
+  }>(
+    '/api/devices/:id/schedules/:scheduleId',
+    async (request, reply) => {
+      const deviceId = Number(request.params.id);
+      const scheduleId = Number(request.params.scheduleId);
+      if (!Number.isInteger(deviceId) || deviceId <= 0) {
+        return reply.code(400).send({ error: 'Invalid device id' });
+      }
+      if (!Number.isInteger(scheduleId) || scheduleId <= 0) {
+        return reply.code(400).send({ error: 'Invalid schedule id' });
+      }
+
+      const device = await getDevice(db, deviceId);
+      if (!device) {
+        return reply.code(404).send({ error: 'Device not found' });
+      }
+
+      // Verify the schedule entry exists and belongs to this device
+      const existing = await db.query.schedules.findFirst({
+        where: eq(schema.schedules.id, scheduleId),
+      });
+      if (!existing || existing.deviceId !== deviceId) {
+        return reply.code(404).send({ error: 'Schedule entry not found' });
+      }
+
+      const { dashboardId, startTime, endTime } = request.body ?? {};
+      const updates: { dashboardId?: number; startTime?: string; endTime?: string } = {};
+
+      // Validate optional fields
+      if (dashboardId !== undefined) {
+        if (typeof dashboardId !== 'number' || !Number.isInteger(dashboardId) || dashboardId <= 0) {
+          return reply.code(400).send({ error: 'dashboardId must be a positive integer' });
+        }
+        // Verify dashboard exists and is compatible
+        const dashboard = await db.query.dashboards.findFirst({
+          where: eq(schema.dashboards.id, dashboardId),
+        });
+        if (!dashboard) {
+          return reply.code(404).send({ error: 'Dashboard not found' });
+        }
+        if (
+          device.resolutionWidth !== dashboard.resolutionWidth ||
+          device.resolutionHeight !== dashboard.resolutionHeight ||
+          device.orientation !== dashboard.orientation ||
+          device.colorMode !== dashboard.colorMode
+        ) {
+          return reply.code(400).send({
+            error: 'Dashboard is not compatible with this device (resolution, orientation, or colorMode mismatch)',
+          });
+        }
+        updates.dashboardId = dashboardId;
+      }
+
+      if (startTime !== undefined) {
+        if (typeof startTime !== 'string' || !isValid15MinTime(startTime)) {
+          return reply.code(400).send({ error: 'startTime must be a valid HH:MM time on a 15-minute boundary' });
+        }
+        updates.startTime = startTime;
+      }
+
+      if (endTime !== undefined) {
+        if (typeof endTime !== 'string' || !isValid15MinTime(endTime)) {
+          return reply.code(400).send({ error: 'endTime must be a valid HH:MM time on a 15-minute boundary' });
+        }
+        updates.endTime = endTime;
+      }
+
+      // Validate startTime < endTime when both are provided or one is changing
+      const finalStart = updates.startTime ?? existing.startTime!;
+      const finalEnd = updates.endTime ?? existing.endTime!;
+      if (finalStart >= finalEnd) {
+        return reply.code(400).send({ error: 'startTime must be before endTime' });
+      }
+
+      try {
+        const updated = await updateScheduleEntry(db, scheduleId, updates);
+        if (!updated) {
+          return reply.code(404).send({ error: 'Schedule entry not found' });
+        }
+        return updated;
+      } catch (err) {
+        if (err instanceof ScheduleOverlapError) {
+          return reply.code(409).send({ error: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  // Delete a schedule entry.
+  app.delete<{ Params: { id?: string; scheduleId?: string } }>(
+    '/api/devices/:id/schedules/:scheduleId',
+    async (request, reply) => {
+      const deviceId = Number(request.params.id);
+      const scheduleId = Number(request.params.scheduleId);
+      if (!Number.isInteger(deviceId) || deviceId <= 0) {
+        return reply.code(400).send({ error: 'Invalid device id' });
+      }
+      if (!Number.isInteger(scheduleId) || scheduleId <= 0) {
+        return reply.code(400).send({ error: 'Invalid schedule id' });
+      }
+
+      const device = await getDevice(db, deviceId);
+      if (!device) {
+        return reply.code(404).send({ error: 'Device not found' });
+      }
+
+      // Verify the schedule entry belongs to this device
+      const existing = await db.query.schedules.findFirst({
+        where: eq(schema.schedules.id, scheduleId),
+      });
+      if (!existing || existing.deviceId !== deviceId) {
+        return reply.code(404).send({ error: 'Schedule entry not found' });
+      }
+
+      await deleteScheduleEntry(db, scheduleId);
+      return reply.code(204).send();
     },
   );
 }
