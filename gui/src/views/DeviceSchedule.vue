@@ -238,6 +238,22 @@ function handlePopoverClose() {
   showPopover.value = false;
 }
 
+async function handleTimelineUpdate(scheduleId: number, startTime: string, endTime: string) {
+  try {
+    await updateDeviceSchedule(deviceId, scheduleId, { startTime, endTime });
+    await refreshSchedules();
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      error.value = body?.error ?? 'Failed to update schedule entry';
+    } else {
+      error.value = 'An unexpected error occurred';
+    }
+    // Refresh to revert the visual state on error
+    await refreshSchedules();
+  }
+}
+
 function formatTime(time: string | null): string {
   return time ?? '--:--';
 }
@@ -319,6 +335,7 @@ function formatTime(time: string | null): string {
           data-testid="schedule-timeline"
           @create="handleTimelineCreate"
           @edit="handleTimelineEdit"
+          @update="handleTimelineUpdate"
         />
       </div>
 
