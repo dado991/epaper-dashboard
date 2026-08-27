@@ -29,6 +29,11 @@ const router = createRouter({
       component: () => import('./views/DeviceEdit.vue'),
     },
     {
+      path: '/devices/:id/schedule',
+      name: 'device-schedule',
+      component: () => import('./views/DeviceSchedule.vue'),
+    },
+    {
       path: '/widgets',
       name: 'widgets',
       component: () => import('./views/WidgetList.vue'),
