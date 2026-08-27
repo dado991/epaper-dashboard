@@ -160,6 +160,11 @@ export function _clearRegenerateInFlight(): void {
   regenerateInFlight.clear();
 }
 
+/** Exposed for testing: returns the in-flight promise for a given widgetId, or undefined. */
+export function _getRegenerateInFlight(widgetId: number): Promise<void> | undefined {
+  return regenerateInFlight.get(widgetId);
+}
+
 /**
  * Regenerates a widget's persisted preview (Requirement 4.2, 4.3).
  *

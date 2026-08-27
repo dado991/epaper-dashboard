@@ -21,6 +21,7 @@ import {
   generateWidgetPreview,
   _clearRegenerateInFlight,
   _clearGeneratePreviewInFlight,
+  _getRegenerateInFlight,
   type WidgetPreviewRendererOptions,
 } from './service.js';
 
@@ -313,8 +314,10 @@ describe('Widget preview pipeline', () => {
         sourceUrl: 'http://example.com/image.png',
       }, options);
 
-      // Wait for the full pipeline to complete
-      await new Promise((r) => setTimeout(r, 200));
+      // Wait for the full pipeline to complete by awaiting the in-flight promise
+      const inFlightPromise = _getRegenerateInFlight(widget.id);
+      expect(inFlightPromise).toBeDefined();
+      await inFlightPromise;
 
       // Verify ordering: download fully completes before render starts
       const downloadEndIdx = callOrder.indexOf('download-end');
