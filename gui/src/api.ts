@@ -127,7 +127,28 @@ export function assignDashboardToDevice(deviceId: number, dashboardId: number) {
 }
 
 export function getImageBaseUrl() {
-  return request<{ imageBaseUrl: string }>('GET', '/api/image-url-base');
+  return request<{ imageBaseUrl: string; imagePort: number }>('GET', '/api/image-url-base');
+}
+
+/**
+ * Returns a usable image base URL. If the backend's configured IMAGE_BASE_URL
+ * still points at localhost (the default when the env var isn't set), we
+ * substitute the hostname the browser is actually using so the displayed URL
+ * is reachable from LAN devices.
+ */
+export async function resolveImageBaseUrl(): Promise<string> {
+  const { imageBaseUrl, imagePort } = await getImageBaseUrl();
+
+  try {
+    const parsed = new URL(imageBaseUrl);
+    if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+      return `${parsed.protocol}//${window.location.hostname}:${imagePort}`;
+    }
+  } catch {
+    // URL parsing failed — fall through to raw value
+  }
+
+  return imageBaseUrl;
 }
 
 // --- Widgets ---

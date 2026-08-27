@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { createDevice, getImageBaseUrl, ApiError } from '../api';
+import { createDevice, resolveImageBaseUrl, ApiError } from '../api';
 
 const router = useRouter();
 
@@ -38,7 +38,7 @@ async function handleSubmit() {
 
     // Build the pre-compiled image URL for the device
     try {
-      const { imageBaseUrl } = await getImageBaseUrl();
+      const imageBaseUrl = await resolveImageBaseUrl();
       imageUrl.value = `${imageBaseUrl}/image?api_key=${encodeURIComponent(result.apiKey)}`;
     } catch {
       // Fallback: construct with relative hint

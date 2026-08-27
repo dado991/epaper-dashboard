@@ -49,6 +49,7 @@ async function main(): Promise<void> {
     renderQueue,
     internalRenderBaseUrl,
     imageBaseUrl: config.imageBaseUrl,
+    imagePort: config.imagePort,
     loggerInstance: adminLogger,
     disableAuth: config.disableAuth,
   });

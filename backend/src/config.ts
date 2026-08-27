@@ -30,8 +30,8 @@ export interface AppConfig {
   /**
    * Public base URL that devices use to reach the image-serving endpoint.
    * Shown in the admin GUI so admins can copy a ready-to-use URL.
-   * Example: 'http://192.168.1.50:8081'
-   * Defaults to 'http://localhost:<imagePort>'.
+   * Example: 'http://192.168.1.50'
+   * Defaults to 'http://localhost'. The image port is appended automatically.
    */
   imageBaseUrl: string;
   /**
@@ -92,7 +92,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     sessionSecret:
       env.SESSION_SECRET ?? 'dev-only-insecure-session-secret-change-me-32chars',
     immichCacheDir: env.IMMICH_CACHE_DIR ?? './data/immich-cache',
-    imageBaseUrl: env.IMAGE_BASE_URL ?? `http://localhost:${imagePort}`,
+    imageBaseUrl: env.IMAGE_BASE_URL || `http://localhost`,
     widgetFetchTimeoutMs: parseMs(env.WIDGET_FETCH_TIMEOUT_MS, 120_000),
     logLevel: parseLogLevel(env.LOG_LEVEL),
     disableAuth: env.DISABLE_AUTH === 'true' || env.DISABLE_AUTH === '1',

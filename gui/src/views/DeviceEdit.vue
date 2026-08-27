@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getDevice, updateDevice, regenerateApiKey, listDashboards, assignDashboardToDevice, getImageBaseUrl, ApiError, type Dashboard } from '../api';
+import { getDevice, updateDevice, regenerateApiKey, listDashboards, assignDashboardToDevice, resolveImageBaseUrl, ApiError, type Dashboard } from '../api';
 
 const route = useRoute();
 const router = useRouter();
@@ -82,7 +82,7 @@ async function handleRegenerateKey() {
 
     // Build the pre-compiled image URL for the device
     try {
-      const { imageBaseUrl } = await getImageBaseUrl();
+      const imageBaseUrl = await resolveImageBaseUrl();
       imageUrl.value = `${imageBaseUrl}/image?api_key=${encodeURIComponent(result.apiKey)}`;
     } catch {
       imageUrl.value = `/image?api_key=${encodeURIComponent(result.apiKey)}`;
@@ -161,34 +161,6 @@ function fallbackCopy(text: string) {
     <div v-if="loading">Loading...</div>
 
     <template v-else>
-      <!-- Regenerated key display -->
-      <div v-if="newApiKey" class="api-key-box" data-testid="regenerated-key-display">
-        <h2 style="color: #c0392b; margin-bottom: 0.5rem">New API Key</h2>
-        <p style="margin-bottom: 0.75rem; font-size: 0.9rem">
-          Copy this key now. It will <strong>not be shown again</strong>.
-        </p>
-        <div class="key-row">
-          <code data-testid="regenerated-key-value">{{ newApiKey }}</code>
-          <button class="btn" @click="copyKey">
-            {{ copied ? 'Copied!' : 'Copy' }}
-          </button>
-        </div>
-
-        <!-- Pre-compiled image URL -->
-        <div v-if="imageUrl" style="margin-top: 1.25rem" data-testid="image-url-display">
-          <h3 style="margin-bottom: 0.5rem">Device Image URL</h3>
-          <p style="margin-bottom: 0.5rem; font-size: 0.9rem">
-            Use this URL on the device to fetch its rendered dashboard image:
-          </p>
-          <div class="key-row">
-            <code data-testid="image-url-value" style="word-break: break-all">{{ imageUrl }}</code>
-            <button class="btn" @click="copyUrl" data-testid="copy-url-btn">
-              {{ urlCopied ? 'Copied!' : 'Copy' }}
-            </button>
-          </div>
-        </div>
-      </div>
-
       <form @submit.prevent="handleSubmit">
         <div v-if="error" class="error-msg">{{ error }}</div>
 
@@ -253,6 +225,34 @@ function fallbackCopy(text: string) {
         <button class="btn btn-danger" @click="handleRegenerateKey" data-testid="regenerate-key-btn">
           Regenerate API Key
         </button>
+
+        <!-- Regenerated key display -->
+        <div v-if="newApiKey" class="api-key-box" data-testid="regenerated-key-display">
+          <h3 style="color: #c0392b; margin-bottom: 0.5rem">New API Key</h3>
+          <p style="margin-bottom: 0.75rem; font-size: 0.9rem">
+            Copy this key now. It will <strong>not be shown again</strong>.
+          </p>
+          <div class="key-row">
+            <code data-testid="regenerated-key-value">{{ newApiKey }}</code>
+            <button class="btn" @click="copyKey">
+              {{ copied ? 'Copied!' : 'Copy' }}
+            </button>
+          </div>
+
+          <!-- Pre-compiled image URL -->
+          <div v-if="imageUrl" style="margin-top: 1.25rem" data-testid="image-url-display">
+            <h3 style="margin-bottom: 0.5rem">Device Image URL</h3>
+            <p style="margin-bottom: 0.5rem; font-size: 0.9rem">
+              Use this URL on the device to fetch its rendered dashboard image:
+            </p>
+            <div class="key-row">
+              <code data-testid="image-url-value" style="word-break: break-all">{{ imageUrl }}</code>
+              <button class="btn" @click="copyUrl" data-testid="copy-url-btn">
+                {{ urlCopied ? 'Copied!' : 'Copy' }}
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <hr style="margin: 1.5rem 0" />

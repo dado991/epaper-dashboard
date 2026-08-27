@@ -80,6 +80,12 @@ export interface BuildAppOptions {
    */
   imageBaseUrl?: string;
   /**
+   * The port number the image-serving listener runs on. Exposed via
+   * `GET /api/image-url-base` so the frontend can construct a fallback URL
+   * when IMAGE_BASE_URL is not explicitly configured.
+   */
+  imagePort?: number;
+  /**
    * When true, skip session authentication on the admin listener.
    * Useful for local development/debugging. NEVER enable in production.
    */
@@ -148,7 +154,12 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     // Expose the configured image base URL so the frontend can show a
     // ready-to-use device image URL (pre-compiled with the API key).
     app.get('/api/image-url-base', async () => {
-      return { imageBaseUrl: options.imageBaseUrl ?? 'http://localhost:8081' };
+      const base = options.imageBaseUrl ?? 'http://localhost';
+      const port = options.imagePort ?? 8081;
+      return {
+        imageBaseUrl: `${base}:${port}`,
+        imagePort: port,
+      };
     });
 
     // Preview endpoint for dashboards: triggers a render and returns the image.

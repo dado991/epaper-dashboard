@@ -26,6 +26,10 @@ services:
       # Set to "true" to disable admin authentication (useful for debugging).
       # NEVER enable in production.
       DISABLE_AUTH: ${DISABLE_AUTH:-false}
+      # Public base URL that devices use to reach the image-serving endpoint.
+      # Set this in your .env to your LAN IP (e.g. http://192.168.1.50:8081)
+      # so the admin GUI displays a correct, ready-to-use image URL.
+      IMAGE_BASE_URL: ${IMAGE_BASE_URL:-}
     ports:
       # Admin/API + GUI — safe to route through your existing reverse proxy.
       - '${ADMIN_HOST_PORT:-8080}:8080'
