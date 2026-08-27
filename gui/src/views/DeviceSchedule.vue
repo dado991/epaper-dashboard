@@ -275,56 +275,6 @@ function formatTime(time: string | null): string {
     <template v-else>
       <div v-if="error" class="error-msg">{{ error }}</div>
 
-      <!-- Usage guide -->
-      <div class="guide-box">
-        <strong>How scheduling works</strong>
-        <p>
-          Dashboards are displayed on this device based on the schedule below.
-          Each time block assigns a specific dashboard to a time range during the day.
-          Time slots without a scheduled dashboard will show the <em>default dashboard</em>.
-        </p>
-        <p>Click on the timeline to add a new schedule entry, or use the table below to manage existing entries.</p>
-      </div>
-
-      <!-- Default dashboard selector -->
-      <div class="section">
-        <h2 class="section-title">Default Dashboard</h2>
-        <p class="section-help">
-          The fallback dashboard shown when no schedule entry covers the current time.
-        </p>
-        <div v-if="defaultSaveError" class="error-msg">{{ defaultSaveError }}</div>
-        <div v-if="defaultSaveSuccess" class="success-msg">Default dashboard saved.</div>
-        <div v-if="compatibleDashboards.length === 0" class="meta-muted">
-          No compatible dashboards found. Create a dashboard with matching resolution, orientation, and color mode.
-        </div>
-        <div v-else class="default-row">
-          <select v-model="selectedDefaultId" data-testid="default-dashboard-select">
-            <option value="" disabled>Select a dashboard...</option>
-            <option v-for="d in compatibleDashboards" :key="d.id" :value="d.id">
-              {{ d.name }} ({{ d.layoutTemplate }})
-            </option>
-          </select>
-          <button
-            type="button"
-            class="btn"
-            :disabled="savingDefault || selectedDefaultId === '' || selectedDefaultId === device?.activeDashboardId"
-            @click="handleSaveDefault"
-            data-testid="save-default-btn"
-          >
-            {{ savingDefault ? 'Saving...' : 'Save' }}
-          </button>
-        </div>
-        <!-- Preview of selected default dashboard -->
-        <div v-if="selectedDefaultId" class="dashboard-preview">
-          <img
-            :src="`/api/dashboards/${selectedDefaultId}/preview.png`"
-            alt="Default dashboard preview"
-            class="preview-img"
-            @error="($event.target as HTMLImageElement).style.display = 'none'"
-          />
-        </div>
-      </div>
-
       <!-- Timeline -->
       <div class="section">
         <h2 class="section-title">Daily Timeline</h2>
@@ -383,6 +333,56 @@ function formatTime(time: string | null): string {
         <p v-else class="meta-muted">
           No schedule entries yet. Use the timeline above to add time-based dashboard assignments.
         </p>
+      </div>
+
+      <!-- Default dashboard selector -->
+      <div class="section">
+        <h2 class="section-title">Default Dashboard</h2>
+        <p class="section-help">
+          The fallback dashboard shown when no schedule entry covers the current time.
+        </p>
+        <div v-if="defaultSaveError" class="error-msg">{{ defaultSaveError }}</div>
+        <div v-if="defaultSaveSuccess" class="success-msg">Default dashboard saved.</div>
+        <div v-if="compatibleDashboards.length === 0" class="meta-muted">
+          No compatible dashboards found. Create a dashboard with matching resolution, orientation, and color mode.
+        </div>
+        <div v-else class="default-row">
+          <select v-model="selectedDefaultId" data-testid="default-dashboard-select">
+            <option value="" disabled>Select a dashboard...</option>
+            <option v-for="d in compatibleDashboards" :key="d.id" :value="d.id">
+              {{ d.name }} ({{ d.layoutTemplate }})
+            </option>
+          </select>
+          <button
+            type="button"
+            class="btn"
+            :disabled="savingDefault || selectedDefaultId === '' || selectedDefaultId === device?.activeDashboardId"
+            @click="handleSaveDefault"
+            data-testid="save-default-btn"
+          >
+            {{ savingDefault ? 'Saving...' : 'Save' }}
+          </button>
+        </div>
+        <!-- Preview of selected default dashboard -->
+        <div v-if="selectedDefaultId" class="dashboard-preview">
+          <img
+            :src="`/api/dashboards/${selectedDefaultId}/preview.png`"
+            alt="Default dashboard preview"
+            class="preview-img"
+            @error="($event.target as HTMLImageElement).style.display = 'none'"
+          />
+        </div>
+      </div>
+
+      <!-- Usage guide -->
+      <div class="guide-box">
+        <strong>How scheduling works</strong>
+        <p>
+          Dashboards are displayed on this device based on the schedule above.
+          Each time block assigns a specific dashboard to a time range during the day.
+          Time slots without a scheduled dashboard will show the <em>default dashboard</em>.
+        </p>
+        <p>Click on the timeline to add a new schedule entry, or use the table to manage existing entries.</p>
       </div>
 
       <!-- Schedule block popover -->

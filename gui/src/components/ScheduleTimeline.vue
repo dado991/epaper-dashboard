@@ -173,18 +173,35 @@ const isDragging = ref(false);
 const EDGE_HIT_SIZE = 10;
 
 /**
+ * Threshold below which a block is considered "narrow" and gets extended
+ * resize handles that protrude beyond the block edges for easier grabbing.
+ */
+const NARROW_BLOCK_THRESHOLD = 30;
+
+/**
  * Given a pointer X relative to a block, determine the drag operation.
  * Left edge: resize-left, right edge: resize-right, middle: move.
+ *
+ * For narrow blocks (≤ NARROW_BLOCK_THRESHOLD px), the left/right thirds
+ * of the block are resize zones so users can still grab edges to resize.
  */
 function detectDragOperation(event: PointerEvent, blockEl: HTMLElement): DragOperation {
   const rect = blockEl.getBoundingClientRect();
   const relX = event.clientX - rect.left;
   const blockWidth = rect.width;
 
-  if (relX <= EDGE_HIT_SIZE && blockWidth > EDGE_HIT_SIZE * 2) {
+  if (blockWidth <= NARROW_BLOCK_THRESHOLD) {
+    // For narrow blocks, split into thirds: left = resize-left, right = resize-right, center = move
+    const third = blockWidth / 3;
+    if (relX <= third) return 'resize-left';
+    if (relX >= blockWidth - third) return 'resize-right';
+    return 'move';
+  }
+
+  if (relX <= EDGE_HIT_SIZE) {
     return 'resize-left';
   }
-  if (relX >= blockWidth - EDGE_HIT_SIZE && blockWidth > EDGE_HIT_SIZE * 2) {
+  if (relX >= blockWidth - EDGE_HIT_SIZE) {
     return 'resize-right';
   }
   return 'move';
@@ -484,6 +501,11 @@ function isBlockWide(block: PositionedBlock): boolean {
   return (block.endCell - block.startCell) >= 4;
 }
 
+/** A block is narrow when it spans fewer than 3 cells (< 45 min). */
+function isBlockNarrow(block: PositionedBlock): boolean {
+  return (block.endCell - block.startCell) <= 2;
+}
+
 function blockTimeLabel(block: PositionedBlock): string {
   return `${cellToTime(block.startCell)} – ${cellToTime(block.endCell)}`;
 }
@@ -564,6 +586,7 @@ function blockCursorClass(block: PositionedBlock): string {
             :class="[
               blockCursorClass(block),
               { 'is-dragging': drag && drag.blockId === block.id && isDragging },
+              { 'is-narrow': isBlockNarrow(block) },
             ]"
             :style="{
               left: block.left,
@@ -632,12 +655,11 @@ function blockCursorClass(block: PositionedBlock): string {
 /* ─── Scroll wrapper for narrow viewports ──────────────────────────────── */
 
 .timeline-scroll-wrapper {
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  overflow-x: hidden;
 }
 
 .timeline-inner {
-  min-width: 600px;
+  min-width: 0;
 }
 
 /* ─── Hour labels ──────────────────────────────────────────────────────── */
@@ -766,6 +788,32 @@ function blockCursorClass(block: PositionedBlock): string {
 
 .resize-handle:hover {
   background: rgba(255, 255, 255, 0.2);
+}
+
+/* Narrow blocks: extend handles outside the block edges so they're grabbable */
+.schedule-block.is-narrow {
+  overflow: visible;
+  cursor: col-resize;
+}
+
+.schedule-block.is-narrow .resize-handle {
+  width: 14px;
+}
+
+.schedule-block.is-narrow .resize-handle-left {
+  left: -6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.schedule-block.is-narrow .resize-handle-right {
+  right: -6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.schedule-block.is-narrow .resize-handle:hover {
+  background: rgba(0, 0, 0, 0.18);
 }
 
 /* ─── Block content ────────────────────────────────────────────────────── */
