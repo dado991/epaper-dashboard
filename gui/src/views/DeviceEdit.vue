@@ -224,6 +224,20 @@ function fallbackCopy(text: string) {
               @error="($event.target as HTMLImageElement).style.display = 'none'"
             />
           </div>
+          <!-- Link to schedule management -->
+          <div class="schedule-link">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              @click="router.push(`/devices/${deviceId}/schedule`)"
+              data-testid="manage-schedule-btn"
+            >
+              Manage Schedule &rarr;
+            </button>
+            <span class="schedule-link-help">
+              Set up time-based dashboard switching throughout the day
+            </span>
+          </div>
         </div>
 
         <!-- Hardware settings — collapsible, rarely changed -->
@@ -424,6 +438,20 @@ function fallbackCopy(text: string) {
   max-height: 240px;
   object-fit: contain;
   display: block;
+}
+
+.schedule-link {
+  margin-top: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid #f0f0f0;
+}
+
+.schedule-link-help {
+  font-size: 0.85rem;
+  color: #888;
 }
 
 .api-key-box {

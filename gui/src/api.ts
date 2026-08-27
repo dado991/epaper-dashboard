@@ -64,6 +64,18 @@ export function getMe() {
   return request<{ username: string }>('GET', '/api/me');
 }
 
+// --- Schedule ---
+export interface Schedule {
+  id: number;
+  deviceId: number;
+  dashboardId: number;
+  daysOfWeek: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  priority: number;
+  isActive: number;
+}
+
 // --- Devices ---
 export interface Device {
   id: number;
@@ -125,6 +137,37 @@ export function assignDashboardToDevice(deviceId: number, dashboardId: number) {
     `/api/devices/${deviceId}/assign-dashboard`,
     { dashboardId },
   );
+}
+
+export function setDefaultDashboard(deviceId: number, dashboardId: number | null) {
+  return request<{ success: boolean; deviceId: number; dashboardId: number | null }>(
+    'PUT',
+    `/api/devices/${deviceId}/default-dashboard`,
+    { dashboardId },
+  );
+}
+
+export function listDeviceSchedules(deviceId: number) {
+  return request<Schedule[]>('GET', `/api/devices/${deviceId}/schedules`);
+}
+
+export function createDeviceSchedule(
+  deviceId: number,
+  data: { dashboardId: number; startTime: string; endTime: string },
+) {
+  return request<Schedule>('POST', `/api/devices/${deviceId}/schedules`, data);
+}
+
+export function updateDeviceSchedule(
+  deviceId: number,
+  scheduleId: number,
+  data: { dashboardId?: number; startTime?: string; endTime?: string },
+) {
+  return request<Schedule>('PATCH', `/api/devices/${deviceId}/schedules/${scheduleId}`, data);
+}
+
+export function deleteDeviceSchedule(deviceId: number, scheduleId: number) {
+  return request<void>('DELETE', `/api/devices/${deviceId}/schedules/${scheduleId}`);
 }
 
 export function getImageBaseUrl() {

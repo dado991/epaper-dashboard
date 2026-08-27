@@ -1,0 +1,362 @@
+<script setup lang="ts">
+import { ref, computed, onMounted } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import {
+  getDevice,
+  listDashboards,
+  listDeviceSchedules,
+  setDefaultDashboard,
+  deleteDeviceSchedule,
+  ApiError,
+  type Device,
+  type Dashboard,
+  type Schedule,
+} from '../api';
+import { useConfirmDialog } from '../composables/useConfirmDialog';
+
+const route = useRoute();
+const router = useRouter();
+const { confirm: confirmDialog } = useConfirmDialog();
+
+const deviceId = Number(route.params.id);
+
+// State
+const device = ref<Device | null>(null);
+const compatibleDashboards = ref<Dashboard[]>([]);
+const schedules = ref<Schedule[]>([]);
+const loading = ref(true);
+const error = ref('');
+
+// Default dashboard
+const selectedDefaultId = ref<number | ''>('');
+const savingDefault = ref(false);
+const defaultSaveSuccess = ref(false);
+const defaultSaveError = ref('');
+
+// Dashboard name lookup
+const dashboardNameMap = computed(() => {
+  const map = new Map<number, string>();
+  for (const d of compatibleDashboards.value) {
+    map.set(d.id, d.name);
+  }
+  return map;
+});
+
+function dashboardName(id: number): string {
+  return dashboardNameMap.value.get(id) ?? `Dashboard #${id}`;
+}
+
+onMounted(async () => {
+  try {
+    const [dev, allDashboards, entries] = await Promise.all([
+      getDevice(deviceId),
+      listDashboards(),
+      listDeviceSchedules(deviceId),
+    ]);
+
+    device.value = dev;
+    schedules.value = entries;
+
+    compatibleDashboards.value = allDashboards.filter(
+      (d) =>
+        d.resolutionWidth === dev.resolutionWidth &&
+        d.resolutionHeight === dev.resolutionHeight &&
+        d.orientation === dev.orientation &&
+        d.colorMode === dev.colorMode,
+    );
+
+    if (dev.activeDashboardId) {
+      selectedDefaultId.value = dev.activeDashboardId;
+    }
+  } catch {
+    error.value = 'Failed to load device data';
+  } finally {
+    loading.value = false;
+  }
+});
+
+async function handleSaveDefault() {
+  defaultSaveError.value = '';
+  defaultSaveSuccess.value = false;
+  savingDefault.value = true;
+
+  try {
+    const dashId = selectedDefaultId.value === '' ? null : Number(selectedDefaultId.value);
+    await setDefaultDashboard(deviceId, dashId);
+    if (device.value) {
+      device.value = { ...device.value, activeDashboardId: dashId };
+    }
+    defaultSaveSuccess.value = true;
+    setTimeout(() => (defaultSaveSuccess.value = false), 3000);
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      defaultSaveError.value = body?.error ?? 'Failed to save default dashboard';
+    } else {
+      defaultSaveError.value = 'An unexpected error occurred';
+    }
+  } finally {
+    savingDefault.value = false;
+  }
+}
+
+async function handleDeleteSchedule(schedule: Schedule) {
+  const ok = await confirmDialog({
+    title: 'Delete Schedule Entry',
+    message: `Delete the schedule entry ${schedule.startTime} – ${schedule.endTime} (${dashboardName(schedule.dashboardId)})?`,
+    confirmLabel: 'Delete',
+    variant: 'danger',
+  });
+  if (!ok) return;
+
+  try {
+    await deleteDeviceSchedule(deviceId, schedule.id);
+    schedules.value = schedules.value.filter((s) => s.id !== schedule.id);
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      error.value = body?.error ?? 'Failed to delete schedule entry';
+    } else {
+      error.value = 'An unexpected error occurred';
+    }
+  }
+}
+
+async function refreshSchedules() {
+  try {
+    schedules.value = await listDeviceSchedules(deviceId);
+  } catch {
+    // Silent fail — user can reload
+  }
+}
+
+function formatTime(time: string | null): string {
+  return time ?? '--:--';
+}
+</script>
+
+<template>
+  <div class="container">
+    <div class="page-header">
+      <button class="btn btn-secondary" @click="router.push(`/devices/${deviceId}/edit`)">
+        &larr; Back to Device
+      </button>
+    </div>
+
+    <h1 v-if="device">Dashboard Schedule &mdash; {{ device.name }}</h1>
+    <h1 v-else>Dashboard Schedule</h1>
+
+    <div v-if="loading">Loading...</div>
+
+    <template v-else>
+      <div v-if="error" class="error-msg">{{ error }}</div>
+
+      <!-- Usage guide -->
+      <div class="guide-box">
+        <strong>How scheduling works</strong>
+        <p>
+          Dashboards are displayed on this device based on the schedule below.
+          Each time block assigns a specific dashboard to a time range during the day.
+          Time slots without a scheduled dashboard will show the <em>default dashboard</em>.
+        </p>
+        <p>Click on the timeline to add a new schedule entry, or use the table below to manage existing entries.</p>
+      </div>
+
+      <!-- Default dashboard selector -->
+      <div class="section">
+        <h2 class="section-title">Default Dashboard</h2>
+        <p class="section-help">
+          The fallback dashboard shown when no schedule entry covers the current time.
+        </p>
+        <div v-if="defaultSaveError" class="error-msg">{{ defaultSaveError }}</div>
+        <div v-if="defaultSaveSuccess" class="success-msg">Default dashboard saved.</div>
+        <div v-if="compatibleDashboards.length === 0" class="meta-muted">
+          No compatible dashboards found. Create a dashboard with matching resolution, orientation, and color mode.
+        </div>
+        <div v-else class="default-row">
+          <select v-model="selectedDefaultId" data-testid="default-dashboard-select">
+            <option value="" disabled>Select a dashboard...</option>
+            <option v-for="d in compatibleDashboards" :key="d.id" :value="d.id">
+              {{ d.name }} ({{ d.layoutTemplate }})
+            </option>
+          </select>
+          <button
+            type="button"
+            class="btn"
+            :disabled="savingDefault || selectedDefaultId === '' || selectedDefaultId === device?.activeDashboardId"
+            @click="handleSaveDefault"
+            data-testid="save-default-btn"
+          >
+            {{ savingDefault ? 'Saving...' : 'Save' }}
+          </button>
+        </div>
+        <!-- Preview of selected default dashboard -->
+        <div v-if="selectedDefaultId" class="dashboard-preview">
+          <img
+            :src="`/api/dashboards/${selectedDefaultId}/preview.png`"
+            alt="Default dashboard preview"
+            class="preview-img"
+            @error="($event.target as HTMLImageElement).style.display = 'none'"
+          />
+        </div>
+      </div>
+
+      <!-- Timeline placeholder (Task 3) -->
+      <div class="section">
+        <h2 class="section-title">Daily Timeline</h2>
+        <div class="timeline-placeholder" data-testid="schedule-timeline">
+          <!-- ScheduleTimeline component will go here in Task 3 -->
+          <div class="timeline-placeholder-inner">
+            Timeline loading...
+          </div>
+        </div>
+      </div>
+
+      <!-- Schedule summary table -->
+      <div class="section">
+        <h2 class="section-title">Schedule Entries</h2>
+        <table v-if="schedules.length > 0" data-testid="schedule-table">
+          <thead>
+            <tr>
+              <th>Start Time</th>
+              <th>End Time</th>
+              <th>Dashboard</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="entry in schedules" :key="entry.id" :data-testid="`schedule-row-${entry.id}`">
+              <td>{{ formatTime(entry.startTime) }}</td>
+              <td>{{ formatTime(entry.endTime) }}</td>
+              <td>{{ dashboardName(entry.dashboardId) }}</td>
+              <td class="actions">
+                <button
+                  class="btn btn-secondary btn-sm"
+                  @click="() => { /* Edit — wired in Task 4 */ }"
+                  data-testid="edit-schedule-btn"
+                >
+                  Edit
+                </button>
+                <button
+                  class="btn btn-danger btn-sm"
+                  @click="handleDeleteSchedule(entry)"
+                  data-testid="delete-schedule-btn"
+                >
+                  Delete
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-else class="meta-muted">
+          No schedule entries yet. Use the timeline above to add time-based dashboard assignments.
+        </p>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.page-header {
+  margin-bottom: 1rem;
+}
+
+.guide-box {
+  background: #f0f7ff;
+  border: 1px solid #c3dafe;
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1.5rem;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.guide-box strong {
+  display: block;
+  margin-bottom: 0.4rem;
+  font-size: 0.95rem;
+}
+
+.guide-box p {
+  margin: 0.3rem 0;
+  color: #333;
+}
+
+.section {
+  margin-bottom: 1.5rem;
+}
+
+.section-title {
+  font-size: 1.1rem;
+  margin-bottom: 0.25rem;
+}
+
+.section-help {
+  font-size: 0.9rem;
+  color: #666;
+  margin-bottom: 0.75rem;
+}
+
+.meta-muted {
+  color: #999;
+  font-size: 0.9rem;
+  font-style: italic;
+}
+
+.success-msg {
+  color: #27ae60;
+  margin-bottom: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.default-row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.default-row select {
+  flex: 1;
+  max-width: 400px;
+  padding: 0.5rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font-size: 1rem;
+}
+
+.dashboard-preview {
+  margin-top: 0.75rem;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #f5f5f5;
+  max-width: 480px;
+}
+
+.preview-img {
+  width: 100%;
+  height: auto;
+  max-height: 240px;
+  object-fit: contain;
+  display: block;
+}
+
+.timeline-placeholder {
+  border: 2px dashed #d0d0d0;
+  border-radius: 8px;
+  min-height: 80px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.timeline-placeholder-inner {
+  color: #999;
+  font-size: 0.9rem;
+}
+
+.btn-sm {
+  padding: 0.25rem 0.6rem;
+  font-size: 0.8rem;
+}
+</style>
