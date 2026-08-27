@@ -1,7 +1,7 @@
 /**
  * Dashboard render scheduler (Requirements 9.4, 9.5).
  *
- * Replaces the former WidgetScheduler. A periodic tick evaluates which
+ * A periodic tick evaluates which
  * dashboards are due for a re-render (based on `render_cache.generatedAt`
  * vs each dashboard's `refreshIntervalSeconds`) and calls
  * `DashboardRenderer.renderNow()` for each. Per-dashboard try/catch
@@ -88,7 +88,7 @@ export class DashboardScheduler {
     this.timer = setInterval(() => {
       void this.tick();
     }, this.intervalMs);
-    // Immediate first tick, same pattern as the old WidgetScheduler
+    // Immediate first tick
     void this.tick();
   }
 

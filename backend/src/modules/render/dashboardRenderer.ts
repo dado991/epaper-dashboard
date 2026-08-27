@@ -43,8 +43,7 @@ export interface DashboardRendererOptions {
  * Determines if a widget is due for a data fetch based on its `lastFetchedAt`
  * and `refreshIntervalSeconds`.
  *
- * Relocated/adapted from the former `widgetScheduler.ts#isWidgetDue` — the
- * logic is identical but lives here so the dashboard renderer is self-contained.
+ * Lives inside the dashboard renderer so it is self-contained.
  */
 export function isWidgetDue(
   lastFetchedAt: string | null,
@@ -81,7 +80,7 @@ export class DashboardRenderer {
   /**
    * In-flight guard: concurrent calls to `renderNow` for the same dashboardId
    * join the already-running promise instead of starting a second render
-   * (Requirement 8.3, replaces the old RenderQueue's queued-only coalescing).
+   * (Requirement 8.3).
    */
   private readonly inFlight = new Map<number, Promise<Buffer | null>>();
 
@@ -193,8 +192,7 @@ export class DashboardRenderer {
    *
    * On success: updates lastDataJson, lastFetchedAt, lastFetchStatus = 'ok'.
    * On failure: preserves lastDataJson, updates lastFetchedAt, sets
-   *             lastFetchStatus = 'error' (mirrors the old WidgetScheduler's
-   *             error-handling shape — Requirement 10.2).
+   *             lastFetchStatus = 'error' (Requirement 10.2).
    */
   private async fetchWidgetData(
     widget: typeof schema.widgets.$inferSelect,

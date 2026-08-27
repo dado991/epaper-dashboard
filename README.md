@@ -132,7 +132,7 @@ All configuration is via environment variables. Copy `.env.example` to `.env` an
 | `IMAGE_BASE_URL` | `http://localhost:<IMAGE_PORT>` | Public URL devices use to reach the image endpoint (shown in GUI) |
 | `DB_PATH` | `/data/db.sqlite` | Path to the SQLite database inside the container |
 | `SESSION_SECRET` | (insecure fallback) | **Required in production.** Random string (32+ chars) for session cookies |
-| `SCHEDULER_INTERVAL_MS` | `60000` | How often (ms) the scheduler checks widgets for data refresh |
+| `SCHEDULER_INTERVAL_MS` | `60000` | How often (ms) the dashboard scheduler checks for due re-renders |
 | `BROWSER_IDLE_TIMEOUT_MS` | `600000` | How long (ms) Chromium stays alive after the render queue empties |
 | `LOG_LEVEL` | `info` | Minimum log level: `error`, `warn`, `info`, or `debug` |
 | `DISABLE_AUTH` | `false` | Set to `true` to bypass admin auth (dev/debug only, never in production) |
@@ -354,9 +354,9 @@ After deploying a fresh stack (`docker compose up` on empty volumes), walk throu
 ### 8. Network isolation (render container)
 - [ ] `docker compose exec render node -e "fetch('https://example.com').catch(e => console.log('BLOCKED:', e.cause?.code))"` — should fail/timeout, confirming no internet access
 
-### 9. Data refresh (if external widgets configured)
-- [ ] Wait for the scheduler interval to elapse
-- [ ] Confirm widget data updates (check via the widget preview endpoint or re-fetch the dashboard image)
+### 9. Dashboard periodic refresh
+- [ ] Wait for the dashboard scheduler interval to elapse
+- [ ] Confirm the dashboard re-renders automatically (re-fetch the dashboard image and verify it has been updated)
 
 ## Disclaimer
 
