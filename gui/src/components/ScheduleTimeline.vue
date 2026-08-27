@@ -18,8 +18,8 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  create: [startTime: string, endTime: string];
-  edit: [scheduleId: number];
+  create: [startTime: string, endTime: string, event: MouseEvent];
+  edit: [scheduleId: number, event: MouseEvent];
 }>();
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -159,18 +159,19 @@ function handleTrackClick(event: MouseEvent) {
   // Empty cell — emit create
   const startTime = cellToTime(cellIndex);
   const endTime = cellToTime(cellIndex + 1);
-  emit('create', startTime, endTime);
+  emit('create', startTime, endTime, event);
 }
 
 function handleBlockClick(blockId: number, event: MouseEvent) {
   event.stopPropagation();
-  emit('edit', blockId);
+  emit('edit', blockId, event);
 }
 
 function handleBlockKeydown(blockId: number, event: KeyboardEvent) {
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault();
-    emit('edit', blockId);
+    // Use a synthetic position for keyboard-triggered edits
+    emit('edit', blockId, event as unknown as MouseEvent);
   }
 }
 

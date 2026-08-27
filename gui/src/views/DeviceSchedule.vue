@@ -6,6 +6,8 @@ import {
   listDashboards,
   listDeviceSchedules,
   setDefaultDashboard,
+  createDeviceSchedule,
+  updateDeviceSchedule,
   deleteDeviceSchedule,
   ApiError,
   type Device,
@@ -14,6 +16,7 @@ import {
 } from '../api';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import ScheduleTimeline from '../components/ScheduleTimeline.vue';
+import ScheduleBlockPopover from '../components/ScheduleBlockPopover.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -131,14 +134,108 @@ async function refreshSchedules() {
   }
 }
 
-function handleTimelineCreate(startTime: string, endTime: string) {
-  // Will be wired to the popover in Task 4
-  console.log('Create schedule:', startTime, endTime);
+// ─── Popover state ──────────────────────────────────────────────────────────
+
+const showPopover = ref(false);
+const popoverMode = ref<'create' | 'edit'>('create');
+const popoverStartTime = ref('00:00');
+const popoverEndTime = ref('00:15');
+const popoverPosition = ref({ top: 0, left: 0 });
+const editingSchedule = ref<Schedule | undefined>(undefined);
+
+function computePopoverPosition(event?: MouseEvent): { top: number; left: number } {
+  if (!event) {
+    // Center on screen as fallback
+    return { top: window.innerHeight / 3, left: window.innerWidth / 2 - 150 };
+  }
+  // Position near the click, adjusted to stay in viewport
+  let top = event.clientY + 8;
+  let left = event.clientX - 150;
+  // Keep within viewport
+  if (left < 16) left = 16;
+  if (left + 316 > window.innerWidth) left = window.innerWidth - 316;
+  if (top + 350 > window.innerHeight) top = event.clientY - 350;
+  if (top < 16) top = 16;
+  return { top, left };
 }
 
-function handleTimelineEdit(scheduleId: number) {
-  // Will be wired to the popover in Task 4
-  console.log('Edit schedule:', scheduleId);
+function handleTimelineCreate(startTime: string, endTime: string, event?: MouseEvent) {
+  popoverMode.value = 'create';
+  popoverStartTime.value = startTime;
+  popoverEndTime.value = endTime;
+  editingSchedule.value = undefined;
+  popoverPosition.value = computePopoverPosition(event);
+  showPopover.value = true;
+}
+
+function handleTimelineEdit(scheduleId: number, event?: MouseEvent) {
+  const entry = schedules.value.find((s) => s.id === scheduleId);
+  if (!entry) return;
+  popoverMode.value = 'edit';
+  popoverStartTime.value = entry.startTime ?? '00:00';
+  popoverEndTime.value = entry.endTime ?? '24:00';
+  editingSchedule.value = entry;
+  popoverPosition.value = computePopoverPosition(event);
+  showPopover.value = true;
+}
+
+function handleTableEdit(entry: Schedule) {
+  popoverMode.value = 'edit';
+  popoverStartTime.value = entry.startTime ?? '00:00';
+  popoverEndTime.value = entry.endTime ?? '24:00';
+  editingSchedule.value = entry;
+  // Position centered since there's no click event from the button
+  popoverPosition.value = { top: window.innerHeight / 3, left: window.innerWidth / 2 - 150 };
+  showPopover.value = true;
+}
+
+async function handlePopoverSave(data: { dashboardId: number; startTime: string; endTime: string }) {
+  try {
+    if (popoverMode.value === 'create') {
+      await createDeviceSchedule(deviceId, data);
+    } else if (editingSchedule.value) {
+      await updateDeviceSchedule(deviceId, editingSchedule.value.id, data);
+    }
+    showPopover.value = false;
+    await refreshSchedules();
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      error.value = body?.error ?? 'Failed to save schedule entry';
+    } else {
+      error.value = 'An unexpected error occurred';
+    }
+  }
+}
+
+async function handlePopoverDelete(scheduleId: number) {
+  const entry = schedules.value.find((s) => s.id === scheduleId);
+  if (!entry) return;
+
+  const ok = await confirmDialog({
+    title: 'Delete Schedule Entry',
+    message: `Delete the schedule entry ${entry.startTime} – ${entry.endTime} (${dashboardName(entry.dashboardId)})?`,
+    confirmLabel: 'Delete',
+    variant: 'danger',
+  });
+  if (!ok) return;
+
+  try {
+    await deleteDeviceSchedule(deviceId, scheduleId);
+    showPopover.value = false;
+    schedules.value = schedules.value.filter((s) => s.id !== scheduleId);
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      error.value = body?.error ?? 'Failed to delete schedule entry';
+    } else {
+      error.value = 'An unexpected error occurred';
+    }
+  }
+}
+
+function handlePopoverClose() {
+  showPopover.value = false;
 }
 
 function formatTime(time: string | null): string {
@@ -245,7 +342,7 @@ function formatTime(time: string | null): string {
               <td class="actions">
                 <button
                   class="btn btn-secondary btn-sm"
-                  @click="() => { /* Edit — wired in Task 4 */ }"
+                  @click="handleTableEdit(entry)"
                   data-testid="edit-schedule-btn"
                 >
                   Edit
@@ -265,6 +362,21 @@ function formatTime(time: string | null): string {
           No schedule entries yet. Use the timeline above to add time-based dashboard assignments.
         </p>
       </div>
+
+      <!-- Schedule block popover -->
+      <ScheduleBlockPopover
+        v-if="showPopover"
+        :mode="popoverMode"
+        :schedule-entry="editingSchedule"
+        :initial-start-time="popoverStartTime"
+        :initial-end-time="popoverEndTime"
+        :dashboards="compatibleDashboards"
+        :existing-schedules="schedules"
+        :position="popoverPosition"
+        @save="handlePopoverSave"
+        @delete="handlePopoverDelete"
+        @close="handlePopoverClose"
+      />
     </template>
   </div>
 </template>
