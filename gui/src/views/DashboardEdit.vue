@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import {
   getDashboard,
   updateDashboard,
@@ -18,6 +18,7 @@ import {
 } from '../api';
 
 const route = useRoute();
+const router = useRouter();
 const dashboardId = Number(route.params.id);
 
 const dashboard = ref<Dashboard | null>(null);
@@ -131,6 +132,7 @@ async function handleSaveDetails() {
       const dashWidgets = await getDashboardWidgets(dashboardId);
       rebuildSlots(layoutTemplate.value, dashWidgets);
     }
+    await router.push('/dashboards');
   } catch (err) {
     if (err instanceof ApiError) {
       const body = err.body as { error?: string };
@@ -295,9 +297,12 @@ onMounted(loadAll);
           </div>
         </div>
 
-        <button type="submit" class="btn" :disabled="saving" data-testid="dashboard-save">
-          {{ saving ? 'Saving...' : 'Save Properties' }}
-        </button>
+        <div class="actions" style="margin-top: 1rem">
+          <button type="submit" class="btn" :disabled="saving" data-testid="dashboard-save">
+            {{ saving ? 'Saving...' : 'Save Properties' }}
+          </button>
+          <button type="button" class="btn btn-secondary" @click="router.push('/dashboards')">Cancel</button>
+        </div>
       </form>
 
       <hr style="margin: 1.5rem 0" />
