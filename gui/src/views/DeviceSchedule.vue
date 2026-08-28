@@ -14,13 +14,11 @@ import {
   type Dashboard,
   type Schedule,
 } from '../api';
-import { useConfirmDialog } from '../composables/useConfirmDialog';
 import ScheduleTimeline from '../components/ScheduleTimeline.vue';
 import ScheduleBlockPopover from '../components/ScheduleBlockPopover.vue';
 
 const route = useRoute();
 const router = useRouter();
-const { confirm: confirmDialog } = useConfirmDialog();
 
 const deviceId = Number(route.params.id);
 
@@ -105,14 +103,6 @@ async function handleSaveDefault() {
 }
 
 async function handleDeleteSchedule(schedule: Schedule) {
-  const ok = await confirmDialog({
-    title: 'Delete Schedule Entry',
-    message: `Delete the schedule entry ${schedule.startTime} – ${schedule.endTime} (${dashboardName(schedule.dashboardId)})?`,
-    confirmLabel: 'Delete',
-    variant: 'danger',
-  });
-  if (!ok) return;
-
   try {
     await deleteDeviceSchedule(deviceId, schedule.id);
     schedules.value = schedules.value.filter((s) => s.id !== schedule.id);
@@ -209,17 +199,6 @@ async function handlePopoverSave(data: { dashboardId: number; startTime: string;
 }
 
 async function handlePopoverDelete(scheduleId: number) {
-  const entry = schedules.value.find((s) => s.id === scheduleId);
-  if (!entry) return;
-
-  const ok = await confirmDialog({
-    title: 'Delete Schedule Entry',
-    message: `Delete the schedule entry ${entry.startTime} – ${entry.endTime} (${dashboardName(entry.dashboardId)})?`,
-    confirmLabel: 'Delete',
-    variant: 'danger',
-  });
-  if (!ok) return;
-
   try {
     await deleteDeviceSchedule(deviceId, scheduleId);
     showPopover.value = false;
