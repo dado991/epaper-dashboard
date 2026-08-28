@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getDevice, updateDevice, regenerateApiKey, listDashboards, assignDashboardToDevice, resolveImageBaseUrl, ApiError, type Dashboard } from '../api';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
@@ -22,6 +22,7 @@ const newApiKey = ref('');
 const copied = ref(false);
 const imageUrl = ref('');
 const urlCopied = ref(false);
+const apiKeyBoxRef = ref<HTMLElement | null>(null);
 
 // Dashboard assignment
 const compatibleDashboards = ref<Dashboard[]>([]);
@@ -106,6 +107,9 @@ async function handleRegenerateKey() {
     } catch {
       imageUrl.value = `/image?api_key=${encodeURIComponent(result.apiKey)}`;
     }
+
+    await nextTick();
+    apiKeyBoxRef.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   } catch (err) {
     if (err instanceof ApiError) {
       const body = err.body as { error?: string };
@@ -313,7 +317,7 @@ function fallbackCopy(text: string) {
           Regenerate API Key
         </button>
 
-        <div v-if="newApiKey" class="api-key-box" data-testid="regenerated-key-display">
+        <div v-if="newApiKey" ref="apiKeyBoxRef" class="api-key-box" data-testid="regenerated-key-display">
           <h3 style="color: #c0392b; margin-bottom: 0.5rem">New API Key</h3>
           <p style="margin-bottom: 0.75rem; font-size: 0.9rem">
             Copy this key now. It will <strong>not be shown again</strong>.
