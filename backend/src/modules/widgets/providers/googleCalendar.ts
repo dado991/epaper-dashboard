@@ -22,6 +22,8 @@ export interface CalendarEvent {
 export interface GoogleCalendarData {
   events: CalendarEvent[];
   generatedAt: string;
+  /** IANA timezone for display formatting (e.g. 'Europe/Rome'). Set from ProviderContext during fetch. */
+  timezone?: string;
 }
 
 /**
@@ -166,6 +168,7 @@ export const googleCalendarProvider: WidgetProvider<GoogleCalendarConfig, Google
     return {
       events,
       generatedAt: new Date().toISOString(),
+      timezone: ctx.timezone,
     };
   },
 
@@ -183,6 +186,7 @@ export const googleCalendarProvider: WidgetProvider<GoogleCalendarConfig, Google
         weekday: 'short',
         month: 'short',
         day: 'numeric',
+        ...(data.timezone ? { timeZone: data.timezone } : {}),
       });
 
       // Group by date
@@ -200,11 +204,13 @@ export const googleCalendarProvider: WidgetProvider<GoogleCalendarConfig, Google
           hour: '2-digit',
           minute: '2-digit',
           hour12: false,
+          ...(data.timezone ? { timeZone: data.timezone } : {}),
         });
         const endTime = new Date(event.end).toLocaleTimeString('en-US', {
           hour: '2-digit',
           minute: '2-digit',
           hour12: false,
+          ...(data.timezone ? { timeZone: data.timezone } : {}),
         });
         timeStr = `${startTime} - ${endTime}`;
       }

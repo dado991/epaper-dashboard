@@ -1,5 +1,6 @@
 import type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
 import { typographyToCss, type TypographyConfig } from './typography.js';
+import dayjs from './dayjsSetup.js';
 
 export interface CountdownConfig extends TypographyConfig {
   /** Target date/time in ISO 8601 format (e.g. '2025-12-31T23:59:59'). */
@@ -51,12 +52,29 @@ export function computeCountdown(now: Date, targetDate: Date, label: string): Co
  * Countdown widget provider. Computes the remaining time until a configured
  * target date/time without any external network call (Requirement 3.3).
  */
+/**
+ * Checks whether a date string includes an explicit timezone offset
+ * (Z, +HH:MM, or -HH:MM). If it does, we honor it as-is.
+ * If not, we interpret the date in the user's configured timezone.
+ */
+function hasExplicitOffset(dateStr: string): boolean {
+  return /(?:Z|[+-]\d{2}:\d{2})$/.test(dateStr);
+}
+
 export const countdownProvider: WidgetProvider<CountdownConfig, CountdownData> = {
   type: 'countdown',
 
-  async fetch(config: CountdownConfig, _ctx: ProviderContext): Promise<CountdownData> {
+  async fetch(config: CountdownConfig, ctx: ProviderContext): Promise<CountdownData> {
     const now = new Date();
-    const target = new Date(config.targetDate);
+
+    // If the targetDate has no explicit offset, interpret it in the user's
+    // configured timezone rather than defaulting to UTC (Bug 3 fix).
+    let target: Date;
+    if (hasExplicitOffset(config.targetDate)) {
+      target = new Date(config.targetDate);
+    } else {
+      target = dayjs.tz(config.targetDate, ctx.timezone).toDate();
+    }
 
     if (isNaN(target.getTime())) {
       throw new Error(`Invalid targetDate: ${config.targetDate}`);
