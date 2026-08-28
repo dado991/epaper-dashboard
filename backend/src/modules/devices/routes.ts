@@ -512,10 +512,16 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
         return reply.code(404).send({ error: 'Device not found' });
       }
 
+      // Read user-configured timezone for schedule resolution
+      const settingsRow = await db.query.settings.findFirst();
+      const timezone = settingsRow?.timezone ?? 'UTC';
+
       const dashboardId = await resolveDashboardForDevice(
         db,
         device.id,
         device.activeDashboardId,
+        undefined,
+        timezone,
       );
 
       if (!dashboardId) {

@@ -65,6 +65,59 @@ export function scheduleMatchesTime(
 }
 
 /**
+ * Weekday abbreviation → numeric day (matching Date.getDay() convention).
+ */
+const WEEKDAY_MAP: Record<string, number> = {
+  Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
+};
+
+/**
+ * Extracts the day-of-week and HH:MM time string for a given Date in the
+ * specified IANA timezone. Uses Intl.DateTimeFormat (Node.js built-in ICU
+ * data) so DST transitions are handled automatically.
+ *
+ * Falls back to UTC if the timezone string is invalid.
+ */
+export function getLocalTimeParts(
+  date: Date,
+  timezone: string,
+): { dayOfWeek: number; timeHHMM: string } {
+  let tz = timezone;
+  try {
+    // Validate the timezone by attempting to create a formatter
+    Intl.DateTimeFormat('en-US', { timeZone: tz });
+  } catch {
+    tz = 'UTC';
+  }
+
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+
+  let weekday = 'Sun';
+  let hour = '00';
+  let minute = '00';
+
+  for (const part of parts) {
+    if (part.type === 'weekday') weekday = part.value;
+    if (part.type === 'hour') hour = part.value;
+    if (part.type === 'minute') minute = part.value;
+  }
+
+  // Intl may return "24" for midnight in hour12:false — normalize to "00"
+  if (hour === '24') hour = '00';
+
+  return {
+    dayOfWeek: WEEKDAY_MAP[weekday] ?? 0,
+    timeHHMM: `${hour}:${minute}`,
+  };
+}
+
+/**
  * Resolves the dashboard ID to serve for a given device at the current time.
  *
  * Resolution priority (Requirement 7.2-7.4):
@@ -78,12 +131,10 @@ export async function resolveDashboardForDevice(
   deviceId: number,
   activeDashboardId: number | null,
   now?: Date,
+  timezone?: string,
 ): Promise<number | null> {
   const currentTime = now ?? new Date();
-  const dayOfWeek = currentTime.getDay(); // 0=Sunday
-  const hours = currentTime.getHours().toString().padStart(2, '0');
-  const minutes = currentTime.getMinutes().toString().padStart(2, '0');
-  const timeHHMM = `${hours}:${minutes}`;
+  const { dayOfWeek, timeHHMM } = getLocalTimeParts(currentTime, timezone ?? 'UTC');
 
   // Query all active schedules for this device
   const schedules = await db

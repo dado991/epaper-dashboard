@@ -53,6 +53,10 @@ export function registerImageServingRoutes(app: FastifyInstance, options: ImageS
       return reply.status(401).send(UNAUTHORIZED_RESPONSE);
     }
 
+    // Read user-configured timezone for schedule resolution
+    const settingsRow = await db.query.settings.findFirst();
+    const timezone = settingsRow?.timezone ?? 'UTC';
+
     // Resolve which dashboard to serve via schedule-based resolution
     // (Requirement 7.2-7.4). Queries active schedules for the device,
     // falls back to activeDashboardId if no schedule matches.
@@ -60,6 +64,8 @@ export function registerImageServingRoutes(app: FastifyInstance, options: ImageS
       db,
       device.id,
       device.activeDashboardId,
+      undefined,
+      timezone,
     );
 
     if (!dashboardId) {
