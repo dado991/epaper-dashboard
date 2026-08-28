@@ -10,6 +10,8 @@ const sidebarOpen = ref(false);
 const username = ref('');
 const serverTime = ref('');
 const serverTimezone = ref('');
+const serverOsTime = ref('');
+const serverOsTimezone = ref('');
 let timeInterval: ReturnType<typeof setInterval> | null = null;
 
 const activeSection = computed(() => {
@@ -51,9 +53,11 @@ async function handleLogout() {
 
 async function fetchServerTime() {
   try {
-    const { time, timezone } = await getServerTime();
-    serverTime.value = time;
-    serverTimezone.value = timezone;
+    const data = await getServerTime();
+    serverTime.value = data.time;
+    serverTimezone.value = data.timezone;
+    serverOsTime.value = data.serverOsTime;
+    serverOsTimezone.value = data.serverOsTimezone;
   } catch {
     // Silently ignore — time display is non-critical
   }
@@ -113,9 +117,16 @@ onUnmounted(() => {
       </nav>
 
       <div v-if="serverTime" class="sidebar-server-time">
-        <span class="server-time-label">Server time</span>
-        <span class="server-time-value">{{ serverTime }}</span>
-        <span class="server-time-tz">{{ serverTimezone }}</span>
+        <div class="time-row">
+          <span class="time-row-label">Software time</span>
+          <span class="time-row-value">{{ serverTime }}</span>
+          <span class="time-row-tz">{{ serverTimezone }}</span>
+        </div>
+        <div class="time-row">
+          <span class="time-row-label">Server time</span>
+          <span class="time-row-value">{{ serverOsTime }}</span>
+          <span class="time-row-tz">{{ serverOsTimezone }}</span>
+        </div>
       </div>
 
       <div class="sidebar-user">
@@ -208,30 +219,36 @@ onUnmounted(() => {
 
 /* --- User section --- */
 .sidebar-server-time {
-  padding: 0.75rem 1rem;
+  padding: 0.5rem 1rem;
   border-top: 1px solid #e0e0e0;
   display: flex;
   flex-direction: column;
-  gap: 0.1rem;
-  text-align: center;
+  gap: 0.35rem;
 }
 
-.server-time-label {
-  font-size: 0.7rem;
+.time-row {
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+  gap: 0.05rem;
+}
+
+.time-row-label {
+  font-size: 0.6rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: #888;
 }
 
-.server-time-value {
-  font-size: 1.1rem;
+.time-row-value {
+  font-size: 0.85rem;
   font-weight: 600;
   color: #1a1a1a;
   font-variant-numeric: tabular-nums;
 }
 
-.server-time-tz {
-  font-size: 0.7rem;
+.time-row-tz {
+  font-size: 0.6rem;
   color: #888;
 }
 

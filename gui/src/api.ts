@@ -66,7 +66,12 @@ export function getMe() {
 
 // --- Server Time ---
 export function getServerTime() {
-  return request<{ time: string; timezone: string }>('GET', '/api/server-time');
+  return request<{
+    time: string;
+    timezone: string;
+    serverOsTime: string;
+    serverOsTimezone: string;
+  }>('GET', '/api/server-time');
 }
 
 // --- Schedule ---

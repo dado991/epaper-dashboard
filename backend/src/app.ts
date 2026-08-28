@@ -177,13 +177,17 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
     // Return the server's current time formatted in the configured timezone
     // so the frontend can display when schedules are evaluated.
+    // Also returns the server OS timezone and its local time for diagnostics.
     app.get('/api/server-time', async () => {
       const settingsRow = await options.db!.query.settings.findFirst();
       const tz = settingsRow?.timezone ?? 'UTC';
       const now = new Date();
+      const osTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       return {
         time: now.toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit' }),
         timezone: tz,
+        serverOsTime: now.toLocaleTimeString('en-GB', { timeZone: osTimezone, hour: '2-digit', minute: '2-digit' }),
+        serverOsTimezone: osTimezone,
       };
     });
 
