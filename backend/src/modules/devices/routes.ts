@@ -16,6 +16,7 @@ import {
   deleteScheduleEntry,
   isValid15MinTime,
   listSchedules,
+  resolveDashboardForDevice,
   ScheduleOverlapError,
   updateScheduleEntry,
 } from '../scheduler/scheduleResolution.js';
@@ -489,6 +490,50 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
 
       await deleteScheduleEntry(db, scheduleId);
       return reply.code(204).send();
+    },
+  );
+
+  // ─── Current image preview (admin) ──────────────────────────────────────
+
+  // Serves the same image a real device would receive right now, using
+  // schedule resolution + render cache. Authenticated via the admin session
+  // cookie (no API key needed). Used by the schedule management UI so the
+  // admin can see what the device is currently displaying.
+  app.get<{ Params: IdParams }>(
+    '/api/devices/:id/current-image',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(400).send({ error: 'Invalid device id' });
+      }
+
+      const device = await getDevice(db, id);
+      if (!device) {
+        return reply.code(404).send({ error: 'Device not found' });
+      }
+
+      const dashboardId = await resolveDashboardForDevice(
+        db,
+        device.id,
+        device.activeDashboardId,
+      );
+
+      if (!dashboardId) {
+        return reply.code(404).send({ error: 'No dashboard assigned to this device' });
+      }
+
+      const cacheRow = await db.query.renderCache.findFirst({
+        where: eq(schema.renderCache.dashboardId, dashboardId),
+      });
+
+      if (!cacheRow) {
+        return reply.code(404).send({ error: 'No rendered image available yet' });
+      }
+
+      return reply
+        .header('Content-Type', 'image/png')
+        .header('Cache-Control', 'no-cache')
+        .send(cacheRow.imageData);
     },
   );
 }
