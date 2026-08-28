@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync } from 'node:fs';
-import { unlink, writeFile } from 'node:fs/promises';
+import { copyFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 /**
@@ -72,4 +72,26 @@ export async function deleteImage(imagePath: string): Promise<void> {
       throw err;
     }
   }
+}
+
+/**
+ * Copies an existing widget image file to a new widget ID.
+ * Derives the extension from the source path, writes the copy as
+ * `<newWidgetId>.<ext>`, and returns the new file path.
+ *
+ * Returns `undefined` if the source file does not exist on disk.
+ */
+export async function copyImage(sourcePath: string, newWidgetId: number): Promise<string | undefined> {
+  if (!existsSync(sourcePath)) return undefined;
+
+  const ext = path.extname(sourcePath).slice(1); // e.g. 'png'
+  if (!ext) return undefined;
+
+  if (!existsSync(IMAGE_DIR)) {
+    mkdirSync(IMAGE_DIR, { recursive: true });
+  }
+
+  const newPath = getImagePath(newWidgetId, ext);
+  await copyFile(sourcePath, newPath);
+  return newPath;
 }

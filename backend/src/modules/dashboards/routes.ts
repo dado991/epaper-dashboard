@@ -3,6 +3,7 @@ import type { DbClient } from '../../db/client.js';
 import { LAYOUT_TEMPLATE_KEYS, LAYOUT_TEMPLATES } from './layoutTemplates.js';
 import {
   assignWidgetToSlot,
+  cloneDashboard,
   createDashboard,
   DashboardInUseError,
   DashboardNotFoundError,
@@ -285,6 +286,24 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
       }
     },
   );
+
+  // POST /api/dashboards/:id/clone — shallow-clone a dashboard
+  app.post<{ Params: { id: string } }>('/api/dashboards/:id/clone', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isFinite(id)) {
+      return reply.code(400).send({ error: 'id must be a number' });
+    }
+
+    try {
+      const cloned = await cloneDashboard(db, id);
+      return reply.code(201).send(cloned);
+    } catch (error) {
+      if (error instanceof DashboardNotFoundError) {
+        return reply.code(404).send({ error: error.message });
+      }
+      throw error;
+    }
+  });
 
   // ─── Dashboard-widget slot assignment ───────────────────────────────────
 

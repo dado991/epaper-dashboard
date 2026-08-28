@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { listWidgets, deleteWidget, type Widget } from '../api';
+import { listWidgets, deleteWidget, cloneWidget, type Widget } from '../api';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 
 const router = useRouter();
@@ -57,6 +57,15 @@ async function handleDelete(widget: Widget) {
     widgets.value = widgets.value.filter((w) => w.id !== widget.id);
   } catch {
     error.value = 'Failed to delete widget. It may be in use by a dashboard.';
+  }
+}
+
+async function handleClone(widget: Widget) {
+  try {
+    const cloned = await cloneWidget(widget.id);
+    widgets.value.push(cloned);
+  } catch {
+    error.value = 'Failed to clone widget.';
   }
 }
 
@@ -125,6 +134,13 @@ onMounted(async () => {
             data-testid="edit-widget-btn"
           >
             Edit
+          </button>
+          <button
+            class="btn btn-secondary"
+            @click="handleClone(widget)"
+            data-testid="clone-widget-btn"
+          >
+            Clone
           </button>
           <button
             class="btn btn-danger"

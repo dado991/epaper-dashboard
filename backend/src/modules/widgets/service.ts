@@ -3,7 +3,7 @@ import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { getProvider, getRegisteredTypes } from './providers/index.js';
 import type { ProviderContext } from './providers/types.js';
-import { deleteImage, storeImage } from './imageStore.js';
+import { copyImage, deleteImage, storeImage } from './imageStore.js';
 import { validateImage } from './imageValidation.js';
 import type { Logger } from '../../logger.js';
 import type { RenderFetcher } from '../render/dashboardRenderer.js';
@@ -550,6 +550,61 @@ export async function deleteWidget(db: DbClient, id: number) {
   }
 
   await db.delete(schema.widgets).where(eq(schema.widgets.id, id));
+}
+
+/**
+ * Clones an existing widget, creating an independent copy.
+ *
+ * - Copies name (with " (copy)" suffix), type, config, refreshIntervalSeconds.
+ * - Resets transient fields (lastFetchedAt, lastDataJson, lastFetchStatus).
+ * - For static_image widgets with a stored image file, copies the file on disk
+ *   to `<newWidgetId>.<ext>` and updates config.src.
+ * - Triggers preview regeneration if render infrastructure is available.
+ */
+export async function cloneWidget(
+  db: DbClient,
+  id: number,
+  previewOptions?: WidgetPreviewRendererOptions,
+) {
+  const existing = await db.query.widgets.findFirst({
+    where: eq(schema.widgets.id, id),
+  });
+  if (!existing) {
+    throw new WidgetNotFoundError(id);
+  }
+
+  const config = JSON.parse(existing.config) as Record<string, unknown>;
+
+  const [inserted] = await db
+    .insert(schema.widgets)
+    .values({
+      name: `${existing.name} (copy)`,
+      type: existing.type,
+      config: existing.config, // will be overwritten below if image is copied
+      refreshIntervalSeconds: existing.refreshIntervalSeconds,
+    })
+    .returning();
+
+  const newId = inserted!.id;
+
+  // Copy the stored image file if present (static_image widgets)
+  if (typeof config.src === 'string' && config.src.length > 0) {
+    const newPath = await copyImage(config.src, newId);
+    if (newPath) {
+      config.src = newPath;
+      await db
+        .update(schema.widgets)
+        .set({ config: JSON.stringify(config) })
+        .where(eq(schema.widgets.id, newId));
+    }
+  }
+
+  // Fire-and-forget: regenerate preview for the clone
+  if (previewOptions) {
+    regenerateWidgetPreview(db, newId, existing.type, config, previewOptions);
+  }
+
+  return getWidget(db, newId);
 }
 
 /**

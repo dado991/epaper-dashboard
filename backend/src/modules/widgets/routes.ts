@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { DbClient } from '../../db/client.js';
 import {
+  cloneWidget,
   createWidget,
   deleteWidget,
   generateWidgetPreview,
@@ -295,6 +296,24 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
     try {
       await deleteWidget(db, id);
       return reply.code(204).send();
+    } catch (error) {
+      if (error instanceof WidgetNotFoundError) {
+        return reply.code(404).send({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  // POST /api/widgets/:id/clone — clone a widget
+  app.post<{ Params: IdParams }>('/api/widgets/:id/clone', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return reply.code(400).send({ error: 'Invalid widget ID' });
+    }
+
+    try {
+      const cloned = await cloneWidget(db, id, previewRendererOptions);
+      return reply.code(201).send(cloned);
     } catch (error) {
       if (error instanceof WidgetNotFoundError) {
         return reply.code(404).send({ error: error.message });

@@ -222,6 +222,60 @@ export async function deleteDashboard(
   await db.delete(schema.dashboards).where(eq(schema.dashboards.id, id));
 }
 
+/**
+ * Clones an existing dashboard (shallow clone).
+ *
+ * Copies all dashboard properties (name with " (copy)" suffix, layout,
+ * resolution, orientation, colorMode, box styling, refresh interval) and
+ * replicates slot assignments pointing to the same existing widgets.
+ * Does NOT clone renderCache, device assignments, or schedules.
+ */
+export async function cloneDashboard(db: DbClient, id: number) {
+  const existing = await db.query.dashboards.findFirst({
+    where: eq(schema.dashboards.id, id),
+  });
+  if (!existing) {
+    throw new DashboardNotFoundError(id);
+  }
+
+  // Insert the cloned dashboard row
+  const [inserted] = await db
+    .insert(schema.dashboards)
+    .values({
+      name: `${existing.name} (copy)`,
+      layoutTemplate: existing.layoutTemplate,
+      resolutionWidth: existing.resolutionWidth,
+      resolutionHeight: existing.resolutionHeight,
+      orientation: existing.orientation,
+      colorMode: existing.colorMode,
+      boxBorderStyle: existing.boxBorderStyle,
+      boxBorderWidth: existing.boxBorderWidth,
+      boxBorderColor: existing.boxBorderColor,
+      boxBackground: existing.boxBackground,
+      refreshIntervalSeconds: existing.refreshIntervalSeconds,
+    })
+    .returning();
+
+  const newId = inserted!.id;
+
+  // Replicate slot assignments
+  const slots = await db.query.dashboardWidgets.findMany({
+    where: eq(schema.dashboardWidgets.dashboardId, id),
+  });
+
+  if (slots.length > 0) {
+    await db.insert(schema.dashboardWidgets).values(
+      slots.map((s) => ({
+        dashboardId: newId,
+        widgetId: s.widgetId,
+        slotIndex: s.slotIndex,
+      })),
+    );
+  }
+
+  return formatDashboard(inserted!);
+}
+
 // ─── Slot assignment ────────────────────────────────────────────────────────
 
 /**

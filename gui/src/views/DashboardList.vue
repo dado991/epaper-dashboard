@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { listDashboards, deleteDashboard, type Dashboard } from '../api';
+import { listDashboards, deleteDashboard, cloneDashboard, type Dashboard } from '../api';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 
 const router = useRouter();
@@ -34,6 +34,15 @@ async function handleDelete(dashboard: Dashboard) {
     dashboards.value = dashboards.value.filter((d) => d.id !== dashboard.id);
   } catch {
     error.value = 'Failed to delete dashboard. It may be assigned to a device.';
+  }
+}
+
+async function handleClone(dashboard: Dashboard) {
+  try {
+    const cloned = await cloneDashboard(dashboard.id);
+    dashboards.value.push(cloned);
+  } catch {
+    error.value = 'Failed to clone dashboard.';
   }
 }
 
@@ -106,6 +115,13 @@ onMounted(fetchDashboards);
             data-testid="edit-dashboard-btn"
           >
             Edit
+          </button>
+          <button
+            class="btn btn-secondary"
+            @click="handleClone(dashboard)"
+            data-testid="clone-dashboard-btn"
+          >
+            Clone
           </button>
           <button
             class="btn btn-danger"

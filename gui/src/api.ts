@@ -64,6 +64,11 @@ export function getMe() {
   return request<{ username: string }>('GET', '/api/me');
 }
 
+// --- Server Time ---
+export function getServerTime() {
+  return request<{ time: string; timezone: string }>('GET', '/api/server-time');
+}
+
 // --- Schedule ---
 export interface Schedule {
   id: number;
@@ -241,6 +246,10 @@ export function deleteWidget(id: number) {
   return request<void>('DELETE', `/api/widgets/${id}`);
 }
 
+export function cloneWidget(id: number) {
+  return request<Widget>('POST', `/api/widgets/${id}/clone`);
+}
+
 export function previewWidgetData(id: number) {
   return request<{ data: unknown }>('POST', `/api/widgets/${id}/preview-data`);
 }
@@ -366,6 +375,10 @@ export function updateDashboard(
 
 export function deleteDashboard(id: number) {
   return request<void>('DELETE', `/api/dashboards/${id}`);
+}
+
+export function cloneDashboard(id: number) {
+  return request<Dashboard>('POST', `/api/dashboards/${id}/clone`);
 }
 
 export function refreshDashboard(id: number) {
