@@ -175,6 +175,18 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       return { username: request.session.get('username') };
     });
 
+    // Return the server's current time formatted in the configured timezone
+    // so the frontend can display when schedules are evaluated.
+    app.get('/api/server-time', async () => {
+      const settingsRow = await options.db!.query.settings.findFirst();
+      const tz = settingsRow?.timezone ?? 'UTC';
+      const now = new Date();
+      return {
+        time: now.toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit' }),
+        timezone: tz,
+      };
+    });
+
     // Serve the Vue SPA static assets from gui/dist.
     // The wildcard fallback to index.html enables client-side routing.
     const guiRoot = options.guiRoot ?? path.join(__dirname, '..', 'gui', 'dist');

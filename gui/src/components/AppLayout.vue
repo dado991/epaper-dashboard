@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getMe, postLogout } from '../api';
+import { getMe, getServerTime, postLogout } from '../api';
 
 const route = useRoute();
 const router = useRouter();
 
 const sidebarOpen = ref(false);
 const username = ref('');
+const serverTime = ref('');
+const serverTimezone = ref('');
+let timeInterval: ReturnType<typeof setInterval> | null = null;
 
 const activeSection = computed(() => {
   const path = route.path;
@@ -46,6 +49,16 @@ async function handleLogout() {
   router.push('/login');
 }
 
+async function fetchServerTime() {
+  try {
+    const { time, timezone } = await getServerTime();
+    serverTime.value = time;
+    serverTimezone.value = timezone;
+  } catch {
+    // Silently ignore — time display is non-critical
+  }
+}
+
 onMounted(async () => {
   try {
     const { username: name } = await getMe();
@@ -53,6 +66,12 @@ onMounted(async () => {
   } catch {
     router.push('/login');
   }
+  await fetchServerTime();
+  timeInterval = setInterval(fetchServerTime, 60_000);
+});
+
+onUnmounted(() => {
+  if (timeInterval) clearInterval(timeInterval);
 });
 </script>
 
@@ -92,6 +111,12 @@ onMounted(async () => {
           {{ item.label }}
         </a>
       </nav>
+
+      <div v-if="serverTime" class="sidebar-server-time">
+        <span class="server-time-label">Server time</span>
+        <span class="server-time-value">{{ serverTime }}</span>
+        <span class="server-time-tz">{{ serverTimezone }}</span>
+      </div>
 
       <div class="sidebar-user">
         <span class="sidebar-username">{{ username }}</span>
@@ -182,6 +207,34 @@ onMounted(async () => {
 }
 
 /* --- User section --- */
+.sidebar-server-time {
+  padding: 0.75rem 1rem;
+  border-top: 1px solid #e0e0e0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  text-align: center;
+}
+
+.server-time-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #888;
+}
+
+.server-time-value {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: #1a1a1a;
+  font-variant-numeric: tabular-nums;
+}
+
+.server-time-tz {
+  font-size: 0.7rem;
+  color: #888;
+}
+
 .sidebar-user {
   padding: 1rem;
   border-top: 1px solid #e0e0e0;
