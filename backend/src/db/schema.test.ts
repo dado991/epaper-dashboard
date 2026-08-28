@@ -73,7 +73,7 @@ describe('schema CRUD round-trips', () => {
       .insert(schema.devices)
       .values({
         name: 'reTerminal-1',
-        apiKeyHash: 'hash-abc',
+        deviceTokenHash: 'hash-abc',
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
@@ -86,7 +86,7 @@ describe('schema CRUD round-trips', () => {
     const found = await client.query.devices.findFirst({
       where: eq(schema.devices.id, device!.id),
     });
-    expect(found?.apiKeyHash).toBe('hash-abc');
+    expect(found?.deviceTokenHash).toBe('hash-abc');
     expect(found?.activeDashboardId).toBe(dashboard!.id);
 
     await client
@@ -105,12 +105,12 @@ describe('schema CRUD round-trips', () => {
     expect(deleted).toBeUndefined();
   });
 
-  it('devices: apiKeyHash uniqueness is enforced', async () => {
+  it('devices: deviceTokenHash uniqueness is enforced', async () => {
     const client = db();
 
     await client.insert(schema.devices).values({
       name: 'Device A',
-      apiKeyHash: 'dup-hash',
+      deviceTokenHash: 'dup-hash',
       resolutionWidth: 800,
       resolutionHeight: 480,
       orientation: 'landscape',
@@ -120,7 +120,7 @@ describe('schema CRUD round-trips', () => {
     await expect(
       client.insert(schema.devices).values({
         name: 'Device B',
-        apiKeyHash: 'dup-hash',
+        deviceTokenHash: 'dup-hash',
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
@@ -235,7 +235,7 @@ describe('schema CRUD round-trips', () => {
       .insert(schema.devices)
       .values({
         name: 'Device X',
-        apiKeyHash: 'hash-x',
+        deviceTokenHash: 'hash-x',
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',

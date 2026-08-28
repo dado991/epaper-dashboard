@@ -36,7 +36,7 @@ export const dashboards = sqliteTable('dashboards', {
 export const devices = sqliteTable('devices', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   name: text('name').notNull(),
-  apiKeyHash: text('api_key_hash').notNull().unique(),
+  deviceTokenHash: text('device_token_hash').notNull().unique(),
   resolutionWidth: integer('resolution_width').notNull(),
   resolutionHeight: integer('resolution_height').notNull(),
   orientation: text('orientation').notNull(),

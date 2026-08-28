@@ -15,7 +15,7 @@ test.describe('Admin GUI - Dashboard Builder', () => {
   const WIDGET_NAME = 'E2E Test Widget';
   const DASHBOARD_NAME = 'E2E Test Dashboard';
 
-  let apiKey: string;
+  let deviceToken: string;
 
   test('create widget, build dashboard, assign to device, fetch image', async ({ page }) => {
     // --- 1. Setup wizard (if not already done) ---
@@ -55,10 +55,10 @@ test.describe('Admin GUI - Dashboard Builder', () => {
     await page.getByTestId('device-height').fill('480');
     await page.getByTestId('device-submit').click();
 
-    // Capture the API key
+    // Capture the device token
     await expect(page.getByTestId('api-key-display')).toBeVisible({ timeout: 10_000 });
-    apiKey = (await page.getByTestId('api-key-value').textContent()) || '';
-    expect(apiKey.length).toBeGreaterThan(10);
+    deviceToken = (await page.getByTestId('api-key-value').textContent()) || '';
+    expect(deviceToken.length).toBeGreaterThan(10);
 
     // Navigate to device list
     await page.getByTestId('go-to-devices-btn').click();
@@ -148,7 +148,7 @@ test.describe('Admin GUI - Dashboard Builder', () => {
     await page.waitForTimeout(500);
 
     const imageResponse = await page.request.get(
-      `http://localhost:8081/image?api_key=${encodeURIComponent(apiKey)}`,
+      `http://localhost:8081/image?device_token=${encodeURIComponent(deviceToken)}`,
     );
 
     // The image should be served (either from cache or on-demand render).

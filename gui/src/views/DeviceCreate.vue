@@ -12,8 +12,8 @@ import {
 
 const router = useRouter();
 
-// Step control: 'form' -> 'assign' -> 'apikey'
-const step = ref<'form' | 'assign' | 'apikey'>('form');
+// Step control: 'form' -> 'assign' -> 'token'
+const step = ref<'form' | 'assign' | 'token'>('form');
 
 // Step 1 — Form fields
 const name = ref('');
@@ -32,8 +32,8 @@ const loadingDashboards = ref(false);
 const assigning = ref(false);
 const assignError = ref('');
 
-// Step 3 — API key display
-const apiKey = ref('');
+// Step 3 — Device token display
+const deviceToken = ref('');
 const copied = ref(false);
 const imageUrl = ref('');
 const urlCopied = ref(false);
@@ -65,14 +65,14 @@ async function handleSubmit() {
 
     // Store device info for later steps
     deviceId.value = result.id;
-    apiKey.value = result.apiKey;
+    deviceToken.value = result.deviceToken;
 
     // Build the image URL
     try {
       const imageBaseUrl = await resolveImageBaseUrl();
-      imageUrl.value = `${imageBaseUrl}/image?api_key=${encodeURIComponent(result.apiKey)}`;
+      imageUrl.value = `${imageBaseUrl}/image?device_token=${encodeURIComponent(result.deviceToken)}`;
     } catch {
-      imageUrl.value = `/image?api_key=${encodeURIComponent(result.apiKey)}`;
+      imageUrl.value = `/image?device_token=${encodeURIComponent(result.deviceToken)}`;
     }
 
     // Transition to step 2 — load compatible dashboards
@@ -112,7 +112,7 @@ async function handleAssign() {
   assigning.value = true;
   try {
     await assignDashboardToDevice(deviceId.value, selectedDashboardId.value);
-    step.value = 'apikey';
+    step.value = 'token';
   } catch (err) {
     if (err instanceof ApiError) {
       const body = err.body as { error?: string };
@@ -126,7 +126,7 @@ async function handleAssign() {
 }
 
 function skipAssign() {
-  step.value = 'apikey';
+  step.value = 'token';
 }
 
 function fallbackCopy(text: string): boolean {
@@ -151,13 +151,13 @@ async function copyKey() {
   let success = false;
   if (navigator.clipboard?.writeText) {
     try {
-      await navigator.clipboard.writeText(apiKey.value);
+      await navigator.clipboard.writeText(deviceToken.value);
       success = true;
     } catch {
-      success = fallbackCopy(apiKey.value);
+      success = fallbackCopy(deviceToken.value);
     }
   } else {
-    success = fallbackCopy(apiKey.value);
+    success = fallbackCopy(deviceToken.value);
   }
 
   if (success) {
@@ -190,14 +190,14 @@ async function copyUrl() {
   <div class="container">
     <h1>Create Device</h1>
 
-    <!-- Step 3: API Key display -->
-    <div v-if="step === 'apikey'" class="api-key-box" data-testid="api-key-display">
-      <h2 style="color: #c0392b; margin-bottom: 0.5rem">API Key Generated</h2>
+    <!-- Step 3: Device Token display -->
+    <div v-if="step === 'token'" class="api-key-box" data-testid="api-key-display">
+      <h2 style="color: #c0392b; margin-bottom: 0.5rem">Device Token Generated</h2>
       <p style="margin-bottom: 0.75rem; font-size: 0.9rem">
-        Copy this key now. It will <strong>not be shown again</strong>.
+        Copy this token now. It will <strong>not be shown again</strong>.
       </p>
       <div class="key-row">
-        <code data-testid="api-key-value">{{ apiKey }}</code>
+        <code data-testid="api-key-value">{{ deviceToken }}</code>
         <button class="btn" @click="copyKey" data-testid="copy-key-btn">
           {{ copied ? 'Copied!' : 'Copy' }}
         </button>

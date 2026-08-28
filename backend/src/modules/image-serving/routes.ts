@@ -1,8 +1,8 @@
 /**
  * Device image-serving endpoint (Requirements 1.3, 1.4, 6.1–6.5).
  *
- * `GET /image?api_key=...` on the LAN-only port. Resolves the device by
- * API key (constant-time hash comparison), reads the cached render for
+ * `GET /image?device_token=...` on the LAN-only port. Resolves the device by
+ * device token (constant-time hash comparison), reads the cached render for
  * the device's active dashboard, and serves the image with conditional
  * request support (ETag / If-None-Match / Last-Modified / If-Modified-Since).
  *
@@ -14,7 +14,7 @@ import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
-import { findDeviceByApiKey } from '../devices/service.js';
+import { findDeviceByToken } from '../devices/service.js';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
 import { resolveDashboardForDevice } from '../scheduler/scheduleResolution.js';
 
@@ -37,19 +37,19 @@ export interface ImageServingOptions {
 export function registerImageServingRoutes(app: FastifyInstance, options: ImageServingOptions): void {
   const { db, renderer, renderTimeoutMs = 30_000 } = options;
 
-  app.get<{ Querystring: { api_key?: string } }>('/image', async (request, reply) => {
-    const apiKey = request.query.api_key;
+  app.get<{ Querystring: { device_token?: string } }>('/image', async (request, reply) => {
+    const deviceToken = request.query.device_token;
 
-    // Missing or empty api_key → uniform 401 (Req 1.4)
-    if (!apiKey) {
+    // Missing or empty device_token → uniform 401 (Req 1.4)
+    if (!deviceToken) {
       return reply.status(401).send(UNAUTHORIZED_RESPONSE);
     }
 
-    // Look up device by API key (constant-time hash comparison)
-    const device = await findDeviceByApiKey(db, apiKey);
+    // Look up device by token (constant-time hash comparison)
+    const device = await findDeviceByToken(db, deviceToken);
 
     if (!device) {
-      // Invalid/unknown key → same uniform 401 (Req 1.4, property 2)
+      // Invalid/unknown token → same uniform 401 (Req 1.4, property 2)
       return reply.status(401).send(UNAUTHORIZED_RESPONSE);
     }
 

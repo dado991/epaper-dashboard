@@ -168,7 +168,7 @@ describe('resolveDashboardForDevice', () => {
 
     const [device] = await db.insert(schema.devices).values({
       name: 'Test Device',
-      apiKeyHash: 'hash123',
+      deviceTokenHash: 'hash123',
       resolutionWidth: 800, resolutionHeight: 480,
       orientation: 'landscape', colorMode: 'monochrome',
       activeDashboardId: d1!.id,
@@ -271,7 +271,7 @@ describe('resolveDashboardForDevice', () => {
   it('returns null when no dashboard is assigned and no schedules exist', async () => {
     const [device] = await db.insert(schema.devices).values({
       name: 'Bare Device',
-      apiKeyHash: 'hash456',
+      deviceTokenHash: 'hash456',
       resolutionWidth: 800, resolutionHeight: 480,
       orientation: 'landscape', colorMode: 'monochrome',
     }).returning();
@@ -330,7 +330,7 @@ describe('assignDashboardToDevice', () => {
     }).returning();
 
     const [device] = await db.insert(schema.devices).values({
-      name: 'Device', apiKeyHash: 'hash789',
+      name: 'Device', deviceTokenHash: 'hash789',
       resolutionWidth: 800, resolutionHeight: 480,
       orientation: 'landscape', colorMode: 'monochrome',
     }).returning();
@@ -362,7 +362,7 @@ describe('assignDashboardToDevice', () => {
     }).returning();
 
     const [device] = await db.insert(schema.devices).values({
-      name: 'Device', apiKeyHash: 'hashABC',
+      name: 'Device', deviceTokenHash: 'hashABC',
       resolutionWidth: 800, resolutionHeight: 480,
       orientation: 'landscape', colorMode: 'monochrome',
     }).returning();
@@ -408,7 +408,7 @@ describe('schedule CRUD operations', () => {
 
     const [device] = await db.insert(schema.devices).values({
       name: 'Test Device',
-      apiKeyHash: 'hashCRUD',
+      deviceTokenHash: 'hashCRUD',
       resolutionWidth: 800, resolutionHeight: 480,
       orientation: 'landscape', colorMode: 'monochrome',
     }).returning();

@@ -392,7 +392,7 @@ describe('dashboard service: deletion protection', () => {
       .insert(schema.devices)
       .values({
         name: 'Device',
-        apiKeyHash: 'fakehash123',
+        deviceTokenHash: 'fakehash123',
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
@@ -423,7 +423,7 @@ describe('dashboard service: deletion protection', () => {
       .insert(schema.devices)
       .values({
         name: 'Device',
-        apiKeyHash: 'fakehash456',
+        deviceTokenHash: 'fakehash456',
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 /**
  * E2E test covering the full flow:
- * Setup wizard -> Login -> Create device -> See API key once -> Reload list -> Key not shown.
+ * Setup wizard -> Login -> Create device -> See device token once -> Reload list -> Token not shown.
  *
  * Prerequisites:
  * - The backend must be running on port 8080 with a fresh (empty) database.
@@ -17,7 +17,7 @@ test.describe('Admin GUI - Setup and Device Management', () => {
   const ADMIN_PASSWORD = 'TestPass123!';
   const DEVICE_NAME = 'E2E Test Device';
 
-  test('setup -> login -> create device -> see API key once -> list hides key', async ({
+  test('setup -> login -> create device -> see device token once -> list hides token', async ({
     page,
   }) => {
     // 1. Navigate to the app — should redirect to setup wizard since DB is fresh
@@ -52,11 +52,11 @@ test.describe('Admin GUI - Setup and Device Management', () => {
     // Orientation and color mode use defaults (landscape, monochrome)
     await page.getByTestId('device-submit').click();
 
-    // 7. API key should be displayed
+    // 7. Device token should be displayed
     await expect(page.getByTestId('api-key-display')).toBeVisible({ timeout: 10_000 });
-    const apiKeyValue = await page.getByTestId('api-key-value').textContent();
-    expect(apiKeyValue).toBeTruthy();
-    expect(apiKeyValue!.length).toBeGreaterThan(10);
+    const tokenValue = await page.getByTestId('api-key-value').textContent();
+    expect(tokenValue).toBeTruthy();
+    expect(tokenValue!.length).toBeGreaterThan(10);
 
     // 8. Navigate to device list
     await page.getByTestId('go-to-devices-btn').click();
@@ -66,14 +66,14 @@ test.describe('Admin GUI - Setup and Device Management', () => {
     const deviceRow = page.locator('tr', { hasText: DEVICE_NAME });
     await expect(deviceRow).toBeVisible();
 
-    // 10. Verify the API key is NOT shown anywhere on the device list page
+    // 10. Verify the device token is NOT shown anywhere on the device list page
     const pageContent = await page.textContent('body');
-    expect(pageContent).not.toContain(apiKeyValue);
+    expect(pageContent).not.toContain(tokenValue);
 
-    // 11. Reload the page to confirm key is truly gone
+    // 11. Reload the page to confirm token is truly gone
     await page.reload();
     await expect(page.getByTestId('device-table')).toBeVisible({ timeout: 10_000 });
     const reloadedContent = await page.textContent('body');
-    expect(reloadedContent).not.toContain(apiKeyValue);
+    expect(reloadedContent).not.toContain(tokenValue);
   });
 });

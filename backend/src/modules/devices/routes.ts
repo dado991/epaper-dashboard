@@ -7,7 +7,7 @@ import {
   deleteDevice,
   getDevice,
   listDevices,
-  regenerateApiKey,
+  regenerateDeviceToken,
   updateDevice,
 } from './service.js';
 import {
@@ -162,7 +162,7 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
     return reply.code(204).send();
   });
 
-  // Regenerate a device's API key (Requirement 1.6: old key immediately invalid)
+  // Regenerate a device's token (Requirement 1.6: old token immediately invalid)
   app.post<{ Params: IdParams }>(
     '/api/devices/:id/regenerate-key',
     async (request, reply) => {
@@ -171,7 +171,7 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
         return reply.code(400).send({ error: 'Invalid device id' });
       }
 
-      const result = await regenerateApiKey(db, id);
+      const result = await regenerateDeviceToken(db, id);
       if (!result) {
         return reply.code(404).send({ error: 'Device not found' });
       }

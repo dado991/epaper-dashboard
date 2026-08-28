@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
-import { generateApiKey, hashApiKey, compareApiKeyHash } from './apiKey.js';
+import { generateDeviceToken, hashDeviceToken, compareDeviceTokenHash } from './deviceToken.js';
 
 export type Orientation = 'landscape' | 'portrait';
 export type ColorMode = 'monochrome' | 'color';
@@ -22,7 +22,7 @@ export interface UpdateDeviceInput {
   colorMode?: ColorMode;
 }
 
-/** The public device shape returned by list/get endpoints (never includes the plaintext key). */
+/** The public device shape returned by list/get endpoints (never includes the plaintext token). */
 export interface DeviceRecord {
   id: number;
   name: string;
@@ -34,27 +34,27 @@ export interface DeviceRecord {
   createdAt: string;
 }
 
-/** Returned only at creation/regeneration time — includes the one-time plaintext key. */
-export interface DeviceWithKey extends DeviceRecord {
-  apiKey: string;
+/** Returned only at creation/regeneration time — includes the one-time plaintext token. */
+export interface DeviceWithToken extends DeviceRecord {
+  deviceToken: string;
 }
 
 /**
- * Creates a new device, generates its API key, and stores only the hash.
- * Returns the device record plus the plaintext key (shown once, Requirement 1.2).
+ * Creates a new device, generates its device token, and stores only the hash.
+ * Returns the device record plus the plaintext token (shown once, Requirement 1.2).
  */
 export async function createDevice(
   db: DbClient,
   input: CreateDeviceInput,
-): Promise<DeviceWithKey> {
-  const apiKey = generateApiKey();
-  const apiKeyHash = hashApiKey(apiKey);
+): Promise<DeviceWithToken> {
+  const deviceToken = generateDeviceToken();
+  const deviceTokenHash = hashDeviceToken(deviceToken);
 
   const [inserted] = await db
     .insert(schema.devices)
     .values({
       name: input.name,
-      apiKeyHash,
+      deviceTokenHash,
       resolutionWidth: input.resolutionWidth,
       resolutionHeight: input.resolutionHeight,
       orientation: input.orientation,
@@ -75,12 +75,12 @@ export async function createDevice(
     colorMode: inserted.colorMode,
     activeDashboardId: inserted.activeDashboardId,
     createdAt: inserted.createdAt,
-    apiKey,
+    deviceToken,
   };
 }
 
 /**
- * Lists all devices. Never exposes the API key hash or plaintext (Requirement 1.5).
+ * Lists all devices. Never exposes the device token hash or plaintext (Requirement 1.5).
  */
 export async function listDevices(db: DbClient): Promise<DeviceRecord[]> {
   const rows = await db.select().from(schema.devices);
@@ -134,22 +134,22 @@ export async function deleteDevice(db: DbClient, id: number): Promise<boolean> {
 }
 
 /**
- * Regenerates a device's API key (Requirement 1.6). The old key is immediately
- * invalidated because the hash is overwritten. Returns the new plaintext key or
+ * Regenerates a device's token (Requirement 1.6). The old token is immediately
+ * invalidated because the hash is overwritten. Returns the new plaintext token or
  * null if the device doesn't exist.
  */
-export async function regenerateApiKey(db: DbClient, id: number): Promise<DeviceWithKey | null> {
+export async function regenerateDeviceToken(db: DbClient, id: number): Promise<DeviceWithToken | null> {
   const existing = await db.query.devices.findFirst({
     where: eq(schema.devices.id, id),
   });
   if (!existing) return null;
 
-  const apiKey = generateApiKey();
-  const apiKeyHash = hashApiKey(apiKey);
+  const deviceToken = generateDeviceToken();
+  const deviceTokenHash = hashDeviceToken(deviceToken);
 
   const [updated] = await db
     .update(schema.devices)
-    .set({ apiKeyHash })
+    .set({ deviceTokenHash })
     .where(eq(schema.devices.id, id))
     .returning();
 
@@ -157,27 +157,27 @@ export async function regenerateApiKey(db: DbClient, id: number): Promise<Device
 
   return {
     ...toDeviceRecord(updated),
-    apiKey,
+    deviceToken,
   };
 }
 
 /**
- * Looks up a device by its plaintext API key. Uses constant-time hash
+ * Looks up a device by its plaintext device token. Uses constant-time hash
  * comparison to prevent timing side-channels (Requirement 1.4, correctness
  * property 2). Returns the device record or null.
  *
- * Implementation note: we hash the candidate key once, then iterate all
+ * Implementation note: we hash the candidate token once, then iterate all
  * device hashes using constant-time compare. For the expected scale (handful
  * of devices), a table scan is fine. If this ever needs to scale, an index
- * on apiKeyHash with a direct DB lookup (still constant-time for the single
+ * on deviceTokenHash with a direct DB lookup (still constant-time for the single
  * compare) would be the next step.
  */
-export async function findDeviceByApiKey(db: DbClient, apiKey: string): Promise<DeviceRecord | null> {
-  const candidateHash = hashApiKey(apiKey);
+export async function findDeviceByToken(db: DbClient, deviceToken: string): Promise<DeviceRecord | null> {
+  const candidateHash = hashDeviceToken(deviceToken);
   const allDevices = await db.select().from(schema.devices);
 
   for (const device of allDevices) {
-    if (compareApiKeyHash(candidateHash, device.apiKeyHash)) {
+    if (compareDeviceTokenHash(candidateHash, device.deviceTokenHash)) {
       return toDeviceRecord(device);
     }
   }
@@ -185,7 +185,7 @@ export async function findDeviceByApiKey(db: DbClient, apiKey: string): Promise<
   return null;
 }
 
-/** Strips the apiKeyHash from a raw DB row to produce a safe public record. */
+/** Strips the deviceTokenHash from a raw DB row to produce a safe public record. */
 function toDeviceRecord(row: typeof schema.devices.$inferSelect): DeviceRecord {
   return {
     id: row.id,

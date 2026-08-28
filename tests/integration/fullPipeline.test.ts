@@ -4,13 +4,13 @@
  * Runs against the real Docker Compose stack and exercises the complete flow:
  * 1. First-run setup wizard
  * 2. Login + session authentication
- * 3. Create a device, receive API key
+ * 3. Create a device, receive device token
  * 4. Create a static_text widget
  * 5. Create a dashboard and assign the widget to a slot
  * 6. Assign the dashboard to the device
  * 7. Fetch the rendered image from the LAN-only port (full pipeline: HTML → Puppeteer → conversion → PNG)
  * 8. Verify conditional requests (If-None-Match → 304)
- * 9. Verify invalid API key returns uniform 401
+ * 9. Verify invalid device token returns uniform 401
  */
 
 import { describe, expect, it, beforeAll } from 'vitest';
@@ -54,7 +54,7 @@ function saveCookie(response: Response): void {
 }
 
 describe('full production pipeline', () => {
-  let apiKey: string;
+  let deviceToken: string;
   let deviceId: number;
   let widgetId: number;
   let dashboardId: number;
@@ -118,7 +118,7 @@ describe('full production pipeline', () => {
   });
 
   // --- 4. Create device ---
-  it('device: creates a device and returns API key', async () => {
+  it('device: creates a device and returns device token', async () => {
     const res = await adminFetch('POST', '/api/devices', {
       name: 'Integration Test Device',
       resolutionWidth: 800,
@@ -127,20 +127,20 @@ describe('full production pipeline', () => {
       colorMode: 'monochrome',
     });
     expect(res.status).toBe(201);
-    const data = (await res.json()) as { id: number; apiKey: string };
-    expect(data.apiKey).toBeDefined();
-    expect(data.apiKey.length).toBeGreaterThan(10);
+    const data = (await res.json()) as { id: number; deviceToken: string };
+    expect(data.deviceToken).toBeDefined();
+    expect(data.deviceToken.length).toBeGreaterThan(10);
     expect(data.id).toBeGreaterThan(0);
-    apiKey = data.apiKey;
+    deviceToken = data.deviceToken;
     deviceId = data.id;
   });
 
-  it('device: API key is not shown in device list', async () => {
+  it('device: device token is not shown in device list', async () => {
     const res = await adminFetch('GET', '/api/devices');
     expect(res.status).toBe(200);
-    const devices = (await res.json()) as Array<{ apiKey?: string }>;
+    const devices = (await res.json()) as Array<{ deviceToken?: string }>;
     for (const d of devices) {
-      expect(d.apiKey).toBeUndefined();
+      expect(d.deviceToken).toBeUndefined();
     }
   });
 
@@ -192,8 +192,8 @@ describe('full production pipeline', () => {
   });
 
   // --- 8. Fetch image (full render pipeline) ---
-  it('image endpoint: fetches rendered PNG image with valid API key', async () => {
-    const res = await fetch(`${IMAGE_BASE}/image?api_key=${encodeURIComponent(apiKey)}`);
+  it('image endpoint: fetches rendered PNG image with valid device token', async () => {
+    const res = await fetch(`${IMAGE_BASE}/image?device_token=${encodeURIComponent(deviceToken)}`);
 
     // The full pipeline: HTML render → Puppeteer screenshot → monochrome conversion → cached → served
     expect(res.status).toBe(200);
@@ -214,36 +214,36 @@ describe('full production pipeline', () => {
   // --- 9. Conditional request (304) ---
   it('image endpoint: conditional request returns 304 when unchanged', async () => {
     // First, get the current ETag
-    const firstRes = await fetch(`${IMAGE_BASE}/image?api_key=${encodeURIComponent(apiKey)}`);
+    const firstRes = await fetch(`${IMAGE_BASE}/image?device_token=${encodeURIComponent(deviceToken)}`);
     expect(firstRes.status).toBe(200);
     const etag = firstRes.headers.get('etag');
     expect(etag).toBeTruthy();
 
     // Second request with If-None-Match
-    const secondRes = await fetch(`${IMAGE_BASE}/image?api_key=${encodeURIComponent(apiKey)}`, {
+    const secondRes = await fetch(`${IMAGE_BASE}/image?device_token=${encodeURIComponent(deviceToken)}`, {
       headers: { 'If-None-Match': etag! },
     });
     expect(secondRes.status).toBe(304);
   });
 
-  // --- 10. Invalid API key ---
-  it('image endpoint: invalid API key returns uniform 401', async () => {
-    const res = await fetch(`${IMAGE_BASE}/image?api_key=completely-invalid-key`);
+  // --- 10. Invalid device token ---
+  it('image endpoint: invalid device token returns uniform 401', async () => {
+    const res = await fetch(`${IMAGE_BASE}/image?device_token=completely-invalid-token`);
     expect(res.status).toBe(401);
     const data = (await res.json()) as { error: string };
     expect(data.error).toBe('Unauthorized');
   });
 
-  it('image endpoint: missing API key returns uniform 401', async () => {
+  it('image endpoint: missing device token returns uniform 401', async () => {
     const res = await fetch(`${IMAGE_BASE}/image`);
     expect(res.status).toBe(401);
     const data = (await res.json()) as { error: string };
     expect(data.error).toBe('Unauthorized');
   });
 
-  it('image endpoint: responses for missing and invalid keys are identical', async () => {
+  it('image endpoint: responses for missing and invalid tokens are identical', async () => {
     const missingRes = await fetch(`${IMAGE_BASE}/image`);
-    const invalidRes = await fetch(`${IMAGE_BASE}/image?api_key=fake`);
+    const invalidRes = await fetch(`${IMAGE_BASE}/image?device_token=fake`);
 
     expect(missingRes.status).toBe(invalidRes.status);
     const missingBody = await missingRes.text();

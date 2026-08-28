@@ -13,14 +13,38 @@ const unitSystem = ref('metric');
 const error = ref('');
 const submitting = ref(false);
 
-// Generate timezone options
-const timezones: string[] = (() => {
+// Generate timezone options with GMT offset
+const timezoneOptions: { value: string; label: string }[] = (() => {
+  let zones: string[];
   try {
-    return Intl.supportedValuesOf('timeZone');
+    zones = Intl.supportedValuesOf('timeZone');
   } catch {
-    // Fallback for older browsers
-    return ['UTC', 'Europe/Rome', 'Europe/London', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo'];
+    zones = ['UTC', 'Europe/Rome', 'Europe/London', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo'];
   }
+
+  const now = Date.now();
+
+  return zones.map((tz) => {
+    let offset = '';
+    try {
+      // Format a date in the target timezone to extract the UTC offset
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        timeZoneName: 'shortOffset',
+      }).formatToParts(now);
+      const tzPart = parts.find((p) => p.type === 'timeZoneName');
+      if (tzPart) {
+        // Normalise "GMT" alone to "GMT+0"
+        offset = tzPart.value === 'GMT' ? 'GMT+0' : tzPart.value;
+      }
+    } catch {
+      // Fallback: no offset shown
+    }
+    return {
+      value: tz,
+      label: offset ? `${tz} (${offset})` : tz,
+    };
+  });
 })();
 
 async function handleSubmit() {
@@ -112,7 +136,7 @@ async function handleSubmit() {
         <div class="form-group">
           <label for="timezone">Timezone</label>
           <select id="timezone" v-model="timezone" data-testid="setup-timezone">
-            <option v-for="tz in timezones" :key="tz" :value="tz">{{ tz }}</option>
+            <option v-for="tz in timezoneOptions" :key="tz.value" :value="tz.value">{{ tz.label }}</option>
           </select>
         </div>
 

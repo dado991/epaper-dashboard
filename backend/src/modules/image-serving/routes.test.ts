@@ -2,8 +2,8 @@
  * Integration tests for the device image-serving endpoint (Task 10).
  *
  * Tests cover:
- * - Valid key returns image with correct headers (Req 6.1, 6.3)
- * - Invalid/missing key returns uniform 401/403 (Req 1.3, 1.4)
+ * - Valid token returns image with correct headers (Req 6.1, 6.3)
+ * - Invalid/missing token returns uniform 401/403 (Req 1.3, 1.4)
  * - Cache-miss triggers a render (Req 6.2)
  * - Conditional request returns 304 when unchanged (Req 6.4)
  * - Image endpoint is only on the LAN port, not admin (Req 6.5)
@@ -85,7 +85,7 @@ describe('image-serving endpoint (GET /image)', () => {
    */
   async function seedDeviceWithDashboard(opts?: {
     skipCache?: boolean;
-  }): Promise<{ apiKey: string; deviceId: number; dashboardId: number }> {
+  }): Promise<{ deviceToken: string; deviceId: number; dashboardId: number }> {
     // Create a dashboard
     const [dashboard] = await db
       .insert(schema.dashboards)
@@ -125,11 +125,11 @@ describe('image-serving endpoint (GET /image)', () => {
       });
     }
 
-    return { apiKey: device.apiKey, deviceId: device.id, dashboardId: dashboard!.id };
+    return { deviceToken: device.deviceToken, deviceId: device.id, dashboardId: dashboard!.id };
   }
 
   describe('authentication (Req 1.3, 1.4)', () => {
-    it('returns uniform 401 when api_key is missing', async () => {
+    it('returns uniform 401 when device_token is missing', async () => {
       const resp = await imageApp.inject({
         method: 'GET',
         url: '/image',
@@ -138,27 +138,27 @@ describe('image-serving endpoint (GET /image)', () => {
       expect(resp.json()).toEqual({ error: 'Unauthorized' });
     });
 
-    it('returns uniform 401 when api_key is empty', async () => {
+    it('returns uniform 401 when device_token is empty', async () => {
       const resp = await imageApp.inject({
         method: 'GET',
-        url: '/image?api_key=',
+        url: '/image?device_token=',
       });
       expect(resp.statusCode).toBe(401);
       expect(resp.json()).toEqual({ error: 'Unauthorized' });
     });
 
-    it('returns uniform 401 when api_key is invalid/unknown', async () => {
+    it('returns uniform 401 when device_token is invalid/unknown', async () => {
       await seedDeviceWithDashboard();
 
       const resp = await imageApp.inject({
         method: 'GET',
-        url: '/image?api_key=totally-invalid-key-that-does-not-exist',
+        url: '/image?device_token=totally-invalid-token-that-does-not-exist',
       });
       expect(resp.statusCode).toBe(401);
       expect(resp.json()).toEqual({ error: 'Unauthorized' });
     });
 
-    it('returns identical response body for missing vs invalid keys (property 2)', async () => {
+    it('returns identical response body for missing vs invalid tokens (property 2)', async () => {
       await seedDeviceWithDashboard();
 
       const missingResp = await imageApp.inject({
@@ -167,7 +167,7 @@ describe('image-serving endpoint (GET /image)', () => {
       });
       const invalidResp = await imageApp.inject({
         method: 'GET',
-        url: '/image?api_key=invalid-key',
+        url: '/image?device_token=invalid-token',
       });
 
       expect(missingResp.statusCode).toBe(invalidResp.statusCode);
@@ -176,12 +176,12 @@ describe('image-serving endpoint (GET /image)', () => {
   });
 
   describe('serving cached image (Req 6.1, 6.3)', () => {
-    it('returns the cached image with correct headers for a valid key', async () => {
-      const { apiKey } = await seedDeviceWithDashboard();
+    it('returns the cached image with correct headers for a valid token', async () => {
+      const { deviceToken } = await seedDeviceWithDashboard();
 
       const resp = await imageApp.inject({
         method: 'GET',
-        url: `/image?api_key=${apiKey}`,
+        url: `/image?device_token=${deviceToken}`,
       });
 
       expect(resp.statusCode).toBe(200);
@@ -205,7 +205,7 @@ describe('image-serving endpoint (GET /image)', () => {
 
       const resp = await imageApp.inject({
         method: 'GET',
-        url: `/image?api_key=${device.apiKey}`,
+        url: `/image?device_token=${device.deviceToken}`,
       });
 
       expect(resp.statusCode).toBe(404);
@@ -215,11 +215,11 @@ describe('image-serving endpoint (GET /image)', () => {
 
   describe('conditional requests (Req 6.4)', () => {
     it('returns 304 when If-None-Match matches the ETag', async () => {
-      const { apiKey } = await seedDeviceWithDashboard();
+      const { deviceToken } = await seedDeviceWithDashboard();
 
       const resp = await imageApp.inject({
         method: 'GET',
-        url: `/image?api_key=${apiKey}`,
+        url: `/image?device_token=${deviceToken}`,
         headers: {
           'if-none-match': '"abc123hash"',
         },
@@ -230,11 +230,11 @@ describe('image-serving endpoint (GET /image)', () => {
     });
 
     it('returns 200 when If-None-Match does not match', async () => {
-      const { apiKey } = await seedDeviceWithDashboard();
+      const { deviceToken } = await seedDeviceWithDashboard();
 
       const resp = await imageApp.inject({
         method: 'GET',
-        url: `/image?api_key=${apiKey}`,
+        url: `/image?device_token=${deviceToken}`,
         headers: {
           'if-none-match': '"stale-hash"',
         },
@@ -245,14 +245,14 @@ describe('image-serving endpoint (GET /image)', () => {
     });
 
     it('returns 304 when If-Modified-Since is at or after generatedAt', async () => {
-      const { apiKey } = await seedDeviceWithDashboard();
+      const { deviceToken } = await seedDeviceWithDashboard();
 
       // Use a date far in the future to guarantee it's >= generatedAt
       const futureDate = new Date(Date.now() + 86400000).toUTCString();
 
       const resp = await imageApp.inject({
         method: 'GET',
-        url: `/image?api_key=${apiKey}`,
+        url: `/image?device_token=${deviceToken}`,
         headers: {
           'if-modified-since': futureDate,
         },
@@ -263,14 +263,14 @@ describe('image-serving endpoint (GET /image)', () => {
     });
 
     it('returns 200 when If-Modified-Since is before generatedAt', async () => {
-      const { apiKey } = await seedDeviceWithDashboard();
+      const { deviceToken } = await seedDeviceWithDashboard();
 
       // Use a date far in the past
       const pastDate = new Date('2020-01-01T00:00:00Z').toUTCString();
 
       const resp = await imageApp.inject({
         method: 'GET',
-        url: `/image?api_key=${apiKey}`,
+        url: `/image?device_token=${deviceToken}`,
         headers: {
           'if-modified-since': pastDate,
         },
@@ -283,11 +283,11 @@ describe('image-serving endpoint (GET /image)', () => {
 
   describe('cache-miss triggers render (Req 6.2)', () => {
     it('triggers a render when no cache exists and returns the image', async () => {
-      const { apiKey, dashboardId } = await seedDeviceWithDashboard({ skipCache: true });
+      const { deviceToken, dashboardId } = await seedDeviceWithDashboard({ skipCache: true });
 
       const resp = await imageApp.inject({
         method: 'GET',
-        url: `/image?api_key=${apiKey}`,
+        url: `/image?device_token=${deviceToken}`,
       });
 
       // The mock fetcher should have been called
@@ -309,11 +309,11 @@ describe('image-serving endpoint (GET /image)', () => {
         new Error('Render container unreachable'),
       );
 
-      const { apiKey } = await seedDeviceWithDashboard({ skipCache: true });
+      const { deviceToken } = await seedDeviceWithDashboard({ skipCache: true });
 
       const resp = await imageApp.inject({
         method: 'GET',
-        url: `/image?api_key=${apiKey}`,
+        url: `/image?device_token=${deviceToken}`,
       });
 
       expect(resp.statusCode).toBe(503);
@@ -330,7 +330,7 @@ describe('image-serving endpoint (GET /image)', () => {
       // successful image response.
       const resp = await adminApp.inject({
         method: 'GET',
-        url: '/image?api_key=some-key',
+        url: '/image?device_token=some-token',
       });
 
       // The admin app returns 401 because the auth hook catches it —

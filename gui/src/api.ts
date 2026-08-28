@@ -94,7 +94,7 @@ export interface Device {
 }
 
 export interface DeviceWithKey extends Device {
-  apiKey: string;
+  deviceToken: string;
 }
 
 export function listDevices() {
@@ -132,7 +132,7 @@ export function deleteDevice(id: number) {
   return request<void>('DELETE', `/api/devices/${id}`);
 }
 
-export function regenerateApiKey(id: number) {
+export function regenerateDeviceToken(id: number) {
   return request<DeviceWithKey>('POST', `/api/devices/${id}/regenerate-key`);
 }
 

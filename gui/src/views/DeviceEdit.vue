@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getDevice, updateDevice, regenerateApiKey, listDashboards, assignDashboardToDevice, resolveImageBaseUrl, ApiError, type Dashboard } from '../api';
+import { getDevice, updateDevice, regenerateDeviceToken, listDashboards, assignDashboardToDevice, resolveImageBaseUrl, ApiError, type Dashboard } from '../api';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 
 const route = useRoute();
@@ -18,11 +18,11 @@ const colorMode = ref('monochrome');
 const error = ref('');
 const submitting = ref(false);
 const loading = ref(true);
-const newApiKey = ref('');
+const newDeviceToken = ref('');
 const copied = ref(false);
 const imageUrl = ref('');
 const urlCopied = ref(false);
-const apiKeyBoxRef = ref<HTMLElement | null>(null);
+const tokenBoxRef = ref<HTMLElement | null>(null);
 
 // Dashboard assignment
 const compatibleDashboards = ref<Dashboard[]>([]);
@@ -91,29 +91,29 @@ async function handleSubmit() {
 
 async function handleRegenerateKey() {
   const ok = await confirmDialog({
-    title: 'Regenerate API Key',
-    message: 'Regenerate API key? The current key will be permanently invalidated.',
+    title: 'Regenerate Device Token',
+    message: 'Regenerate device token? The current token will be permanently invalidated.',
     confirmLabel: 'Regenerate',
     variant: 'danger',
   });
   if (!ok) return;
   try {
-    const result = await regenerateApiKey(deviceId);
-    newApiKey.value = result.apiKey;
+    const result = await regenerateDeviceToken(deviceId);
+    newDeviceToken.value = result.deviceToken;
 
     try {
       const imageBaseUrl = await resolveImageBaseUrl();
-      imageUrl.value = `${imageBaseUrl}/image?api_key=${encodeURIComponent(result.apiKey)}`;
+      imageUrl.value = `${imageBaseUrl}/image?device_token=${encodeURIComponent(result.deviceToken)}`;
     } catch {
-      imageUrl.value = `/image?api_key=${encodeURIComponent(result.apiKey)}`;
+      imageUrl.value = `/image?device_token=${encodeURIComponent(result.deviceToken)}`;
     }
 
     await nextTick();
-    apiKeyBoxRef.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    tokenBoxRef.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   } catch (err) {
     if (err instanceof ApiError) {
       const body = err.body as { error?: string };
-      error.value = body?.error ?? 'Failed to regenerate API key';
+      error.value = body?.error ?? 'Failed to regenerate device token';
     } else {
       error.value = 'An unexpected error occurred';
     }
@@ -141,11 +141,11 @@ async function handleAssignDashboard() {
 
 async function copyKey() {
   try {
-    await navigator.clipboard.writeText(newApiKey.value);
+    await navigator.clipboard.writeText(newDeviceToken.value);
     copied.value = true;
     setTimeout(() => (copied.value = false), 2000);
   } catch {
-    fallbackCopy(newApiKey.value);
+    fallbackCopy(newDeviceToken.value);
     copied.value = true;
     setTimeout(() => (copied.value = false), 2000);
   }
@@ -307,23 +307,23 @@ function fallbackCopy(text: string) {
 
       <hr style="margin: 1.5rem 0" />
 
-      <!-- API Key section -->
+      <!-- Device Token section -->
       <div>
-        <h2 class="section-title">API Key</h2>
+        <h2 class="section-title">Device Token</h2>
         <p class="section-help">
-          Regenerate the API key for this device. The current key will be invalidated immediately.
+          Regenerate the device token. The current token will be invalidated immediately.
         </p>
         <button class="btn btn-danger" @click="handleRegenerateKey" data-testid="regenerate-key-btn">
-          Regenerate API Key
+          Regenerate Device Token
         </button>
 
-        <div v-if="newApiKey" ref="apiKeyBoxRef" class="api-key-box" data-testid="regenerated-key-display">
-          <h3 style="color: #c0392b; margin-bottom: 0.5rem">New API Key</h3>
+        <div v-if="newDeviceToken" ref="tokenBoxRef" class="api-key-box" data-testid="regenerated-key-display">
+          <h3 style="color: #c0392b; margin-bottom: 0.5rem">New Device Token</h3>
           <p style="margin-bottom: 0.75rem; font-size: 0.9rem">
-            Copy this key now. It will <strong>not be shown again</strong>.
+            Copy this token now. It will <strong>not be shown again</strong>.
           </p>
           <div class="key-row">
-            <code data-testid="regenerated-key-value">{{ newApiKey }}</code>
+            <code data-testid="regenerated-key-value">{{ newDeviceToken }}</code>
             <button class="btn" @click="copyKey">
               {{ copied ? 'Copied!' : 'Copy' }}
             </button>

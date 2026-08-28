@@ -83,7 +83,7 @@ async function waitFor(
 }
 
 describe('render pipeline', () => {
-  let apiKey: string;
+  let deviceToken: string;
   let deviceId: number;
   let widgetId: number;
   let dashboardId: number;
@@ -223,8 +223,8 @@ describe('render pipeline', () => {
       colorMode: 'monochrome',
     });
     expect(devRes.status).toBe(201);
-    const devData = (await devRes.json()) as { id: number; apiKey: string };
-    apiKey = devData.apiKey;
+    const devData = (await devRes.json()) as { id: number; deviceToken: string };
+    deviceToken = devData.deviceToken;
     deviceId = devData.id;
 
     const assignRes = await adminFetch('POST', `/api/devices/${deviceId}/assign-dashboard`, {
@@ -255,7 +255,7 @@ describe('render pipeline', () => {
   // ─── 7. GET /image serves the result ────────────────────────────────────
 
   it('GET /image serves the rendered PNG for the device', async () => {
-    const res = await fetch(`${IMAGE_BASE}/image?api_key=${encodeURIComponent(apiKey)}`);
+    const res = await fetch(`${IMAGE_BASE}/image?device_token=${encodeURIComponent(deviceToken)}`);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('image/png');
     expect(res.headers.get('etag')).toBeTruthy();
@@ -271,7 +271,7 @@ describe('render pipeline', () => {
     // Record the current render_cache state (etag + last-modified) before the
     // scheduler fires. We'll detect a scheduler-driven re-render by comparing
     // the Last-Modified header after the dashboard becomes due.
-    const beforeRes = await fetch(`${IMAGE_BASE}/image?api_key=${encodeURIComponent(apiKey)}`);
+    const beforeRes = await fetch(`${IMAGE_BASE}/image?device_token=${encodeURIComponent(deviceToken)}`);
     expect(beforeRes.status).toBe(200);
     const beforeLastModified = beforeRes.headers.get('last-modified');
     expect(beforeLastModified).toBeTruthy();
@@ -306,7 +306,7 @@ describe('render pipeline', () => {
     // backdated value, which proves the scheduler triggered a fresh render.
     await waitFor(
       async () => {
-        const res = await fetch(`${IMAGE_BASE}/image?api_key=${encodeURIComponent(apiKey)}`);
+        const res = await fetch(`${IMAGE_BASE}/image?device_token=${encodeURIComponent(deviceToken)}`);
         if (res.status !== 200) return false;
         const lm = res.headers.get('last-modified');
         // The backdated generatedAt is 2000-01-01, so any real re-render
@@ -319,7 +319,7 @@ describe('render pipeline', () => {
     );
 
     // Final verification: the image is a fresh PNG from the scheduler re-render
-    const afterRes = await fetch(`${IMAGE_BASE}/image?api_key=${encodeURIComponent(apiKey)}`);
+    const afterRes = await fetch(`${IMAGE_BASE}/image?device_token=${encodeURIComponent(deviceToken)}`);
     expect(afterRes.status).toBe(200);
     expect(afterRes.headers.get('content-type')).toBe('image/png');
     const afterBody = Buffer.from(await afterRes.arrayBuffer());
