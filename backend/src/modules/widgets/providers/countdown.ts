@@ -1,5 +1,6 @@
 import type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
 import { typographyToCss, type TypographyConfig } from './typography.js';
+import { strings } from './i18n.js';
 import dayjs from './dayjsSetup.js';
 
 export interface CountdownConfig extends TypographyConfig {
@@ -19,13 +20,23 @@ export interface CountdownData {
   minutes: number;
   seconds: number;
   isPast: boolean;
+  /**
+   * Language-dependent past-event message, resolved at fetch time from
+   * `strings(ctx.language).countdownEventPassed` and rendered verbatim.
+   */
+  pastMessage: string;
 }
 
 /**
  * Computes the countdown breakdown from a given "now" to a target date.
  * Exported for testability (date-math edge cases).
  */
-export function computeCountdown(now: Date, targetDate: Date, label: string): CountdownData {
+export function computeCountdown(
+  now: Date,
+  targetDate: Date,
+  label: string,
+  pastMessage: string,
+): CountdownData {
   const remainingMs = targetDate.getTime() - now.getTime();
   const isPast = remainingMs <= 0;
   const absMs = Math.abs(remainingMs);
@@ -45,6 +56,7 @@ export function computeCountdown(now: Date, targetDate: Date, label: string): Co
     minutes,
     seconds,
     isPast,
+    pastMessage,
   };
 }
 
@@ -80,14 +92,16 @@ export const countdownProvider: WidgetProvider<CountdownConfig, CountdownData> =
       throw new Error(`Invalid targetDate: ${config.targetDate}`);
     }
 
-    return computeCountdown(now, target, config.label ?? '');
+    return computeCountdown(now, target, config.label ?? '', strings(ctx.language).countdownEventPassed);
   },
 
   render(data: CountdownData, config: CountdownConfig): HtmlFragment {
     const css = typographyToCss(config);
     const labelHtml = data.label ? `<div style="font-size:14px;margin-bottom:4px">${escapeHtml(data.label)}</div>` : '';
     if (data.isPast) {
-      return `<div style="${css}">${labelHtml}<div style="font-size:20px;font-weight:bold">Event passed</div></div>`;
+      // Fall back to the English message for stale cached data predating this field.
+      const pastMessage = data.pastMessage ?? strings('en').countdownEventPassed;
+      return `<div style="${css}">${labelHtml}<div style="font-size:20px;font-weight:bold">${escapeHtml(pastMessage)}</div></div>`;
     }
     const parts: string[] = [];
     if (data.days > 0) parts.push(`${data.days}d`);

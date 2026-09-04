@@ -12,6 +12,8 @@
 export interface ProviderContext {
   timezone: string;
   unitSystem: 'metric' | 'imperial';
+  language: 'en' | 'it';
+  locale: 'en' | 'it';
 }
 
 /**

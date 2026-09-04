@@ -80,6 +80,8 @@ export interface RenderDashboardInput {
   boxBorderWidth?: number;
   boxBorderColor?: string;
   boxBackground?: string;
+  /** BCP-47 language tag emitted as the root `<html lang>` attribute. Defaults to 'en'. */
+  language?: string;
 }
 
 /**
@@ -115,8 +117,10 @@ export function renderDashboardHtml(input: RenderDashboardInput, baseUrl = '/sta
   // Add gap when borders are visible so slots don't merge their borders
   const gridGap = hasBorder ? `gap: ${borderWidth}px;` : 'gap: 0;';
 
+  const lang = escapeHtmlAttr(input.language ?? 'en');
+
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${lang}">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=${input.resolutionWidth}, initial-scale=1" />
@@ -211,6 +215,7 @@ export function renderWidgetPreviewHtml(
   data: unknown,
   resolution: PreviewResolution,
   baseUrl = '/static',
+  language?: string,
 ): string {
   const provider = getProvider(widgetType);
   let content: string;
@@ -225,8 +230,10 @@ export function renderWidgetPreviewHtml(
     content = `<div class="slot-error">Unknown widget type: ${escapeHtml(widgetType)}</div>`;
   }
 
+  const lang = escapeHtmlAttr(language ?? 'en');
+
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${lang}">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=${resolution.width}, initial-scale=1" />
@@ -335,4 +342,13 @@ function escapeHtml(str: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+/**
+ * Escapes a string for safe use inside a double-quoted HTML attribute value.
+ * Reuses the same entity escaping as {@link escapeHtml}, which already handles
+ * the quote character.
+ */
+function escapeHtmlAttr(str: string): string {
+  return escapeHtml(str);
 }

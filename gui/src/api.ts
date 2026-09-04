@@ -47,6 +47,8 @@ export function postSetup(data: {
   password: string;
   timezone: string;
   unitSystem: string;
+  language?: string;
+  locale?: string;
 }) {
   return request<{ id: number; username: string }>('POST', '/api/setup', data);
 }

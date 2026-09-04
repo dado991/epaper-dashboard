@@ -6,7 +6,7 @@ describe('computeCountdown', () => {
     const now = new Date('2025-01-01T00:00:00Z');
     const target = new Date('2025-01-03T04:30:15Z');
 
-    const result = computeCountdown(now, target, 'Test');
+    const result = computeCountdown(now, target, 'Test', 'Event passed');
 
     expect(result.isPast).toBe(false);
     expect(result.days).toBe(2);
@@ -22,7 +22,7 @@ describe('computeCountdown', () => {
     const now = new Date('2025-06-15T12:00:00Z');
     const target = new Date('2025-06-14T10:00:00Z');
 
-    const result = computeCountdown(now, target, 'Past event');
+    const result = computeCountdown(now, target, 'Past event', 'Event passed');
 
     expect(result.isPast).toBe(true);
     expect(result.remainingMs).toBeLessThan(0);
@@ -37,7 +37,7 @@ describe('computeCountdown', () => {
     const now = new Date('2025-03-20T15:00:00Z');
     const target = new Date('2025-03-20T15:00:00Z');
 
-    const result = computeCountdown(now, target, '');
+    const result = computeCountdown(now, target, '', 'Event passed');
 
     expect(result.isPast).toBe(true); // 0ms remaining is treated as past
     expect(result.remainingMs).toBe(0);
@@ -51,7 +51,7 @@ describe('computeCountdown', () => {
     const now = new Date('2025-12-31T23:59:59Z');
     const target = new Date('2026-01-01T00:00:00Z');
 
-    const result = computeCountdown(now, target, 'New Year');
+    const result = computeCountdown(now, target, 'New Year', 'Event passed');
 
     expect(result.isPast).toBe(false);
     expect(result.days).toBe(0);
@@ -65,7 +65,7 @@ describe('computeCountdown', () => {
     const now = new Date('2025-01-01T00:00:00Z');
     const target = new Date('2027-01-01T00:00:00Z');
 
-    const result = computeCountdown(now, target, 'Far future');
+    const result = computeCountdown(now, target, 'Far future', 'Event passed');
 
     expect(result.isPast).toBe(false);
     // 2 years = 730 or 731 days depending on leap year (2025 is not, 2026 is not → 730 days)
@@ -79,7 +79,7 @@ describe('computeCountdown', () => {
     const now = new Date('2025-06-01T12:00:00.000Z');
     const target = new Date('2025-06-01T12:00:00.999Z');
 
-    const result = computeCountdown(now, target, '');
+    const result = computeCountdown(now, target, '', 'Event passed');
 
     // 999ms < 1 second → all zeros since we floor to seconds
     expect(result.isPast).toBe(false);
@@ -94,7 +94,7 @@ describe('computeCountdown', () => {
     const now = new Date('2025-04-10T08:00:00Z');
     const target = new Date('2025-04-11T08:00:00Z');
 
-    const result = computeCountdown(now, target, '');
+    const result = computeCountdown(now, target, '', 'Event passed');
 
     expect(result.isPast).toBe(false);
     expect(result.days).toBe(1);
@@ -105,7 +105,7 @@ describe('computeCountdown', () => {
 });
 
 describe('countdownProvider.fetch', () => {
-  const ctx = { timezone: 'UTC', unitSystem: 'metric' as const };
+  const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
 
   it('rejects an invalid target date', async () => {
     await expect(

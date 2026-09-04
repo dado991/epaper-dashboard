@@ -32,7 +32,10 @@ export const datetimeProvider: WidgetProvider<DatetimeConfig, DatetimeData> = {
 
     // formatPattern takes priority over legacy format (Requirement 9.5, 9.6)
     if (config.formatPattern) {
-      const formatted = dayjs(now).tz(tz).format(config.formatPattern);
+      // Apply the configured locale so dayjs produces localized month/day
+      // names, keeping dayjs consistent with the Intl-based helpers under the
+      // same ctx.locale value (Requirement 7.1, 7.3).
+      const formatted = dayjs(now).tz(tz).locale(bcp47ToDayjs(ctx.locale)).format(config.formatPattern);
       return { iso: now.toISOString(), formatted };
     }
 
@@ -61,6 +64,15 @@ export const datetimeProvider: WidgetProvider<DatetimeConfig, DatetimeData> = {
     return `<time datetime="${data.iso}" style="${style}">${escapeHtml(data.formatted)}</time>`;
   },
 };
+
+/**
+ * Maps our locale value to a dayjs locale key. dayjs uses short locale codes
+ * (`'it'`, `'en'`) rather than full BCP 47 tags. `en` is dayjs's built-in
+ * default; the Italian locale is registered in dayjsSetup.ts.
+ */
+function bcp47ToDayjs(locale: ProviderContext['locale'] | undefined): string {
+  return locale === 'it' ? 'it' : 'en';
+}
 
 function escapeHtml(str: string): string {
   return str

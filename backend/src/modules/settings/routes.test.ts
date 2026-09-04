@@ -204,3 +204,479 @@ describe('settings routes: setup -> login -> protected route flow', () => {
     await app.close();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Setup wizard language/locale (widget-content localization at first-run)
+//
+// POST /api/setup accepts optional `language`/`locale`. They apply to widget /
+// rendered output only. When omitted they default to 'en'; when present they
+// are validated against the supported set and persisted, and an invalid value
+// is rejected with 400 without completing setup.
+// ---------------------------------------------------------------------------
+describe('settings routes: POST /api/setup language/locale', () => {
+  let cleanup: (() => void) | undefined;
+  let app: FastifyInstance | undefined;
+
+  afterEach(async () => {
+    if (app) {
+      await app.close();
+      app = undefined;
+    }
+    cleanup?.();
+    cleanup = undefined;
+  });
+
+  function setupAppWithDb(): { app: FastifyInstance; db: ReturnType<typeof createTestDb>['db'] } {
+    const created = createTestDb();
+    cleanup = created.cleanup;
+    const built = buildApp({ listener: 'admin', db: created.db, sessionSecret: SESSION_SECRET });
+    app = built;
+    return { app: built, db: created.db };
+  }
+
+  it('persists a chosen language/locale from the setup payload', async () => {
+    const { app: a, db } = setupAppWithDb();
+
+    const res = await a.inject({
+      method: 'POST',
+      url: '/api/setup',
+      payload: {
+        username: 'admin',
+        password: 'super-secret-password',
+        timezone: 'Europe/Rome',
+        unitSystem: 'metric',
+        language: 'it',
+        locale: 'it',
+      },
+    });
+    expect(res.statusCode).toBe(201);
+
+    const row = await db.query.settings.findFirst();
+    expect(row?.language).toBe('it');
+    expect(row?.locale).toBe('it');
+  });
+
+  it("defaults language/locale to 'en' when omitted from the setup payload", async () => {
+    const { app: a, db } = setupAppWithDb();
+
+    const res = await a.inject({
+      method: 'POST',
+      url: '/api/setup',
+      payload: {
+        username: 'admin',
+        password: 'super-secret-password',
+        timezone: 'Europe/Rome',
+        unitSystem: 'metric',
+      },
+    });
+    expect(res.statusCode).toBe(201);
+
+    const row = await db.query.settings.findFirst();
+    expect(row?.language).toBe('en');
+    expect(row?.locale).toBe('en');
+  });
+
+  it('rejects an invalid language with 400 and does not complete setup', async () => {
+    const { app: a, db } = setupAppWithDb();
+
+    const res = await a.inject({
+      method: 'POST',
+      url: '/api/setup',
+      payload: {
+        username: 'admin',
+        password: 'super-secret-password',
+        timezone: 'Europe/Rome',
+        unitSystem: 'metric',
+        language: 'fr',
+      },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toHaveProperty('error');
+
+    // Setup did not complete: no settings row was written.
+    const row = await db.query.settings.findFirst();
+    expect(row).toBeUndefined();
+  });
+
+  it('rejects an invalid locale with 400 and does not complete setup', async () => {
+    const { app: a, db } = setupAppWithDb();
+
+    const res = await a.inject({
+      method: 'POST',
+      url: '/api/setup',
+      payload: {
+        username: 'admin',
+        password: 'super-secret-password',
+        timezone: 'Europe/Rome',
+        unitSystem: 'metric',
+        locale: 'de',
+      },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toHaveProperty('error');
+
+    const row = await db.query.settings.findFirst();
+    expect(row).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Localization settings routes (Feature: widget-dashboard-localization)
+//
+// Route-level tests for GET/PATCH /api/settings. Instead of the full admin
+// listener (which sits behind the session auth hook and would require a login
+// round-trip per request), these register only `registerSettingsRoutes` on a
+// bare Fastify instance and seed the single settings row directly via Drizzle.
+// GET/PATCH /api/settings never touch the session, so no cookie/session plugin
+// is needed. The single-row `settings` table must contain a row before
+// updates/reads work, so every setup seeds one first.
+// ---------------------------------------------------------------------------
+import fc from 'fast-check';
+import Fastify from 'fastify';
+import type { DbClient } from '../../db/client.js';
+import * as schema from '../../db/schema.js';
+import { registerSettingsRoutes } from './routes.js';
+import type { Language, Locale, UnitSystem } from './service.js';
+
+/**
+ * Seeds the single settings row (id = 1) with the given non-secret values,
+ * clearing any existing row first so each caller starts from a deterministic
+ * state. `adminUsername`/`adminPasswordHash` are placeholders irrelevant to
+ * the settings view under test.
+ */
+async function seedSettingsRow(
+  db: DbClient,
+  values: { timezone: string; unitSystem: UnitSystem; language: Language; locale: Locale },
+): Promise<void> {
+  await db.delete(schema.settings);
+  await db.insert(schema.settings).values({
+    id: 1,
+    adminUsername: 'admin',
+    adminPasswordHash: 'seed-hash',
+    timezone: values.timezone,
+    unitSystem: values.unitSystem,
+    language: values.language,
+    locale: values.locale,
+  });
+}
+
+/**
+ * Builds a bare Fastify instance with only the settings routes registered and
+ * a freshly migrated temp SQLite DB. Callers must `await app.close()` and call
+ * `cleanup()` when finished.
+ */
+function setupSettingsApp(): { app: FastifyInstance; db: DbClient; cleanup: () => void } {
+  const { db, cleanup } = createTestDb();
+  const app = Fastify() as unknown as FastifyInstance;
+  registerSettingsRoutes(app, db);
+  return { app, db, cleanup };
+}
+
+describe('Feature: widget-dashboard-localization, Property 3: Invalid language or locale is rejected without mutation', () => {
+  /**
+   * **Validates: Requirements 1.3, 1.4, 3.4, 3.5, 11.2**
+   *
+   * Route-level via `inject`. For any stored valid settings and any invalid
+   * submitted value (an arbitrary string that is not `en`/`it`) for `language`
+   * or `locale`, the PATCH response is 400 and a follow-up GET shows the stored
+   * value unchanged.
+   */
+  const NUM_RUNS = 100;
+  const TEST_TIMEOUT_MS = 60_000;
+
+  const validLanguageArb: fc.Arbitrary<Language> = fc.constantFrom<Language>('en', 'it');
+  const validLocaleArb: fc.Arbitrary<Locale> = fc.constantFrom<Locale>('en', 'it');
+  const validUnitSystemArb: fc.Arbitrary<UnitSystem> = fc.constantFrom<UnitSystem>(
+    'metric',
+    'imperial',
+  );
+  const validTimezoneArb: fc.Arbitrary<string> = fc.constantFrom(
+    'UTC',
+    'Europe/Rome',
+    'America/New_York',
+    'Asia/Tokyo',
+  );
+  // Arbitrary strings that are guaranteed not to be a supported value.
+  const invalidValueArb: fc.Arbitrary<string> = fc
+    .string()
+    .filter((s) => s !== 'en' && s !== 'it');
+  // Which field carries the invalid value on a given iteration.
+  const invalidFieldArb: fc.Arbitrary<'language' | 'locale'> = fc.constantFrom(
+    'language',
+    'locale',
+  );
+
+  it(
+    'rejects an invalid language/locale with 400 and leaves the stored value unchanged',
+    async () => {
+      const { app, db, cleanup } = setupSettingsApp();
+      try {
+        await app.ready();
+        await fc.assert(
+          fc.asyncProperty(
+            validLanguageArb,
+            validLocaleArb,
+            validTimezoneArb,
+            validUnitSystemArb,
+            invalidFieldArb,
+            invalidValueArb,
+            async (language, locale, timezone, unitSystem, field, invalidValue) => {
+              // Start each iteration from a known-good stored state.
+              await seedSettingsRow(db, { timezone, unitSystem, language, locale });
+
+              const patch = await app.inject({
+                method: 'PATCH',
+                url: '/api/settings',
+                payload: { [field]: invalidValue },
+              });
+
+              // Requirement 3.4/3.5: invalid value -> HTTP 400 with { error }.
+              expect(patch.statusCode).toBe(400);
+              expect(patch.json()).toHaveProperty('error');
+
+              // The stored settings are unchanged (no mutation occurred).
+              const get = await app.inject({ method: 'GET', url: '/api/settings' });
+              expect(get.statusCode).toBe(200);
+              const view = get.json();
+              expect(view.language).toBe(language);
+              expect(view.locale).toBe(locale);
+              expect(view.timezone).toBe(timezone);
+              expect(view.unitSystem).toBe(unitSystem);
+            },
+          ),
+          { numRuns: NUM_RUNS },
+        );
+      } finally {
+        await app.close();
+        cleanup();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe('settings routes: GET/PATCH /api/settings happy paths and edge cases', () => {
+  // Requirements 3.1, 3.4, 3.5
+  let app: FastifyInstance | undefined;
+  let db: DbClient | undefined;
+  let localCleanup: (() => void) | undefined;
+
+  afterEach(async () => {
+    if (app) {
+      await app.close();
+      app = undefined;
+    }
+    localCleanup?.();
+    localCleanup = undefined;
+    db = undefined;
+  });
+
+  function setup(seed: {
+    timezone: string;
+    unitSystem: UnitSystem;
+    language: Language;
+    locale: Locale;
+  }): { app: FastifyInstance; db: DbClient } {
+    const created = setupSettingsApp();
+    app = created.app;
+    db = created.db;
+    localCleanup = created.cleanup;
+    return { app: created.app, db: created.db };
+  }
+
+  it('GET returns the current stored values (Requirement 3.1)', async () => {
+    const { app: a, db: d } = setup({
+      timezone: 'UTC',
+      unitSystem: 'metric',
+      language: 'en',
+      locale: 'en',
+    });
+    await seedSettingsRow(d, {
+      timezone: 'Europe/Rome',
+      unitSystem: 'imperial',
+      language: 'it',
+      locale: 'it',
+    });
+
+    const response = await a.inject({ method: 'GET', url: '/api/settings' });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      timezone: 'Europe/Rome',
+      unitSystem: 'imperial',
+      language: 'it',
+      locale: 'it',
+    });
+  });
+
+  it('GET returns 404 with { error } when no settings row exists', async () => {
+    const { app: a } = setup({
+      timezone: 'UTC',
+      unitSystem: 'metric',
+      language: 'en',
+      locale: 'en',
+    });
+    // Intentionally do NOT seed a row.
+
+    const response = await a.inject({ method: 'GET', url: '/api/settings' });
+
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toHaveProperty('error');
+  });
+
+  it('PATCH updates a single field (language only) and leaves others unchanged (Requirement 3.6)', async () => {
+    const { app: a, db: d } = setup({
+      timezone: 'UTC',
+      unitSystem: 'metric',
+      language: 'en',
+      locale: 'en',
+    });
+    await seedSettingsRow(d, {
+      timezone: 'Europe/Rome',
+      unitSystem: 'metric',
+      language: 'en',
+      locale: 'en',
+    });
+
+    const response = await a.inject({
+      method: 'PATCH',
+      url: '/api/settings',
+      payload: { language: 'it' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      timezone: 'Europe/Rome',
+      unitSystem: 'metric',
+      language: 'it',
+      locale: 'en',
+    });
+  });
+
+  it('PATCH updates locale only and leaves language unchanged', async () => {
+    const { app: a, db: d } = setup({
+      timezone: 'UTC',
+      unitSystem: 'metric',
+      language: 'it',
+      locale: 'en',
+    });
+    await seedSettingsRow(d, {
+      timezone: 'UTC',
+      unitSystem: 'metric',
+      language: 'it',
+      locale: 'en',
+    });
+
+    const response = await a.inject({
+      method: 'PATCH',
+      url: '/api/settings',
+      payload: { locale: 'it' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const view = response.json();
+    expect(view.locale).toBe('it');
+    expect(view.language).toBe('it');
+  });
+
+  it('PATCH with an empty body is a no-op that returns the current values', async () => {
+    const { app: a, db: d } = setup({
+      timezone: 'UTC',
+      unitSystem: 'metric',
+      language: 'en',
+      locale: 'en',
+    });
+    await seedSettingsRow(d, {
+      timezone: 'Asia/Tokyo',
+      unitSystem: 'imperial',
+      language: 'it',
+      locale: 'en',
+    });
+
+    const response = await a.inject({
+      method: 'PATCH',
+      url: '/api/settings',
+      payload: {},
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      timezone: 'Asia/Tokyo',
+      unitSystem: 'imperial',
+      language: 'it',
+      locale: 'en',
+    });
+  });
+
+  it('PATCH with an invalid language returns 400 with { error } (Requirement 3.4)', async () => {
+    const { app: a, db: d } = setup({
+      timezone: 'UTC',
+      unitSystem: 'metric',
+      language: 'en',
+      locale: 'en',
+    });
+    await seedSettingsRow(d, {
+      timezone: 'UTC',
+      unitSystem: 'metric',
+      language: 'en',
+      locale: 'en',
+    });
+
+    const response = await a.inject({
+      method: 'PATCH',
+      url: '/api/settings',
+      payload: { language: 'fr' },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toHaveProperty('error');
+  });
+
+  it('PATCH with an invalid locale returns 400 with { error } (Requirement 3.5)', async () => {
+    const { app: a, db: d } = setup({
+      timezone: 'UTC',
+      unitSystem: 'metric',
+      language: 'en',
+      locale: 'en',
+    });
+    await seedSettingsRow(d, {
+      timezone: 'UTC',
+      unitSystem: 'metric',
+      language: 'en',
+      locale: 'en',
+    });
+
+    const response = await a.inject({
+      method: 'PATCH',
+      url: '/api/settings',
+      payload: { locale: 'de' },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toHaveProperty('error');
+  });
+
+  it('PATCH with an invalid unitSystem returns 400 with { error }', async () => {
+    const { app: a, db: d } = setup({
+      timezone: 'UTC',
+      unitSystem: 'metric',
+      language: 'en',
+      locale: 'en',
+    });
+    await seedSettingsRow(d, {
+      timezone: 'UTC',
+      unitSystem: 'metric',
+      language: 'en',
+      locale: 'en',
+    });
+
+    const response = await a.inject({
+      method: 'PATCH',
+      url: '/api/settings',
+      payload: { unitSystem: 'nautical' },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toHaveProperty('error');
+  });
+});

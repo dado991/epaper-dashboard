@@ -136,6 +136,10 @@ export const settings = sqliteTable(
     timezone: text('timezone').notNull(),
     // 'metric' | 'imperial'
     unitSystem: text('unit_system').notNull(),
+    // 'en' | 'it' — translated-string selection
+    language: text('language').notNull().default('en'),
+    // 'en' | 'it' — BCP 47 formatting locale
+    locale: text('locale').notNull().default('en'),
   },
   (table) => [check('settings_single_row', sql`${table.id} = 1`)],
 );

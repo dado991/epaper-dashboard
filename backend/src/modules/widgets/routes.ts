@@ -29,6 +29,8 @@ async function getProviderContext(db: DbClient): Promise<ProviderContext> {
   return {
     timezone: settingsRow?.timezone ?? 'UTC',
     unitSystem: (settingsRow?.unitSystem as 'metric' | 'imperial') ?? 'metric',
+    language: (settingsRow?.language as 'en' | 'it') ?? 'en',
+    locale: (settingsRow?.locale as 'en' | 'it') ?? 'en',
   };
 }
 

@@ -86,6 +86,11 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
         });
       }
 
+      // Read the global settings row so the rendered document reflects the
+      // configured language on the root `<html lang>` attribute (Req 10.1,
+      // 10.2). Falls back to 'en' when no settings row / language is present.
+      const settingsRow = await db.query.settings.findFirst();
+
       const html = renderDashboardHtml({
         dashboardId,
         layoutTemplate: dashboard.layoutTemplate as LayoutTemplateKey,
@@ -96,6 +101,7 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
         boxBorderWidth: dashboard.boxBorderWidth,
         boxBorderColor: dashboard.boxBorderColor,
         boxBackground: dashboard.boxBackground,
+        language: settingsRow?.language ?? 'en',
       });
 
       return reply.type('text/html; charset=utf-8').send(html);
@@ -177,7 +183,12 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
       // to cached lastDataJson.
       let data: unknown = null;
       try {
-        data = await provider.fetch(config, { timezone: 'UTC', unitSystem: 'metric' });
+        data = await provider.fetch(config, {
+          timezone: 'UTC',
+          unitSystem: 'metric',
+          language: 'en',
+          locale: 'en',
+        });
       } catch (err) {
         request.log.error(`Widget preview fetch failed for widget ${widgetId}: ${err}`);
         if (!hasOverride && widget.lastDataJson) {

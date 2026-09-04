@@ -24,7 +24,7 @@ describe('immich provider', () => {
     }
   });
 
-  const ctx = { timezone: 'UTC', unitSystem: 'metric' as const };
+  const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
 
   function createMockClient(overrides?: Partial<ImmichHttpClient>): ImmichHttpClient {
     return {

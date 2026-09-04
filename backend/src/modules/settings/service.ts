@@ -5,11 +5,39 @@ import { hashPassword, verifyPassword } from './passwordHash.js';
 
 export type UnitSystem = 'metric' | 'imperial';
 
+export type Language = 'en' | 'it';
+export type Locale = 'en' | 'it';
+
+/** Supported `language` values, shared between service and route validation. */
+export const SUPPORTED_LANGUAGES = new Set<Language>(['en', 'it']);
+/** Supported `locale` values, shared between service and route validation. */
+export const SUPPORTED_LOCALES = new Set<Locale>(['en', 'it']);
+
+/** The non-secret projection of the single settings row. */
+export interface SettingsView {
+  timezone: string;
+  unitSystem: UnitSystem;
+  language: Language;
+  locale: Locale;
+}
+
+/** A partial update to the settings row; only present keys are written. */
+export interface SettingsUpdate {
+  timezone?: string;
+  unitSystem?: UnitSystem;
+  language?: Language;
+  locale?: Locale;
+}
+
 export interface SetupInput {
   username: string;
   password: string;
   timezone: string;
   unitSystem: UnitSystem;
+  /** Widget-content language; defaults to 'en' when omitted. */
+  language?: Language;
+  /** Widget date/number formatting locale; defaults to 'en' when omitted. */
+  locale?: Locale;
 }
 
 export class SetupAlreadyCompleteError extends Error {
@@ -53,6 +81,8 @@ export async function completeSetup(
         adminPasswordHash: passwordHash,
         timezone: input.timezone,
         unitSystem: input.unitSystem,
+        language: input.language ?? 'en',
+        locale: input.locale ?? 'en',
       })
       .returning();
     if (!inserted) {
@@ -95,4 +125,64 @@ export async function verifyCredentials(
     return false;
   }
   return verifyPassword(row.adminPasswordHash, password);
+}
+
+/**
+ * Projects a raw settings row onto the non-secret {@link SettingsView}. Casts
+ * the stringly-typed columns to their narrowed union types; values are
+ * guaranteed to be within the supported set because writes go through
+ * validated routes / {@link updateSettings}.
+ */
+function toSettingsView(row: typeof schema.settings.$inferSelect): SettingsView {
+  return {
+    timezone: row.timezone,
+    unitSystem: row.unitSystem as UnitSystem,
+    language: row.language as Language,
+    locale: row.locale as Locale,
+  };
+}
+
+/**
+ * Reads the single settings row and projects the non-secret view. Returns
+ * `null` when no settings row exists yet (i.e. first-run setup not completed)
+ * (Requirement 3.1).
+ */
+export async function getSettings(db: DbClient): Promise<SettingsView | null> {
+  const row = await db.query.settings.findFirst();
+  return row ? toSettingsView(row) : null;
+}
+
+/**
+ * Applies a partial update to the single settings row. Only keys present in
+ * `update` are written; omitted keys are left unchanged (Requirement 3.6). An
+ * empty update is a no-op read. Assumes the caller (route) has already
+ * validated the values (Requirement 3.2, 3.3).
+ */
+export async function updateSettings(
+  db: DbClient,
+  update: SettingsUpdate,
+): Promise<SettingsView> {
+  const patch: Partial<typeof schema.settings.$inferInsert> = {};
+  if (update.timezone !== undefined) {
+    patch.timezone = update.timezone;
+  }
+  if (update.unitSystem !== undefined) {
+    patch.unitSystem = update.unitSystem;
+  }
+  if (update.language !== undefined) {
+    patch.language = update.language;
+  }
+  if (update.locale !== undefined) {
+    patch.locale = update.locale;
+  }
+
+  if (Object.keys(patch).length > 0) {
+    await db.update(schema.settings).set(patch).where(eq(schema.settings.id, 1));
+  }
+
+  const row = await db.query.settings.findFirst();
+  if (!row) {
+    throw new Error('Settings row not found while updating settings.');
+  }
+  return toSettingsView(row);
 }

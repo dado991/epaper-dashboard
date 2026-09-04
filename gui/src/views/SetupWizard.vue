@@ -10,6 +10,9 @@ const password = ref('');
 const passwordConfirm = ref('');
 const timezone = ref(Intl.DateTimeFormat().resolvedOptions().timeZone);
 const unitSystem = ref('metric');
+// Language/locale apply to widget (rendered device) content only, not the admin UI.
+const language = ref('en');
+const locale = ref('en');
 const error = ref('');
 const submitting = ref(false);
 
@@ -70,6 +73,8 @@ async function handleSubmit() {
       password: password.value,
       timezone: timezone.value,
       unitSystem: unitSystem.value,
+      language: language.value,
+      locale: locale.value,
     });
     await router.replace('/login');
   } catch (err) {
@@ -164,6 +169,27 @@ async function handleSubmit() {
           </div>
         </div>
 
+        <div class="form-group">
+          <label for="language">Widget Language</label>
+          <select id="language" v-model="language" data-testid="setup-language">
+            <option value="en">English</option>
+            <option value="it">Italiano</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="locale">Widget Locale</label>
+          <select id="locale" v-model="locale" data-testid="setup-locale">
+            <option value="en">English (en)</option>
+            <option value="it">Italiano (it)</option>
+          </select>
+          <p class="field-hint" data-testid="setup-localization-note">
+            Language and locale apply to widget content on rendered dashboards
+            only (labels, dates, and number formatting). They do not change the
+            admin interface language.
+          </p>
+        </div>
+
         <button type="submit" class="btn setup-btn" :disabled="submitting" data-testid="setup-submit">
           {{ submitting ? 'Setting up...' : 'Complete Setup' }}
         </button>
@@ -180,6 +206,18 @@ async function handleSubmit() {
   min-height: 100vh;
   padding: 1rem;
   background: #fafafa;
+  overflow-y: auto;
+}
+
+/*
+ * When the card is taller than the viewport, `align-items: center` would clip
+ * the top of the card and make it unreachable. Switching to flex-start once the
+ * content overflows keeps the whole form scrollable.
+ */
+@media (max-height: 700px) {
+  .setup-page {
+    align-items: flex-start;
+  }
 }
 
 .setup-card {
@@ -226,6 +264,13 @@ async function handleSubmit() {
 
 .unit-option {
   font-weight: normal;
+}
+
+.field-hint {
+  margin-top: 0.4rem;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: #888;
 }
 
 .setup-btn {

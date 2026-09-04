@@ -1,4 +1,5 @@
 import type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
+import { strings, type Language } from './i18n.js';
 
 // ─── Config & Data Types ───────────────────────────────────────────────────────
 
@@ -32,6 +33,8 @@ export interface WeatherData {
   forecast: WeatherForecastEntry[];
   unitSystem: 'metric' | 'imperial';
   generatedAt: string;
+  /** Localized labels baked at fetch time from `strings(ctx.language)`. */
+  labels: { feelsLike: string; humidity: string; wind: string };
 }
 
 // ─── Sub-provider Interface ────────────────────────────────────────────────────
@@ -66,6 +69,59 @@ export function normalizeMetNoCondition(symbolCode: string): string {
   if (base.includes('cloudy') || base.includes('partlycloudy') || base.includes('overcast')) return 'cloudy';
   if (base === 'clearsky' || base === 'fair') return 'clear';
   return 'cloudy';
+}
+
+/**
+ * Language-keyed MET Norway condition descriptions, keyed by canonical
+ * condition (the output of `normalizeMetNoCondition`).
+ */
+export const MET_CONDITION_STRINGS: Record<Language, Record<string, string>> = {
+  en: {
+    clear: 'Clear',
+    cloudy: 'Cloudy',
+    rain: 'Rain',
+    drizzle: 'Drizzle',
+    snow: 'Snow',
+    thunderstorm: 'Thunderstorm',
+    fog: 'Fog',
+  },
+  it: {
+    clear: 'Sereno',
+    cloudy: 'Nuvoloso',
+    rain: 'Pioggia',
+    drizzle: 'Pioggerella',
+    snow: 'Neve',
+    thunderstorm: 'Temporale',
+    fog: 'Nebbia',
+  },
+};
+
+/**
+ * Fallback description derived from the raw MET symbol code, e.g.
+ * 'partlycloudy_day' → 'Partlycloudy'. Returns 'Unknown' when the code is empty.
+ */
+export function deriveConditionFallback(symbolCode: string): string {
+  const base = symbolCode
+    .replace(/_day|_night|_polartwilight/g, '')
+    .replace(/_/g, ' ')
+    .trim();
+  return base ? base.charAt(0).toUpperCase() + base.slice(1) : 'Unknown';
+}
+
+/**
+ * Localized MET Norway condition description. Normalizes the symbol code to a
+ * canonical condition, looks it up in the language map, and falls back to a
+ * code-derived description when the canonical condition has no map entry.
+ */
+export function metConditionDescription(symbolCode: string, language: Language): string {
+  const canonical = normalizeMetNoCondition(symbolCode);
+  const table = MET_CONDITION_STRINGS[language] ?? MET_CONDITION_STRINGS.en;
+  return table[canonical] ?? deriveConditionFallback(symbolCode);
+}
+
+/** Maps a language to the OpenWeatherMap `lang` request code. */
+export function owmLang(language: Language): string {
+  return language === 'it' ? 'it' : 'en';
 }
 
 /** Maps a canonical condition string to a Material Symbols icon name. */
@@ -116,7 +172,7 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
     const baseUrl = 'https://api.openweathermap.org/data/2.5';
 
     // Fetch current weather
-    const currentUrl = `${baseUrl}/weather?lat=${config.lat}&lon=${config.lon}&appid=${config.apiKey}&units=${units}`;
+    const currentUrl = `${baseUrl}/weather?lat=${config.lat}&lon=${config.lon}&appid=${config.apiKey}&units=${units}&lang=${owmLang(ctx.language)}`;
     const currentRes = await fetch(currentUrl);
     if (!currentRes.ok) {
       throw new Error(`OpenWeatherMap current weather API error: ${currentRes.status}`);
@@ -124,7 +180,7 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
     const current = (await currentRes.json()) as any;
 
     // Fetch forecast (5-day / 3-hour)
-    const forecastUrl = `${baseUrl}/forecast?lat=${config.lat}&lon=${config.lon}&appid=${config.apiKey}&units=${units}`;
+    const forecastUrl = `${baseUrl}/forecast?lat=${config.lat}&lon=${config.lon}&appid=${config.apiKey}&units=${units}&lang=${owmLang(ctx.language)}`;
     const forecastRes = await fetch(forecastUrl);
     if (!forecastRes.ok) {
       throw new Error(`OpenWeatherMap forecast API error: ${forecastRes.status}`);
@@ -171,6 +227,10 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
       forecast,
       unitSystem: ctx.unitSystem,
       generatedAt: new Date().toISOString(),
+      labels: (() => {
+        const s = strings(ctx.language);
+        return { feelsLike: s.weatherFeelsLike, humidity: s.weatherHumidity, wind: s.weatherWind };
+      })(),
     };
   },
 };
@@ -258,10 +318,14 @@ export const metNoSubProvider: WeatherSubProvider = {
       windDirection: Math.round(instant.wind_from_direction ?? 0),
       condition,
       icon: conditionToIcon(condition),
-      description: symbolCode.replace(/_/g, ' '),
+      description: metConditionDescription(symbolCode, ctx.language),
       forecast,
       unitSystem: ctx.unitSystem,
       generatedAt: new Date().toISOString(),
+      labels: (() => {
+        const s = strings(ctx.language);
+        return { feelsLike: s.weatherFeelsLike, humidity: s.weatherHumidity, wind: s.weatherWind };
+      })(),
     };
   },
 };
@@ -297,6 +361,14 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
     const unitLabel = data.unitSystem === 'imperial' ? '°F' : '°C';
     const windUnit = data.unitSystem === 'imperial' ? 'mph' : 'm/s';
 
+    // English fallback for stale cached data that predates the `labels` field.
+    const fallback = strings('en');
+    const labels = data.labels ?? {
+      feelsLike: fallback.weatherFeelsLike,
+      humidity: fallback.weatherHumidity,
+      wind: fallback.weatherWind,
+    };
+
     const forecastHtml = data.forecast
       .slice(0, 5)
       .map(
@@ -319,7 +391,9 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
       `</div>` +
       `</div>` +
       `<div style="font-size:12px;margin-bottom:8px">` +
-      `Feels like ${data.feelsLike}${unitLabel} · Humidity ${data.humidity}% · Wind ${data.windSpeed} ${windUnit}` +
+      `${escapeHtml(labels.feelsLike)} ${data.feelsLike}${unitLabel} · ` +
+      `${escapeHtml(labels.humidity)} ${data.humidity}% · ` +
+      `${escapeHtml(labels.wind)} ${data.windSpeed} ${windUnit}` +
       `</div>` +
       `<div style="display:flex;gap:4px;overflow:hidden;border-top:1px solid #ccc;padding-top:6px">` +
       forecastHtml +

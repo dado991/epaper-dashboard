@@ -1,6 +1,8 @@
 import ical from 'node-ical';
 import type { VEvent, DateWithTimeZone, ParameterValue } from 'node-ical';
 import type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
+import { formatDateTime } from './localeFormat.js';
+import { strings } from './i18n.js';
 
 export interface GoogleCalendarConfig {
   /** Private iCal (.ics) URL from Google Calendar. */
@@ -13,10 +15,14 @@ export interface GoogleCalendarConfig {
 
 export interface CalendarEvent {
   summary: string;
-  start: string; // ISO 8601
+  start: string; // ISO 8601 (kept for sorting/fallback)
   end: string; // ISO 8601
   isAllDay: boolean;
   location?: string;
+  /** Pre-formatted, locale-aware date-group header, baked at fetch time. */
+  dateHeader: string;
+  /** Pre-formatted, locale-aware time range (or all-day label), baked at fetch time. */
+  timeLabel: string;
 }
 
 export interface GoogleCalendarData {
@@ -24,6 +30,8 @@ export interface GoogleCalendarData {
   generatedAt: string;
   /** IANA timezone for display formatting (e.g. 'Europe/Rome'). Set from ProviderContext during fetch. */
   timezone?: string;
+  /** Language-dependent labels, baked at fetch time. */
+  labels: { allDay: string; noEvents: string };
 }
 
 /**
@@ -74,6 +82,7 @@ export function extractEvents(
   timezone: string,
   maxEvents: number,
   daysAhead: number,
+  ctx: Pick<ProviderContext, 'language' | 'locale'>,
   now?: Date,
 ): CalendarEvent[] {
   const currentTime = now ?? new Date();
@@ -81,6 +90,29 @@ export function extractEvents(
 
   const parsed = ical.sync.parseICS(icsData);
   const events: CalendarEvent[] = [];
+  const allDayLabel = strings(ctx.language).calendarAllDay;
+  const tzOption = timezone ? { timeZone: timezone } : {};
+
+  const buildDateHeader = (start: string): string =>
+    formatDateTime(new Date(start), ctx.locale, {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      ...tzOption,
+    });
+
+  const buildTimeLabel = (start: string, end: string, isAllDay: boolean): string => {
+    if (isAllDay) return allDayLabel;
+    const timeOptions: Intl.DateTimeFormatOptions = {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      ...tzOption,
+    };
+    const startTime = formatDateTime(new Date(start), ctx.locale, timeOptions);
+    const endTime = formatDateTime(new Date(end), ctx.locale, timeOptions);
+    return `${startTime} - ${endTime}`;
+  };
 
   for (const key of Object.keys(parsed)) {
     const component = parsed[key];
@@ -97,12 +129,16 @@ export function extractEvents(
 
       for (const instance of instances) {
         const isAllDay = instance.isFullDay;
+        const start = instance.start.toISOString();
+        const end = instance.end.toISOString();
         events.push({
           summary: paramValue(instance.summary),
-          start: instance.start.toISOString(),
-          end: instance.end.toISOString(),
+          start,
+          end,
           isAllDay,
           ...(paramValue(vevent.location) ? { location: paramValue(vevent.location) } : {}),
+          dateHeader: buildDateHeader(start),
+          timeLabel: buildTimeLabel(start, end, isAllDay),
         });
       }
     } else {
@@ -116,13 +152,17 @@ export function extractEvents(
       if (end < currentTime || start > endWindow) continue;
 
       const isAllDay = vevent.datetype === 'date';
+      const startIso = start.toISOString();
+      const endIso = end.toISOString();
 
       events.push({
         summary: paramValue(vevent.summary),
-        start: start.toISOString(),
-        end: end.toISOString(),
+        start: startIso,
+        end: endIso,
         isAllDay,
         ...(paramValue(vevent.location) ? { location: paramValue(vevent.location) } : {}),
+        dateHeader: buildDateHeader(startIso),
+        timeLabel: buildTimeLabel(startIso, endIso, isAllDay),
       });
     }
   }
@@ -163,31 +203,40 @@ export const googleCalendarProvider: WidgetProvider<GoogleCalendarConfig, Google
     }
     const icsData = await response.text();
 
-    const events = extractEvents(icsData, ctx.timezone, maxEvents, daysAhead);
+    const events = extractEvents(icsData, ctx.timezone, maxEvents, daysAhead, ctx);
+    const s = strings(ctx.language);
 
     return {
       events,
       generatedAt: new Date().toISOString(),
       timezone: ctx.timezone,
+      labels: { allDay: s.calendarAllDay, noEvents: s.calendarNoEvents },
     };
   },
 
   render(data: GoogleCalendarData, _config: GoogleCalendarConfig): HtmlFragment {
     if (data.events.length === 0) {
-      return '<div style="padding:8px;font-size:14px;color:#666">No upcoming events</div>';
+      // Fall back to English literal for stale cached data lacking labels.
+      const noEvents = data.labels?.noEvents ?? 'No upcoming events';
+      return `<div style="padding:8px;font-size:14px;color:#666">${escapeHtml(noEvents)}</div>`;
     }
+
+    const tzOption = data.timezone ? { timeZone: data.timezone } : {};
 
     let html = '<div style="font-family:sans-serif;padding:4px">';
 
     let currentDate = '';
     for (const event of data.events) {
-      const startDate = new Date(event.start);
-      const dateStr = startDate.toLocaleDateString('en-US', {
-        weekday: 'short',
-        month: 'short',
-        day: 'numeric',
-        ...(data.timezone ? { timeZone: data.timezone } : {}),
-      });
+      // Consume the baked, locale-aware header; fall back to English 'en-US'
+      // formatting for stale cached rows written before this field existed.
+      const dateStr =
+        event.dateHeader ??
+        new Date(event.start).toLocaleDateString('en-US', {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+          ...tzOption,
+        });
 
       // Group by date
       if (dateStr !== currentDate) {
@@ -195,22 +244,25 @@ export const googleCalendarProvider: WidgetProvider<GoogleCalendarConfig, Google
         html += `<div style="font-size:12px;font-weight:bold;margin-top:8px;margin-bottom:4px;border-bottom:1px solid #ccc;padding-bottom:2px">${escapeHtml(dateStr)}</div>`;
       }
 
-      // Time range or "All day"
+      // Consume the baked, locale-aware time label; fall back to English
+      // 'en-US' formatting and the English 'All day' literal for stale rows.
       let timeStr: string;
-      if (event.isAllDay) {
+      if (event.timeLabel !== undefined) {
+        timeStr = event.timeLabel;
+      } else if (event.isAllDay) {
         timeStr = 'All day';
       } else {
         const startTime = new Date(event.start).toLocaleTimeString('en-US', {
           hour: '2-digit',
           minute: '2-digit',
           hour12: false,
-          ...(data.timezone ? { timeZone: data.timezone } : {}),
+          ...tzOption,
         });
         const endTime = new Date(event.end).toLocaleTimeString('en-US', {
           hour: '2-digit',
           minute: '2-digit',
           hour12: false,
-          ...(data.timezone ? { timeZone: data.timezone } : {}),
+          ...tzOption,
         });
         timeStr = `${startTime} - ${endTime}`;
       }

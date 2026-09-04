@@ -17,8 +17,8 @@ import metnoForecastFixture from './__fixtures__/metnoForecast.json' with { type
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const metricCtx: ProviderContext = { timezone: 'Europe/Rome', unitSystem: 'metric' };
-const imperialCtx: ProviderContext = { timezone: 'America/New_York', unitSystem: 'imperial' };
+const metricCtx: ProviderContext = { timezone: 'Europe/Rome', unitSystem: 'metric', language: 'en', locale: 'en' };
+const imperialCtx: ProviderContext = { timezone: 'America/New_York', unitSystem: 'imperial', language: 'en', locale: 'en' };
 
 function mockFetchResponses(responses: Map<string, any>) {
   return vi.fn(async (url: string | URL | Request) => {
@@ -383,6 +383,7 @@ describe('weatherProvider', () => {
       ],
       unitSystem: 'metric' as const,
       generatedAt: '2025-07-15T12:00:00Z',
+      labels: { feelsLike: 'Feels like', humidity: 'Humidity', wind: 'Wind' },
     };
 
     const html = weatherProvider.render(data, { provider: 'openweathermap', lat: 0, lon: 0, apiKey: 'k' });

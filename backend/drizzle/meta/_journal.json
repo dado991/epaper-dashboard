@@ -43,6 +43,13 @@
       "when": 1787927822455,
       "tag": "0005_rename_api_key_to_device_token",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1788518641044,
+      "tag": "0006_plain_dakota_north",
+      "breakpoints": true
     }
   ]
 }

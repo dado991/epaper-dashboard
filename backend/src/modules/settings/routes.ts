@@ -1,6 +1,16 @@
 import type { FastifyInstance } from 'fastify';
 import type { DbClient } from '../../db/client.js';
-import { completeSetup, isSetupComplete, SetupAlreadyCompleteError, verifyCredentials } from './service.js';
+import type { Language, Locale, SettingsUpdate, UnitSystem } from './service.js';
+import {
+  completeSetup,
+  getSettings,
+  isSetupComplete,
+  SetupAlreadyCompleteError,
+  SUPPORTED_LANGUAGES,
+  SUPPORTED_LOCALES,
+  updateSettings,
+  verifyCredentials,
+} from './service.js';
 
 const UNIT_SYSTEMS = new Set(['metric', 'imperial']);
 
@@ -9,11 +19,20 @@ interface SetupBody {
   password?: unknown;
   timezone?: unknown;
   unitSystem?: unknown;
+  language?: unknown;
+  locale?: unknown;
 }
 
 interface LoginBody {
   username?: unknown;
   password?: unknown;
+}
+
+interface SettingsUpdateBody {
+  timezone?: unknown;
+  unitSystem?: unknown;
+  language?: unknown;
+  locale?: unknown;
 }
 
 /**
@@ -28,7 +47,7 @@ export function registerSettingsRoutes(app: FastifyInstance, db: DbClient): void
   });
 
   app.post<{ Body: SetupBody }>('/api/setup', async (request, reply) => {
-    const { username, password, timezone, unitSystem } = request.body ?? {};
+    const { username, password, timezone, unitSystem, language, locale } = request.body ?? {};
 
     if (typeof username !== 'string' || username.trim().length === 0) {
       return reply.code(400).send({ error: 'username is required' });
@@ -42,6 +61,14 @@ export function registerSettingsRoutes(app: FastifyInstance, db: DbClient): void
     if (typeof unitSystem !== 'string' || !UNIT_SYSTEMS.has(unitSystem)) {
       return reply.code(400).send({ error: "unitSystem must be 'metric' or 'imperial'" });
     }
+    // language/locale are optional at setup; when present they must be supported.
+    // They apply to widget/rendered output only, not the admin UI.
+    if (language !== undefined && (typeof language !== 'string' || !SUPPORTED_LANGUAGES.has(language as Language))) {
+      return reply.code(400).send({ error: "language must be 'en' or 'it'" });
+    }
+    if (locale !== undefined && (typeof locale !== 'string' || !SUPPORTED_LOCALES.has(locale as Locale))) {
+      return reply.code(400).send({ error: "locale must be 'en' or 'it'" });
+    }
 
     try {
       const created = await completeSetup(db, {
@@ -49,6 +76,8 @@ export function registerSettingsRoutes(app: FastifyInstance, db: DbClient): void
         password,
         timezone,
         unitSystem: unitSystem as 'metric' | 'imperial',
+        ...(language !== undefined ? { language: language as Language } : {}),
+        ...(locale !== undefined ? { locale: locale as Locale } : {}),
       });
       return reply.code(201).send({ id: created.id, username: created.username });
     } catch (error) {
@@ -57,6 +86,49 @@ export function registerSettingsRoutes(app: FastifyInstance, db: DbClient): void
       }
       throw error;
     }
+  });
+
+  app.get('/api/settings', async (_request, reply) => {
+    const settings = await getSettings(db);
+    if (!settings) {
+      return reply.code(404).send({ error: 'Settings have not been initialized' });
+    }
+    return reply.code(200).send(settings);
+  });
+
+  app.patch<{ Body: SettingsUpdateBody }>('/api/settings', async (request, reply) => {
+    const body = request.body ?? {};
+    const patch: SettingsUpdate = {};
+
+    // Validate every present field before any write, so an invalid field
+    // guarantees no update occurs (Requirement 3.4, 3.5).
+    if ('timezone' in body && body.timezone !== undefined) {
+      if (typeof body.timezone !== 'string' || body.timezone.trim().length === 0) {
+        return reply.code(400).send({ error: 'timezone is required' });
+      }
+      patch.timezone = body.timezone;
+    }
+    if ('unitSystem' in body && body.unitSystem !== undefined) {
+      if (typeof body.unitSystem !== 'string' || !UNIT_SYSTEMS.has(body.unitSystem)) {
+        return reply.code(400).send({ error: "unitSystem must be 'metric' or 'imperial'" });
+      }
+      patch.unitSystem = body.unitSystem as UnitSystem;
+    }
+    if ('language' in body && body.language !== undefined) {
+      if (typeof body.language !== 'string' || !SUPPORTED_LANGUAGES.has(body.language as Language)) {
+        return reply.code(400).send({ error: "language must be 'en' or 'it'" });
+      }
+      patch.language = body.language as Language;
+    }
+    if ('locale' in body && body.locale !== undefined) {
+      if (typeof body.locale !== 'string' || !SUPPORTED_LOCALES.has(body.locale as Locale)) {
+        return reply.code(400).send({ error: "locale must be 'en' or 'it'" });
+      }
+      patch.locale = body.locale as Locale;
+    }
+
+    const updated = await updateSettings(db, patch);
+    return reply.code(200).send(updated);
   });
 
   app.post<{ Body: LoginBody }>('/api/login', async (request, reply) => {

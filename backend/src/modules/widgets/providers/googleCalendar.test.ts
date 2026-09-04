@@ -10,7 +10,7 @@ const fixtureIcs = readFileSync(
   'utf-8',
 );
 
-const ctx: ProviderContext = { timezone: 'Europe/Rome', unitSystem: 'metric' };
+const ctx: ProviderContext = { timezone: 'Europe/Rome', unitSystem: 'metric', language: 'en', locale: 'en' };
 
 describe('extractEvents', () => {
   // Use a "now" that places us on 2025-08-20 at 08:00 UTC,
@@ -19,7 +19,7 @@ describe('extractEvents', () => {
   const now = new Date('2025-08-20T08:00:00Z');
 
   it('extracts a normal single event within the window', () => {
-    const events = extractEvents(fixtureIcs, 'Europe/Rome', 20, 7, now);
+    const events = extractEvents(fixtureIcs, 'Europe/Rome', 20, 7, { language: 'en', locale: 'en' }, now);
     const teamMeeting = events.find((e) => e.summary === 'Team Meeting');
 
     expect(teamMeeting).toBeDefined();
@@ -30,7 +30,7 @@ describe('extractEvents', () => {
   });
 
   it('detects all-day events correctly', () => {
-    const events = extractEvents(fixtureIcs, 'Europe/Rome', 20, 7, now);
+    const events = extractEvents(fixtureIcs, 'Europe/Rome', 20, 7, { language: 'en', locale: 'en' }, now);
     const holiday = events.find((e) => e.summary === 'Company Holiday');
 
     expect(holiday).toBeDefined();
@@ -43,7 +43,7 @@ describe('extractEvents', () => {
   });
 
   it('expands recurring events within the window', () => {
-    const events = extractEvents(fixtureIcs, 'Europe/Rome', 50, 7, now);
+    const events = extractEvents(fixtureIcs, 'Europe/Rome', 50, 7, { language: 'en', locale: 'en' }, now);
     const standups = events.filter((e) => e.summary === 'Daily Standup');
 
     // The recurring event starts 2025-08-18 daily for 30 occurrences.
@@ -63,19 +63,19 @@ describe('extractEvents', () => {
     // The "Past Event" at 2025-08-25 is actually within the 7-day window
     // Let's use a "now" where it would be in the past
     const laterNow = new Date('2025-08-26T00:00:00Z');
-    const events = extractEvents(fixtureIcs, 'Europe/Rome', 20, 3, laterNow);
+    const events = extractEvents(fixtureIcs, 'Europe/Rome', 20, 3, { language: 'en', locale: 'en' }, laterNow);
     const pastEvent = events.find((e) => e.summary === 'Past Event');
 
     expect(pastEvent).toBeUndefined();
   });
 
   it('respects maxEvents limit', () => {
-    const events = extractEvents(fixtureIcs, 'Europe/Rome', 3, 7, now);
+    const events = extractEvents(fixtureIcs, 'Europe/Rome', 3, 7, { language: 'en', locale: 'en' }, now);
     expect(events.length).toBeLessThanOrEqual(3);
   });
 
   it('returns events sorted by start time', () => {
-    const events = extractEvents(fixtureIcs, 'Europe/Rome', 50, 7, now);
+    const events = extractEvents(fixtureIcs, 'Europe/Rome', 50, 7, { language: 'en', locale: 'en' }, now);
 
     for (let i = 1; i < events.length; i++) {
       const prevStart = new Date(events[i - 1]!.start).getTime();
@@ -89,14 +89,14 @@ describe('extractEvents', () => {
 VERSION:2.0
 PRODID:-//Test//Test//EN
 END:VCALENDAR`;
-    const events = extractEvents(emptyIcs, 'Europe/Rome', 10, 7, now);
+    const events = extractEvents(emptyIcs, 'Europe/Rome', 10, 7, { language: 'en', locale: 'en' }, now);
     expect(events).toEqual([]);
   });
 
   it('respects daysAhead parameter', () => {
     // With only 1 day ahead from 2025-08-20T08:00Z, the window ends at 2025-08-21T08:00Z
     // Only the normal event (2025-08-20T10:00Z) and recurring standups on 2025-08-20 and 2025-08-21 should be included
-    const events = extractEvents(fixtureIcs, 'Europe/Rome', 50, 1, now);
+    const events = extractEvents(fixtureIcs, 'Europe/Rome', 50, 1, { language: 'en', locale: 'en' }, now);
     const holiday = events.find((e) => e.summary === 'Company Holiday');
     // Company Holiday is on 2025-08-22, outside the 1-day window
     expect(holiday).toBeUndefined();
@@ -169,12 +169,16 @@ describe('googleCalendarProvider.render', () => {
           start: '2025-08-20T09:00:00.000Z',
           end: '2025-08-20T09:30:00.000Z',
           isAllDay: false,
+          dateHeader: 'Wed, Aug 20',
+          timeLabel: '09:00 - 09:30',
         },
         {
           summary: 'All Day Event',
           start: '2025-08-21T00:00:00.000Z',
           end: '2025-08-22T00:00:00.000Z',
           isAllDay: true,
+          dateHeader: 'Thu, Aug 21',
+          timeLabel: 'All day',
         },
         {
           summary: 'Lunch with Bob',
@@ -182,9 +186,12 @@ describe('googleCalendarProvider.render', () => {
           end: '2025-08-21T13:00:00.000Z',
           isAllDay: false,
           location: 'Cafe Downtown',
+          dateHeader: 'Thu, Aug 21',
+          timeLabel: '12:00 - 13:00',
         },
       ],
       generatedAt: '2025-08-20T08:00:00.000Z',
+      labels: { allDay: 'All day', noEvents: 'No upcoming events' },
     };
 
     const html = googleCalendarProvider.render(data, { icsUrl: 'https://example.com' });
@@ -205,6 +212,7 @@ describe('googleCalendarProvider.render', () => {
     const data: GoogleCalendarData = {
       events: [],
       generatedAt: '2025-08-20T08:00:00.000Z',
+      labels: { allDay: 'All day', noEvents: 'No upcoming events' },
     };
 
     const html = googleCalendarProvider.render(data, { icsUrl: 'https://example.com' });
@@ -220,9 +228,12 @@ describe('googleCalendarProvider.render', () => {
           end: '2025-08-20T11:00:00.000Z',
           isAllDay: false,
           location: 'Room "A" & B',
+          dateHeader: 'Wed, Aug 20',
+          timeLabel: '10:00 - 11:00',
         },
       ],
       generatedAt: '2025-08-20T08:00:00.000Z',
+      labels: { allDay: 'All day', noEvents: 'No upcoming events' },
     };
 
     const html = googleCalendarProvider.render(data, { icsUrl: 'https://example.com' });
