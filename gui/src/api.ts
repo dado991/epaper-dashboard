@@ -53,6 +53,26 @@ export function postSetup(data: {
   return request<{ id: number; username: string }>('POST', '/api/setup', data);
 }
 
+// --- Settings ---
+export interface SettingsView {
+  timezone: string;
+  unitSystem: 'metric' | 'imperial';
+  language: 'en' | 'it';
+  locale: 'en' | 'it';
+}
+
+export function getSettings() {
+  return request<SettingsView>('GET', '/api/settings');
+}
+
+export function updateSettings(patch: Partial<SettingsView>) {
+  return request<SettingsView>('PATCH', '/api/settings', patch);
+}
+
+export function updateCredentials(patch: { username?: string; password?: string }) {
+  return request<{ username: string }>('PATCH', '/api/credentials', patch);
+}
+
 // --- Auth ---
 export function postLogin(data: { username: string; password: string }) {
   return request<{ username: string }>('POST', '/api/login', data);
