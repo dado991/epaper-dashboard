@@ -23,6 +23,7 @@ const refreshIntervalMinutes = ref(props.initialRefreshIntervalMinutes);
 const conversionMode = ref(props.initialConversionMode);
 const thresholdValue = ref(props.initialThresholdValue);
 const error = ref('');
+const saved = ref(false);
 const submitting = ref(false);
 
 // Ref to the type-specific form component, set by the parent via scoped slot
@@ -47,6 +48,7 @@ function setTypeFormRef(el: unknown) {
 
 async function handleSubmit() {
   error.value = '';
+  saved.value = false;
   submitting.value = true;
   try {
     const typeConfig = typeFormRef.value?.buildConfig() ?? {};
@@ -69,7 +71,7 @@ async function handleSubmit() {
 
     await updateWidget(props.widgetId, payload);
 
-    await router.push('/widgets');
+    saved.value = true;
   } catch (err) {
     if (err instanceof ApiError) {
       const body = err.body as { error?: string };
@@ -100,6 +102,7 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
 <template>
   <form @submit.prevent="handleSubmit">
     <div v-if="error" class="error-msg" data-testid="shell-error">{{ error }}</div>
+    <div v-if="saved" class="success-msg" data-testid="shell-saved">Changes saved.</div>
 
     <div class="form-group">
       <label for="widget-name">Name</label>
@@ -170,5 +173,14 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
   color: #666;
   font-size: 0.85rem;
   margin: 0.25rem 0 0.5rem;
+}
+.success-msg {
+  color: #1a7f37;
+  background: #eaf6ec;
+  border: 1px solid #b7ddc0;
+  border-radius: 4px;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.9rem;
 }
 </style>
