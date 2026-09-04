@@ -1,13 +1,16 @@
 import type { FastifyInstance } from 'fastify';
 import type { DbClient } from '../../db/client.js';
-import type { Language, Locale, SettingsUpdate, UnitSystem } from './service.js';
+import type { CredentialsUpdate, Language, Locale, SettingsUpdate, UnitSystem } from './service.js';
 import {
   completeSetup,
   getSettings,
   isSetupComplete,
+  MIN_PASSWORD_LENGTH,
+  SettingsNotInitializedError,
   SetupAlreadyCompleteError,
   SUPPORTED_LANGUAGES,
   SUPPORTED_LOCALES,
+  updateCredentials,
   updateSettings,
   verifyCredentials,
 } from './service.js';
@@ -33,6 +36,12 @@ interface SettingsUpdateBody {
   unitSystem?: unknown;
   language?: unknown;
   locale?: unknown;
+}
+
+interface CredentialsUpdateBody {
+  username?: unknown;
+  password?: unknown;
+  passwordConfirm?: unknown;
 }
 
 /**
@@ -129,6 +138,49 @@ export function registerSettingsRoutes(app: FastifyInstance, db: DbClient): void
 
     const updated = await updateSettings(db, patch);
     return reply.code(200).send(updated);
+  });
+
+  app.patch<{ Body: CredentialsUpdateBody }>('/api/credentials', async (request, reply) => {
+    const body = request.body ?? {};
+    const update: CredentialsUpdate = {};
+
+    // Validate every present field before any write, so an invalid field
+    // guarantees no credential change occurs (Requirements 5.4, 6.6, 8.1).
+    if ('username' in body && body.username !== undefined) {
+      if (typeof body.username !== 'string' || body.username.trim().length === 0) {
+        return reply.code(400).send({ error: 'username must be a non-empty string' });
+      }
+      update.username = body.username.trim();
+    }
+    if ('password' in body && body.password !== undefined) {
+      if (typeof body.password !== 'string' || body.password.length < MIN_PASSWORD_LENGTH) {
+        return reply.code(400).send({ error: 'password must be at least 8 characters' });
+      }
+      if (body.passwordConfirm !== undefined && body.passwordConfirm !== body.password) {
+        return reply.code(400).send({ error: 'password and confirmation do not match' });
+      }
+      update.password = body.password;
+    }
+
+    if (update.username === undefined && update.password === undefined) {
+      return reply.code(400).send({ error: 'no credential fields provided' });
+    }
+
+    try {
+      const result = await updateCredentials(db, update);
+      // Keep the session valid; reflect a username change in the session in place
+      // so the admin is not logged out (Requirements 7.3, 10.3).
+      if (update.username !== undefined) {
+        request.session.set('username', result.username);
+        await request.session.save();
+      }
+      return reply.code(200).send({ username: result.username });
+    } catch (error) {
+      if (error instanceof SettingsNotInitializedError) {
+        return reply.code(404).send({ error: 'Settings have not been initialized' });
+      }
+      throw error;
+    }
   });
 
   app.post<{ Body: LoginBody }>('/api/login', async (request, reply) => {

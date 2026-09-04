@@ -1,6 +1,418 @@
+<script setup lang="ts">
+import { ref, computed, onMounted } from 'vue';
+import {
+  getSettings,
+  updateSettings,
+  updateCredentials,
+  getMe,
+  ApiError,
+  type SettingsView,
+} from '../api';
+
+// --- Global Settings section ---
+const timezone = ref('');
+const unitSystem = ref<SettingsView['unitSystem']>('metric');
+const language = ref<SettingsView['language']>('en');
+const locale = ref<SettingsView['locale']>('en');
+
+// Generate timezone options with GMT offset
+const baseTimezoneOptions: { value: string; label: string }[] = (() => {
+  let zones: string[];
+  try {
+    zones = Intl.supportedValuesOf('timeZone');
+  } catch {
+    zones = ['UTC', 'Europe/Rome', 'Europe/London', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo'];
+  }
+
+  const now = Date.now();
+
+  return zones.map((tz) => {
+    let offset = '';
+    try {
+      // Format a date in the target timezone to extract the UTC offset
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        timeZoneName: 'shortOffset',
+      }).formatToParts(now);
+      const tzPart = parts.find((p) => p.type === 'timeZoneName');
+      if (tzPart) {
+        // Normalise "GMT" alone to "GMT+0"
+        offset = tzPart.value === 'GMT' ? 'GMT+0' : tzPart.value;
+      }
+    } catch {
+      // Fallback: no offset shown
+    }
+    return {
+      value: tz,
+      label: offset ? `${tz} (${offset})` : tz,
+    };
+  });
+})();
+
+// Ensure the currently stored timezone is always selectable, even if it is not
+// one of the IANA-derived options (e.g. a legacy or unusual value).
+const timezoneOptions = computed(() => {
+  const current = timezone.value;
+  if (current && !baseTimezoneOptions.some((tz) => tz.value === current)) {
+    return [{ value: current, label: current }, ...baseTimezoneOptions];
+  }
+  return baseTimezoneOptions;
+});
+
+// Snapshot of the last loaded/saved values, used to compute the dirty flag and
+// to build a partial update of only the changed fields.
+const loaded = ref<SettingsView | null>(null);
+
+const loading = ref(true);
+const loadError = ref('');
+const notInitialized = ref(false);
+
+const saving = ref(false);
+const saveError = ref('');
+const saveSuccess = ref(false);
+
+const dirty = computed(() => {
+  const snapshot = loaded.value;
+  if (!snapshot) return false;
+  return (
+    timezone.value.trim() !== snapshot.timezone ||
+    unitSystem.value !== snapshot.unitSystem ||
+    language.value !== snapshot.language ||
+    locale.value !== snapshot.locale
+  );
+});
+
+function applySnapshot(settings: SettingsView) {
+  loaded.value = settings;
+  timezone.value = settings.timezone;
+  unitSystem.value = settings.unitSystem;
+  language.value = settings.language;
+  locale.value = settings.locale;
+}
+
+async function loadSettings() {
+  loading.value = true;
+  loadError.value = '';
+  notInitialized.value = false;
+  try {
+    const settings = await getSettings();
+    applySnapshot(settings);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) {
+      notInitialized.value = true;
+    } else {
+      loadError.value = 'Failed to load settings';
+    }
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(loadSettings);
+
+async function handleSaveSettings() {
+  if (saving.value || !dirty.value) return;
+  saveError.value = '';
+  saveSuccess.value = false;
+  saving.value = true;
+  try {
+    const snapshot = loaded.value;
+    const patch: Partial<SettingsView> = {};
+    const trimmedTimezone = timezone.value.trim();
+    if (!snapshot || trimmedTimezone !== snapshot.timezone) patch.timezone = trimmedTimezone;
+    if (!snapshot || unitSystem.value !== snapshot.unitSystem) patch.unitSystem = unitSystem.value;
+    if (!snapshot || language.value !== snapshot.language) patch.language = language.value;
+    if (!snapshot || locale.value !== snapshot.locale) patch.locale = locale.value;
+
+    const updated = await updateSettings(patch);
+    applySnapshot(updated);
+    saveSuccess.value = true;
+    setTimeout(() => (saveSuccess.value = false), 3000);
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      saveError.value = body?.error ?? `Failed to save settings (${err.status})`;
+    } else {
+      saveError.value = 'An unexpected error occurred';
+    }
+  } finally {
+    saving.value = false;
+  }
+}
+
+// --- Credentials section (independent of Global Settings) ---
+const MIN_PASSWORD_LENGTH = 8;
+
+const username = ref('');
+const newPassword = ref('');
+const newPasswordConfirm = ref('');
+
+// Snapshot of the current username, used to detect a username change and to
+// reflect the saved value after a successful update.
+const currentUsername = ref('');
+
+const credSaving = ref(false);
+const credError = ref('');
+const credSuccess = ref(false);
+
+async function loadCurrentUsername() {
+  try {
+    const me = await getMe();
+    currentUsername.value = me.username;
+    username.value = me.username;
+  } catch {
+    // If the current username can't be loaded, leave the field editable and
+    // empty; a successful update will establish the snapshot. This failure must
+    // not affect the Global Settings section.
+  }
+}
+
+onMounted(loadCurrentUsername);
+
+function clearPasswordFields() {
+  newPassword.value = '';
+  newPasswordConfirm.value = '';
+}
+
+async function handleSaveCredentials() {
+  if (credSaving.value) return;
+  credError.value = '';
+  credSuccess.value = false;
+
+  const trimmedUsername = username.value.trim();
+  const patch: { username?: string; password?: string } = {};
+
+  // Only include the username when it actually changed and is non-empty.
+  if (trimmedUsername.length > 0 && trimmedUsername !== currentUsername.value) {
+    patch.username = trimmedUsername;
+  }
+
+  // Only include the password when one was entered.
+  const wantsPasswordChange = newPassword.value.length > 0 || newPasswordConfirm.value.length > 0;
+  if (wantsPasswordChange) {
+    if (newPassword.value !== newPasswordConfirm.value) {
+      // Client-side mismatch blocks the API call entirely (Req 6.5).
+      credError.value = 'New password and confirmation do not match';
+      clearPasswordFields();
+      return;
+    }
+    if (newPassword.value.length < MIN_PASSWORD_LENGTH) {
+      credError.value = `Password must be at least ${MIN_PASSWORD_LENGTH} characters`;
+      clearPasswordFields();
+      return;
+    }
+    patch.password = newPassword.value;
+  }
+
+  if (patch.username === undefined && patch.password === undefined) {
+    credError.value = 'Enter a new username or password to update.';
+    clearPasswordFields();
+    return;
+  }
+
+  credSaving.value = true;
+  try {
+    const result = await updateCredentials(patch);
+    currentUsername.value = result.username;
+    username.value = result.username;
+    credSuccess.value = true;
+    setTimeout(() => (credSuccess.value = false), 3000);
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      credError.value = body?.error ?? `Failed to update credentials (${err.status})`;
+    } else {
+      credError.value = 'An unexpected error occurred';
+    }
+  } finally {
+    // Clear password fields after every attempt (Req 8.5).
+    clearPasswordFields();
+    credSaving.value = false;
+  }
+}
+</script>
+
 <template>
   <div class="container">
     <h1>Settings</h1>
-    <p>Global configuration options will be available here in a future release.</p>
+
+    <div v-if="loading">Loading...</div>
+
+    <div v-else-if="notInitialized" class="error-msg" data-testid="settings-not-initialized">
+      Settings have not been initialized yet. Complete first-run setup before configuring the
+      application.
+    </div>
+
+    <div v-else-if="loadError">
+      <div class="error-msg">{{ loadError }}</div>
+      <button type="button" class="btn" @click="loadSettings" data-testid="settings-retry">
+        Retry
+      </button>
+    </div>
+
+    <template v-else>
+      <!-- Global Settings section -->
+      <section class="section">
+        <h2 class="section-title">Global Settings</h2>
+        <p class="section-help">Configuration that applies across the application.</p>
+
+        <div v-if="saveError" class="error-msg" data-testid="settings-save-error">
+          {{ saveError }}
+        </div>
+        <div v-if="saveSuccess" class="success-msg" data-testid="settings-save-success">
+          Settings saved successfully.
+        </div>
+
+        <form @submit.prevent="handleSaveSettings">
+          <div class="form-group">
+            <label for="settings-timezone">Timezone</label>
+            <select id="settings-timezone" v-model="timezone" data-testid="settings-timezone">
+              <option v-for="tz in timezoneOptions" :key="tz.value" :value="tz.value">{{ tz.label }}</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="settings-unit-system">Unit System</label>
+            <select id="settings-unit-system" v-model="unitSystem" data-testid="settings-unit-system">
+              <option value="metric">Metric</option>
+              <option value="imperial">Imperial</option>
+            </select>
+          </div>
+
+          <div class="localization-group">
+            <div class="form-group">
+              <label for="settings-language">Language</label>
+              <select id="settings-language" v-model="language" data-testid="settings-language">
+                <option value="en">English</option>
+                <option value="it">Italian</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="settings-locale">Locale</label>
+              <select id="settings-locale" v-model="locale" data-testid="settings-locale">
+                <option value="en">English (en)</option>
+                <option value="it">Italian (it)</option>
+              </select>
+            </div>
+
+            <p class="section-help localization-help" data-testid="localization-help">
+              Language and locale apply to widget content on rendered dashboards only — labels,
+              dates, and number formatting. They do not change the language of this admin
+              interface, which stays in English.
+            </p>
+          </div>
+
+          <div class="actions">
+            <button
+              type="submit"
+              class="btn"
+              :disabled="saving || !dirty"
+              data-testid="settings-save"
+            >
+              {{ saving ? 'Saving...' : 'Save Changes' }}
+            </button>
+          </div>
+        </form>
+      </section>
+
+    </template>
+
+    <!-- Credentials section (independent of Global Settings) -->
+    <section class="section">
+      <h2 class="section-title">Credentials</h2>
+      <p class="section-help">
+        Change the administrator username and password. You stay signed in after saving.
+      </p>
+
+      <div v-if="credError" class="error-msg" data-testid="credentials-error">
+        {{ credError }}
+      </div>
+      <div v-if="credSuccess" class="success-msg" data-testid="credentials-success">
+        Credentials updated successfully.
+      </div>
+
+      <form @submit.prevent="handleSaveCredentials">
+        <div class="form-group">
+          <label for="credentials-username">Username</label>
+          <input
+            id="credentials-username"
+            v-model="username"
+            type="text"
+            autocomplete="username"
+            data-testid="credentials-username"
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="credentials-password">New Password</label>
+          <input
+            id="credentials-password"
+            v-model="newPassword"
+            type="password"
+            autocomplete="new-password"
+            placeholder="Leave blank to keep current password"
+            data-testid="credentials-password"
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="credentials-password-confirm">Confirm New Password</label>
+          <input
+            id="credentials-password-confirm"
+            v-model="newPasswordConfirm"
+            type="password"
+            autocomplete="new-password"
+            data-testid="credentials-password-confirm"
+          />
+        </div>
+
+        <div class="actions">
+          <button
+            type="submit"
+            class="btn"
+            :disabled="credSaving"
+            data-testid="credentials-save"
+          >
+            {{ credSaving ? 'Saving...' : 'Update Credentials' }}
+          </button>
+        </div>
+      </form>
+    </section>
   </div>
 </template>
+
+<style scoped>
+.section {
+  margin-bottom: 2rem;
+}
+
+.section-title {
+  font-size: 1.1rem;
+  margin-bottom: 0.25rem;
+}
+
+.section-help {
+  font-size: 0.9rem;
+  color: #666;
+  margin-bottom: 0.75rem;
+}
+
+.localization-group {
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.localization-help {
+  margin-top: 0.5rem;
+  margin-bottom: 0;
+}
+
+.success-msg {
+  color: #27ae60;
+  margin-bottom: 0.5rem;
+  font-size: 0.9rem;
+}
+</style>

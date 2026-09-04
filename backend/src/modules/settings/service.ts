@@ -3,6 +3,9 @@ import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { hashPassword, verifyPassword } from './passwordHash.js';
 
+/** Minimum password length, shared with first-run setup. */
+export const MIN_PASSWORD_LENGTH = 8;
+
 export type UnitSystem = 'metric' | 'imperial';
 
 export type Language = 'en' | 'it';
@@ -40,10 +43,29 @@ export interface SetupInput {
   locale?: Locale;
 }
 
+/** A partial credentials update; only present keys are written. */
+export interface CredentialsUpdate {
+  username?: string;
+  password?: string;
+}
+
+/** Non-secret result of a credentials update. Never includes a hash. */
+export interface CredentialsResult {
+  username: string;
+}
+
 export class SetupAlreadyCompleteError extends Error {
   constructor() {
     super('Setup has already been completed.');
     this.name = 'SetupAlreadyCompleteError';
+  }
+}
+
+/** Raised when a credentials update is attempted before first-run setup. */
+export class SettingsNotInitializedError extends Error {
+  constructor() {
+    super('Settings have not been initialized.');
+    this.name = 'SettingsNotInitializedError';
   }
 }
 
@@ -185,4 +207,36 @@ export async function updateSettings(
     throw new Error('Settings row not found while updating settings.');
   }
   return toSettingsView(row);
+}
+
+/**
+ * Applies a partial credentials update to the single settings row. Only keys
+ * present in `update` are written; omitted keys are left unchanged. The
+ * password is hashed via {@link hashPassword} and never stored in plaintext;
+ * an empty update is a no-op that reads back the current username. Assumes the
+ * caller (route) has already validated shape/policy (Requirement 5.3, 6.3).
+ * Throws {@link SettingsNotInitializedError} when no settings row exists
+ * (Requirement 8.3).
+ */
+export async function updateCredentials(
+  db: DbClient,
+  update: CredentialsUpdate,
+): Promise<CredentialsResult> {
+  const patch: Partial<typeof schema.settings.$inferInsert> = {};
+  if (update.username !== undefined) {
+    patch.adminUsername = update.username;
+  }
+  if (update.password !== undefined) {
+    patch.adminPasswordHash = await hashPassword(update.password);
+  }
+
+  if (Object.keys(patch).length > 0) {
+    await db.update(schema.settings).set(patch).where(eq(schema.settings.id, 1));
+  }
+
+  const row = await db.query.settings.findFirst();
+  if (!row) {
+    throw new SettingsNotInitializedError();
+  }
+  return { username: row.adminUsername };
 }
