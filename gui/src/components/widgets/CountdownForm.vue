@@ -1,27 +1,28 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
+// v14 exposes VueDatePicker as a named export in its type definitions
+// (there is no default export in the .d.ts), so import it by name.
+import { VueDatePicker } from '@vuepic/vue-datepicker';
+import '@vuepic/vue-datepicker/dist/main.css';
+import { enUS, it } from 'date-fns/locale';
 import TypographyControls from '../TypographyControls.vue';
 import type { TypographyConfig } from '../TypographyControls.vue';
+import { getSettings } from '../../api';
 
 const props = defineProps<{
   initialConfig: Record<string, unknown>;
   widgetId: number;
 }>();
 
-// Parse targetDate into separate date and time parts
-const targetDate = (props.initialConfig.targetDate as string) || '';
-let initialDate = '';
-let initialTime = '00:00';
-if (targetDate.includes('T')) {
-  initialDate = targetDate.split('T')[0];
-  const timePart = targetDate.split('T')[1];
-  initialTime = timePart ? timePart.slice(0, 5) : '00:00';
-} else {
-  initialDate = targetDate;
+// Parse the existing canonical targetDate (e.g. "2025-12-31T23:59:00") into a
+// Date object for the picker. Tolerant of empty/invalid values -> null.
+const rawTargetDate = (props.initialConfig.targetDate as string) || '';
+const targetDateObj = ref<Date | null>(null);
+if (rawTargetDate) {
+  const parsed = new Date(rawTargetDate);
+  targetDateObj.value = isNaN(parsed.getTime()) ? null : parsed;
 }
 
-const countdownDate = ref(initialDate);
-const countdownTime = ref(initialTime);
 const countdownLabel = ref((props.initialConfig.label as string) || '');
 
 const typography = ref<TypographyConfig>({
@@ -32,9 +33,37 @@ const typography = ref<TypographyConfig>({
   textColor: (props.initialConfig.textColor as string) || '#000000',
 });
 
+// The input/display format is fixed to DD/MM/YYYY with a 24-hour clock and no
+// seconds — this never changes regardless of the app locale. Only the calendar
+// label language (month/day names) follows the global `locale` setting below.
+const pickerLocale = ref(enUS);
+
+onMounted(async () => {
+  try {
+    const settings = await getSettings();
+    pickerLocale.value = settings.locale === 'it' ? it : enUS;
+  } catch {
+    // Silently keep the enUS default — a settings load failure must not break
+    // the widget config form.
+  }
+});
+
+function pad(value: number, length = 2): string {
+  return String(value).padStart(length, '0');
+}
+
 function buildConfig(): Record<string, unknown> {
+  // Emit the canonical local datetime string "YYYY-MM-DDTHH:mm:00" (NOT UTC),
+  // matching the previously stored format. Empty when no date is selected.
+  let targetDate = '';
+  const d = targetDateObj.value;
+  if (d) {
+    targetDate =
+      `${pad(d.getFullYear(), 4)}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+      `T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
+  }
   return {
-    targetDate: `${countdownDate.value}T${countdownTime.value || '00:00'}:00`,
+    targetDate,
     label: countdownLabel.value,
     ...typography.value,
   };
@@ -46,22 +75,17 @@ defineExpose({ buildConfig });
 <template>
   <div class="countdown-form">
     <div class="form-group">
-      <label for="cfg-countdown-date">Target Date</label>
-      <input
+      <label for="cfg-countdown-date">Target Date &amp; Time</label>
+      <VueDatePicker
         id="cfg-countdown-date"
-        v-model="countdownDate"
-        type="date"
+        v-model="targetDateObj"
+        :formats="{ input: 'dd/MM/yyyy HH:mm' }"
+        :time-config="{ is24: true, enableSeconds: false }"
+        :locale="pickerLocale"
+        text-input
+        auto-apply
+        :clearable="false"
         data-testid="widget-cfg-countdown-date"
-      />
-    </div>
-
-    <div class="form-group">
-      <label for="cfg-countdown-time">Target Time (optional, defaults to midnight)</label>
-      <input
-        id="cfg-countdown-time"
-        v-model="countdownTime"
-        type="time"
-        data-testid="widget-cfg-countdown-time"
       />
     </div>
 
@@ -80,13 +104,15 @@ defineExpose({ buildConfig });
 </template>
 
 <style scoped>
-input[type='date'],
-input[type='time'],
 input[type='text'] {
   width: 100%;
   padding: 0.5rem;
   border: 1px solid #ccc;
   border-radius: 4px;
   font-size: 1rem;
+}
+
+.countdown-form :deep(.dp__main) {
+  width: 100%;
 }
 </style>
