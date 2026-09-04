@@ -26,6 +26,7 @@ const templates = ref<Record<string, LayoutTemplate>>({});
 const slots = ref<(DashboardWidget | null)[]>([]);
 const allWidgets = ref<Widget[]>([]);
 const error = ref('');
+const saved = ref(false);
 const loading = ref(true);
 const saving = ref(false);
 const previewUrl = ref(`/api/dashboards/${dashboardId}/preview.png?t=${Date.now()}`);
@@ -111,6 +112,7 @@ function rebuildSlots(templateKey: string, dashWidgets: DashboardWidget[]) {
 
 async function handleSaveDetails() {
   error.value = '';
+  saved.value = false;
   saving.value = true;
   try {
     const result = await updateDashboard(dashboardId, {
@@ -132,7 +134,7 @@ async function handleSaveDetails() {
       const dashWidgets = await getDashboardWidgets(dashboardId);
       rebuildSlots(layoutTemplate.value, dashWidgets);
     }
-    await router.push('/dashboards');
+    saved.value = true;
   } catch (err) {
     if (err instanceof ApiError) {
       const body = err.body as { error?: string };
@@ -214,6 +216,7 @@ onMounted(loadAll);
 
     <template v-else>
       <div v-if="error" class="error-msg">{{ error }}</div>
+      <div v-if="saved" class="success-msg" data-testid="dashboard-saved">Properties saved.</div>
 
       <!-- Dashboard properties form -->
       <form @submit.prevent="handleSaveDetails" class="details-form">
@@ -372,6 +375,16 @@ onMounted(loadAll);
 <style scoped>
 .details-form {
   margin-bottom: 1rem;
+}
+
+.success-msg {
+  color: #1a7f37;
+  background: #eaf6ec;
+  border: 1px solid #b7ddc0;
+  border-radius: 4px;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.9rem;
 }
 
 .form-row {
