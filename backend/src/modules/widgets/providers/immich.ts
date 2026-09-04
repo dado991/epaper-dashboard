@@ -163,7 +163,23 @@ interface ImmichAssetRef {
   id: string;
   type: string;
   originalMimeType?: string;
-  exifInfo?: { exifImageWidth?: number; exifImageHeight?: number };
+  exifInfo?: ImmichExifInfo;
+}
+
+/**
+ * Subset of Immich's `exifInfo` we consume. `dateTimeOriginal` backs the
+ * Capture_Date; `city`/`state`/`country` back the Location_Text. All fields
+ * are optional — Immich populates them only when the source data has them, and
+ * list/search responses may omit `exifInfo` entirely.
+ */
+interface ImmichExifInfo {
+  exifImageWidth?: number;
+  exifImageHeight?: number;
+  /** ISO capture date, the Capture_Date source. */
+  dateTimeOriginal?: string;
+  city?: string;
+  state?: string;
+  country?: string;
 }
 
 interface ImmichAlbumResponse {
@@ -466,10 +482,20 @@ export function pickWithRepeat<T>(list: T[], n: number, random: () => number): T
     return [];
   }
 
+  // Maps a random draw to a valid index in `[0, length)`. `Math.random` is
+  // documented as `[0, 1)`, but a `random()` that returns exactly `1.0` (which
+  // some injected sources — and property-test generators — legitimately do)
+  // would make `Math.floor(random() * length)` equal `length` and index out of
+  // bounds, yielding `undefined`. Clamping the result to `length - 1` keeps the
+  // shuffle and the repeat-to-fill picks total: every index is a real element
+  // of the pool for any `random()` in `[0, 1]` inclusive.
+  const randomIndex = (length: number): number =>
+    Math.min(Math.floor(random() * length), length - 1);
+
   // Fisher-Yates shuffle over a copy so the input is left untouched.
   const shuffled = [...list];
   for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
+    const j = randomIndex(i + 1);
     [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
   }
 
@@ -479,7 +505,7 @@ export function pickWithRepeat<T>(list: T[], n: number, random: () => number): T
   // If still short (fewer candidates than slots), repeat random picks from the
   // pool until every slot is filled (Req 4.4).
   while (picked.length < n && shuffled.length > 0) {
-    picked.push(shuffled[Math.floor(random() * shuffled.length)]!);
+    picked.push(shuffled[randomIndex(shuffled.length)]!);
   }
 
   return picked;
@@ -540,6 +566,84 @@ function findCachedFile(
 }
 
 // ---------------------------------------------------------------------------
+// Capture overlay metadata assembly
+// ---------------------------------------------------------------------------
+
+/**
+ * Assembles the Location_Text from an asset's `exifInfo`, joining the present
+ * values of `city`, `state`, and `country` with `", "` and skipping any
+ * empty/absent component (Req 6.5, 6.6). Returns `undefined` when no component
+ * is present, so the overlay renders with no location rather than an empty
+ * string or a dangling separator (Property 7).
+ */
+export function assembleLocation(exifInfo?: ImmichExifInfo): string | undefined {
+  if (!exifInfo) {
+    return undefined;
+  }
+  const parts = [exifInfo.city, exifInfo.state, exifInfo.country].filter(
+    (part): part is string => Boolean(part && part.trim()),
+  );
+  return parts.length > 0 ? parts.join(', ') : undefined;
+}
+
+/**
+ * Assembles the per-image capture-overlay metadata (`captureDate`, `location`)
+ * from an asset's `exifInfo`. `captureDate` comes from
+ * `exifInfo.dateTimeOriginal` when present, else stays `undefined` so the
+ * overlay never renders an invalid/empty date (Req 6.7). `location` is the
+ * joined city/state/country (Req 6.5, 6.6). This reads only the `exifInfo`
+ * already present on the asset — backfilling missing exif is a separate step.
+ */
+function assembleImageMetadata(
+  asset: ImmichAssetRef,
+): Pick<ImmichImage, 'captureDate' | 'location'> {
+  return {
+    captureDate: asset.exifInfo?.dateTimeOriginal,
+    location: assembleLocation(asset.exifInfo),
+  };
+}
+
+/**
+ * Returns true when an asset's `exifInfo` already carries at least one field
+ * the Capture_Overlay consumes (`dateTimeOriginal`, `city`, `state`, or
+ * `country`). When none are present the overlay would have nothing to show, so
+ * the Provider backfills via `GET /api/assets/{id}` (Req 6.4, 6.5).
+ */
+function hasOverlayExif(asset: ImmichAssetRef): boolean {
+  const exif = asset.exifInfo;
+  if (!exif) {
+    return false;
+  }
+  return Boolean(exif.dateTimeOriginal || exif.city || exif.state || exif.country);
+}
+
+/**
+ * Backfills a picked asset's `exifInfo` when it is missing the fields the
+ * Capture_Overlay needs. List/search responses can omit or under-populate
+ * `exifInfo` depending on the Immich version, so — only when the overlay is
+ * enabled — the Provider issues `GET /api/assets/{id}` for the asset to fetch
+ * the full detail including `exifInfo` (design note, Req 6). Callers gate this
+ * on `showOverlay && layout === 'single'`, so it runs for at most one asset and
+ * stays negligible. Returns the asset with `exifInfo` merged in, or the asset
+ * unchanged when it already has what the overlay needs.
+ */
+async function backfillExif(
+  connection: ImmichConnection,
+  asset: ImmichAssetRef,
+  client: ImmichHttpClient,
+): Promise<ImmichAssetRef> {
+  if (hasOverlayExif(asset)) {
+    return asset;
+  }
+
+  const url = `${connection.baseUrl}/api/assets/${asset.id}`;
+  const headers = { 'x-api-key': connection.apiKey };
+
+  const detail = await client.getJson<ImmichAssetRef>(url, headers);
+  return { ...asset, exifInfo: detail.exifInfo ?? asset.exifInfo };
+}
+
+// ---------------------------------------------------------------------------
 // Provider implementation
 // ---------------------------------------------------------------------------
 
@@ -578,6 +682,17 @@ export function createImmichProvider(
       // always has slotCount entries (Property 1).
       const picked = pickWithRepeat(candidates, slotCount, random);
 
+      // Ensure the picked asset has the exifInfo the Capture_Overlay needs.
+      // List/search responses may omit or under-populate exifInfo, so when the
+      // overlay is enabled for the single layout we backfill the one picked
+      // asset via GET /api/assets/{id} before assembling metadata (Req 6.4,
+      // 6.5). This is bounded to at most one asset (single layout) and only
+      // runs when a fetch is actually needed (design note, Req 6).
+      const showOverlay = config.showOverlay ?? false;
+      if (showOverlay && layout === 'single' && picked[0]) {
+        picked[0] = await backfillExif(connection, picked[0], client);
+      }
+
       // Download each picked asset's original into the Asset_Cache. The same
       // asset may be picked more than once when repeating to fill; downloading
       // is idempotent via the cache, but we dedupe by assetId to avoid
@@ -593,11 +708,15 @@ export function createImmichProvider(
       }
 
       // Build one ImmichImage per slot (repeats included) so data.images has
-      // exactly slotCount entries (Property 1). captureDate/location are left
-      // undefined here — they are assembled by a later task (Req 4.5).
+      // exactly slotCount entries (Property 1). captureDate/location are
+      // assembled from each asset's exifInfo — captureDate from
+      // dateTimeOriginal when present (else undefined, Req 6.7) and location
+      // from the joined city/state/country, omitting missing parts (Req 6.5,
+      // 6.6).
       const images: ImmichImage[] = picked.map((asset) => ({
         assetId: asset.id,
         filename: path.basename(localPathByAssetId.get(asset.id)!),
+        ...assembleImageMetadata(asset),
       }));
 
       return {
@@ -605,18 +724,41 @@ export function createImmichProvider(
         layout,
         fitMode: config.fitMode ?? 'cover',
         objectPosition: config.objectPosition ?? 'center',
-        showOverlay: config.showOverlay ?? false,
+        showOverlay,
         locale: _ctx.locale ?? 'en',
       };
     },
 
     render(data: ImmichData, _config: ImmichConfig): HtmlFragment {
-      // Serve via the internal static route for the immich-cache directory.
-      const first = data.images[0];
-      const src = first ? `/static/immich-cache/${first.filename}` : '';
-      return `<img src="${escapeAttr(src)}" alt="Immich photo" style="width:100%;height:100%;object-fit:${escapeAttr(
-        data.fitMode,
-      )};object-position:${escapeAttr(data.objectPosition)}" />`;
+      // Pure, deterministic arrangement of the already-selected images
+      // (Property 3). fetch() picked exactly SLOT_COUNT[layout] images; render
+      // lays them out in the layout-specific grid (Req 4.5, 5.3–5.5).
+      const containerStyle = gridContainerStyle(data.layout);
+
+      // Each cell is an <img> served from the internal static route for the
+      // immich-cache directory, with object-fit/object-position from data
+      // (defaults baked in fetch: cover/center). All attribute values are
+      // HTML-escaped via escapeAttr (Req 5.4, 5.5).
+      const cells = data.images
+        .map((image) => {
+          const src = `/static/immich-cache/${image.filename}`;
+          return `<img src="${escapeAttr(src)}" alt="Immich photo" style="width:100%;height:100%;object-fit:${escapeAttr(
+            data.fitMode,
+          )};object-position:${escapeAttr(data.objectPosition)}" />`;
+        })
+        .join('');
+
+      // Capture overlay: single-layout only. Rendered only when showOverlay is
+      // enabled AND the layout is 'single' AND the (single) image has a date
+      // and/or location — never for multi-image layouts (Req 6.2, 6.3;
+      // Property 6). The band text and its presence are derived purely from
+      // data, keeping render() deterministic (Property 3).
+      const overlay =
+        data.showOverlay && data.layout === 'single'
+          ? renderOverlayBand(data.images[0], data.locale)
+          : '';
+
+      return `<div style="${escapeAttr(containerStyle)}">${cells}${overlay}</div>`;
     },
   };
 }
@@ -626,10 +768,105 @@ export function createImmichProvider(
  */
 export const immichProvider = createImmichProvider();
 
+/**
+ * Returns the container CSS for a Grid_Layout. `single` is one full-box image
+ * (no grid); the multi-image layouts use CSS grid with the row/column tracks
+ * the design specifies (Req 4.5, 5.3):
+ *
+ * - `two_vertical`: two stacked rows.
+ * - `two_horizontal`: two side-by-side columns.
+ * - `grid_2x2`: a 2×2 grid.
+ *
+ * Every layout fills the widget box (`width:100%;height:100%`).
+ */
+function gridContainerStyle(layout: GridLayout): string {
+  const base = 'width:100%;height:100%';
+  switch (layout) {
+    case 'two_vertical':
+      return `${base};display:grid;grid-template-rows:1fr 1fr`;
+    case 'two_horizontal':
+      return `${base};display:grid;grid-template-columns:1fr 1fr`;
+    case 'grid_2x2':
+      return `${base};display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr`;
+    case 'single':
+    default:
+      // position:relative anchors the absolutely-positioned Capture_Overlay
+      // band to the single-image box (Req 6.2).
+      return `${base};position:relative`;
+  }
+}
+
+/**
+ * Renders the Capture_Overlay band for the single-image layout. The band is an
+ * absolutely-positioned strip at the bottom of the photo with a contrasting
+ * semi-transparent background so the text stays legible after the e-paper
+ * conversion (Req 6.2, 6.8).
+ *
+ * The band text is `"{localized date} · {location}"`, but each part is included
+ * only when present: a missing/invalid capture date is omitted entirely (never
+ * "Invalid Date", Req 6.7), a missing location is omitted (Req 6.6), and the
+ * `·` separator is dropped whenever either side is absent (Property 7). When
+ * neither a date nor a location is available the band renders nothing at all,
+ * so the overlay never shows an empty strip.
+ */
+function renderOverlayBand(image: ImmichImage | undefined, locale: string): string {
+  if (!image) {
+    return '';
+  }
+
+  const parts: string[] = [];
+  const date = formatCaptureDate(image.captureDate, locale);
+  if (date) {
+    parts.push(date);
+  }
+  if (image.location) {
+    parts.push(image.location);
+  }
+
+  if (parts.length === 0) {
+    return '';
+  }
+
+  const text = parts.join(' · ');
+  const style =
+    'position:absolute;left:0;right:0;bottom:0;padding:4px 8px;' +
+    'background:rgba(0,0,0,0.6);color:#fff;font-size:12px';
+
+  return `<div style="${escapeAttr(style)}">${escapeHtml(text)}</div>`;
+}
+
+/**
+ * Formats a Capture_Date into a localized, human-readable medium date string
+ * via `Intl.DateTimeFormat(locale, { dateStyle: 'medium' })` (Req 6.4).
+ *
+ * Returns `undefined` — so the caller omits the date entirely — when the input
+ * is absent or is not a valid date, ensuring the overlay never renders an
+ * "Invalid Date" (Req 6.7).
+ */
+function formatCaptureDate(captureDate: string | undefined, locale: string): string | undefined {
+  if (!captureDate) {
+    return undefined;
+  }
+  const parsed = new Date(captureDate);
+  if (Number.isNaN(parsed.getTime())) {
+    return undefined;
+  }
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(parsed);
+}
+
 function escapeAttr(str: string): string {
   return str
     .replace(/&/g, '&amp;')
     .replace(/"/g, '&quot;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
+}
+
+/**
+ * Escapes text destined for an HTML text node (overlay band content). Unlike
+ * `escapeAttr`, this does not need to escape quotes, but escaping `&`, `<`, and
+ * `>` prevents any location text from being interpreted as markup.
+ */
+function escapeHtml(str: string): string {
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
