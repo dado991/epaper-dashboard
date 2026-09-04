@@ -231,6 +231,83 @@ describe('GET /internal/widget-preview/:id — config override', () => {
     expect(html).toContain('stored-text');
   });
 
+  // ── static_image: system-managed `src` is preserved when override omits it ──
+
+  it('preserves the stored `src` for static_image widgets when the override config omits it', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    // Widget stored with a system-managed src (set by the upload handler)
+    const widget = await seedWidget(db, {
+      type: 'static_image',
+      config: JSON.stringify({
+        imageSourceMode: 'upload',
+        objectFit: 'cover',
+        objectPosition: 'center',
+        src: '/data/widget-images/2.jpg',
+      }),
+      lastDataJson: JSON.stringify({ src: '/data/widget-images/2.jpg', alt: '' }),
+    });
+
+    // Use the real static_image provider
+    mockedGetProvider.mockRestore();
+
+    // The GUI form sends the editable config but NOT the system-managed src
+    const overrideConfig = {
+      imageSourceMode: 'upload',
+      objectFit: 'cover',
+      objectPosition: 'center',
+    };
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/widget-preview/${widget.id}`,
+      query: { config: JSON.stringify(overrideConfig) },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const html = response.body;
+
+    // The preserved src should be rendered as an <img>, not the placeholder
+    expect(html).toContain('/static/widget-images/2.jpg');
+    expect(html).not.toContain('No image available');
+  });
+
+  it('does NOT override an explicit `src` provided in the override config for static_image widgets', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    const widget = await seedWidget(db, {
+      type: 'static_image',
+      config: JSON.stringify({
+        imageSourceMode: 'upload',
+        src: '/data/widget-images/2.jpg',
+      }),
+      lastDataJson: JSON.stringify({ src: '/data/widget-images/2.jpg', alt: '' }),
+    });
+
+    mockedGetProvider.mockRestore();
+
+    // Override explicitly supplies a different src — it must win
+    const overrideConfig = {
+      imageSourceMode: 'url',
+      sourceUrl: 'https://example.com/other.png',
+      src: 'https://example.com/other.png',
+    };
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/widget-preview/${widget.id}`,
+      query: { config: JSON.stringify(overrideConfig) },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const html = response.body;
+
+    expect(html).toContain('https://example.com/other.png');
+    expect(html).not.toContain('/static/widget-images/2.jpg');
+  });
+
   // ── Requirement 5.1: invalid JSON in config → 400 ──
 
   it('returns 400 when the config query param is present but invalid JSON', async () => {

@@ -136,6 +136,26 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
       let config: unknown = {};
       if (hasOverride) {
         config = configOverride;
+
+        // For static_image widgets, preserve the system-managed `src` field
+        // that the GUI form doesn't send back. The upload/download handlers
+        // set `src` on the stored config; if the override omits it, the live
+        // preview would otherwise render "No image available" for a widget
+        // that actually has an uploaded/downloaded image. This mirrors the
+        // preservation logic in updateWidget (widgets/service.ts).
+        if (widget.type === 'static_image' && configOverride && typeof configOverride === 'object') {
+          const overrideCfg = configOverride as Record<string, unknown>;
+          if (overrideCfg.src === undefined) {
+            try {
+              const storedCfg = JSON.parse(widget.config) as Record<string, unknown>;
+              if (typeof storedCfg.src === 'string' && storedCfg.src.length > 0) {
+                overrideCfg.src = storedCfg.src;
+              }
+            } catch {
+              // Stored config unparseable — nothing to preserve
+            }
+          }
+        }
       } else {
         try {
           config = JSON.parse(widget.config);

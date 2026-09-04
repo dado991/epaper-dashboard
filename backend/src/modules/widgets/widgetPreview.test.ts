@@ -12,6 +12,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
+import sharp from 'sharp';
 import { createTestDb } from '../../db/testHelpers.js';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
@@ -553,6 +554,130 @@ describe('Widget preview pipeline', () => {
       const calledUrl = (fetcher as ReturnType<typeof vi.fn>).mock.calls[0]![0] as string;
       const configParam = new URL(calledUrl).searchParams.get('config');
       expect(JSON.parse(configParam!)).toEqual(overrideConfig);
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // Preview reflects the selected conversion mode
+  // -----------------------------------------------------------------------
+
+  describe('conversion mode is applied to previews', () => {
+    /** A real 16x16 grayscale-gradient PNG the conversion step can decode. */
+    async function gradientPng(): Promise<Buffer> {
+      const w = 16;
+      const h = 16;
+      const channels = 3;
+      const raw = Buffer.alloc(w * h * channels);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const v = Math.round((x / (w - 1)) * 255);
+          const idx = (y * w + x) * channels;
+          raw[idx] = v;
+          raw[idx + 1] = v;
+          raw[idx + 2] = v;
+        }
+      }
+      return sharp(raw, { raw: { width: w, height: h, channels } }).png().toBuffer();
+    }
+
+    async function grayValues(png: Buffer): Promise<number[]> {
+      const { data } = await sharp(png).grayscale().raw().toBuffer({ resolveWithObject: true });
+      return Array.from(data);
+    }
+
+    it('regenerateWidgetPreview quantizes the persisted preview per config (dither4)', async () => {
+      const png = await gradientPng();
+      const widget = await seedWidget(db, {
+        type: 'static_image',
+        config: JSON.stringify({ imageSourceMode: 'upload', src: '/x.png', conversionMode: 'dither4' }),
+      });
+      const fetcher: RenderFetcher = vi.fn(async () => png);
+      const options = makeOptions(fetcher);
+
+      regenerateWidgetPreview(
+        db,
+        widget.id,
+        'static_image',
+        { imageSourceMode: 'upload', src: '/x.png', conversionMode: 'dither4' },
+        options,
+      );
+      await new Promise((r) => setTimeout(r, 50));
+
+      const preview = await db.query.widgetPreviews.findFirst({
+        where: eq(schema.widgetPreviews.widgetId, widget.id),
+      });
+      expect(preview).toBeTruthy();
+      // Persisted image differs from the raw screenshot (it was converted)
+      expect(preview!.imageData).not.toEqual(png);
+      // Every pixel is one of the four 4-level grayscale palette values
+      const values = await grayValues(Buffer.from(preview!.imageData));
+      for (const v of values) {
+        expect([0, 85, 170, 255]).toContain(v);
+      }
+    });
+
+    it("regenerateWidgetPreview leaves the preview unquantized when conversionMode is 'none'", async () => {
+      const png = await gradientPng();
+      const widget = await seedWidget(db, {
+        type: 'static_image',
+        config: JSON.stringify({ imageSourceMode: 'upload', src: '/x.png', conversionMode: 'none' }),
+      });
+      const fetcher: RenderFetcher = vi.fn(async () => png);
+      const options = makeOptions(fetcher);
+
+      regenerateWidgetPreview(
+        db,
+        widget.id,
+        'static_image',
+        { imageSourceMode: 'upload', src: '/x.png', conversionMode: 'none' },
+        options,
+      );
+      await new Promise((r) => setTimeout(r, 50));
+
+      const preview = await db.query.widgetPreviews.findFirst({
+        where: eq(schema.widgetPreviews.widgetId, widget.id),
+      });
+      expect(preview!.imageData).toEqual(png);
+    });
+
+    it('generateWidgetPreview quantizes the returned bytes per override config (grayscale4)', async () => {
+      const png = await gradientPng();
+      const widget = await seedWidget(db, { type: 'static_image' });
+      const fetcher: RenderFetcher = vi.fn(async () => png);
+      const options = makeOptions(fetcher);
+      const ctx = { timezone: 'UTC', unitSystem: 'metric' as const };
+
+      const result = await generateWidgetPreview(
+        widget.id,
+        'static_image',
+        { imageSourceMode: 'upload', src: '/x.png', conversionMode: 'grayscale4' },
+        ctx,
+        options,
+      );
+
+      expect(result).not.toEqual(png);
+      const values = await grayValues(result);
+      for (const v of values) {
+        expect([0, 85, 170, 255]).toContain(v);
+      }
+    });
+
+    it("generateWidgetPreview returns the raw screenshot when conversionMode is 'none'", async () => {
+      const png = await gradientPng();
+      const widget = await seedWidget(db, { type: 'static_image' });
+      const fetcher: RenderFetcher = vi.fn(async () => png);
+      const options = makeOptions(fetcher);
+      const ctx = { timezone: 'UTC', unitSystem: 'metric' as const };
+
+      const result = await generateWidgetPreview(
+        widget.id,
+        'static_image',
+        { imageSourceMode: 'upload', src: '/x.png', conversionMode: 'none' },
+        ctx,
+        options,
+      );
+
+      expect(result).toEqual(png);
     });
   });
 });

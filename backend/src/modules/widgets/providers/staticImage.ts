@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { ConversionMode } from '../../render/conversion.js';
 import type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
 
 export interface StaticImageConfig {
@@ -11,7 +12,7 @@ export interface StaticImageConfig {
   alt?: string;
   objectFit?: 'contain' | 'cover' | 'fill' | 'none';
   objectPosition?: string;
-  conversionMode?: 'threshold' | 'dither';
+  conversionMode?: ConversionMode;
   thresholdValue?: number;
 }
 

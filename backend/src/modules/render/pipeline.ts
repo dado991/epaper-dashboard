@@ -21,7 +21,13 @@ import {
   type LayoutTemplateKey,
   type SlotGeometry,
 } from '../dashboards/layoutTemplates.js';
-import { applyFloydSteinbergDither, applyThreshold, type ConversionMode } from './conversion.js';
+import {
+  applyFloydSteinbergDither,
+  applyGrayscale4,
+  applyThreshold,
+  normalizeConversionMode,
+  type ConversionMode,
+} from './conversion.js';
 
 /**
  * Per-slot conversion configuration, derived from the widget's config JSON.
@@ -72,7 +78,7 @@ export function computeSlotBounds(
  * For each widget slot region:
  * - Crops the region from the source image.
  * - Converts to grayscale.
- * - Applies threshold or Floyd-Steinberg dithering based on the slot's config.
+ * - Applies the slot's configured quantization (threshold, dither, grayscale4, dither4).
  * - The result is composited back into the final output.
  *
  * If the dashboard's colorMode is 'color', the screenshot is returned unchanged.
@@ -137,10 +143,24 @@ export async function applyConversionPipeline(
 
     // Apply the conversion
     let convertedPixels: Buffer;
-    if (mode === 'dither') {
-      convertedPixels = applyFloydSteinbergDither(regionPixels, bounds.width, bounds.height);
-    } else {
-      convertedPixels = applyThreshold(regionPixels, bounds.width, bounds.height, thresholdValue);
+    switch (mode) {
+      case 'none':
+        // No quantization — pass the grayscale region through unchanged.
+        convertedPixels = regionPixels;
+        break;
+      case 'dither':
+        convertedPixels = applyFloydSteinbergDither(regionPixels, bounds.width, bounds.height, 2);
+        break;
+      case 'grayscale4':
+        convertedPixels = applyGrayscale4(regionPixels, bounds.width, bounds.height);
+        break;
+      case 'dither4':
+        convertedPixels = applyFloydSteinbergDither(regionPixels, bounds.width, bounds.height, 4);
+        break;
+      case 'threshold':
+      default:
+        convertedPixels = applyThreshold(regionPixels, bounds.width, bounds.height, thresholdValue);
+        break;
     }
 
     // Write the converted region back into the output buffer
@@ -296,8 +316,7 @@ export async function processAndCacheRender(
         // Default config
       }
 
-      const conversionMode: ConversionMode =
-        config.conversionMode === 'threshold' ? 'threshold' : 'dither';
+      const conversionMode: ConversionMode = normalizeConversionMode(config.conversionMode);
       const thresholdValue =
         typeof config.thresholdValue === 'number' ? config.thresholdValue : 128;
 

@@ -7,6 +7,43 @@ import { copyImage, deleteImage, storeImage } from './imageStore.js';
 import { validateImage } from './imageValidation.js';
 import type { Logger } from '../../logger.js';
 import type { RenderFetcher } from '../render/dashboardRenderer.js';
+import { applyConversionToPng, normalizeConversionMode } from '../render/conversion.js';
+
+/**
+ * Extracts the conversion mode and threshold value from a widget config object
+ * so a preview screenshot can be quantized the same way the widget will appear
+ * on the e-paper panel. Unknown/missing modes default to 'dither'.
+ */
+function getConversionSettings(config: unknown): {
+  mode: ReturnType<typeof normalizeConversionMode>;
+  thresholdValue: number;
+} {
+  const cfg = (config ?? {}) as Record<string, unknown>;
+  return {
+    mode: normalizeConversionMode(cfg.conversionMode),
+    thresholdValue: typeof cfg.thresholdValue === 'number' ? cfg.thresholdValue : 128,
+  };
+}
+
+/**
+ * Applies the widget's configured conversion to a preview screenshot so the
+ * preview matches the e-paper appearance. Falls back to the original bytes if
+ * the screenshot can't be decoded/converted (e.g. an unexpected non-image
+ * response), so preview generation never fails solely due to conversion.
+ */
+async function convertPreviewSafely(screenshot: Buffer, config: unknown): Promise<Buffer> {
+  const { mode, thresholdValue } = getConversionSettings(config);
+  if (mode === 'none') return screenshot;
+  try {
+    return await applyConversionToPng(screenshot, mode, thresholdValue);
+  } catch (err) {
+    imageDownloadLogger?.warn?.(
+      { err, mode },
+      'Widget preview conversion failed; using unconverted screenshot',
+    );
+    return screenshot;
+  }
+}
 
 /** Module-level logger for image download operations. Set via setImageDownloadLogger(). */
 let imageDownloadLogger: Logger | undefined;
@@ -227,18 +264,23 @@ async function doRegenerateWidgetPreview(
     const previewUrl = `${options.internalRenderBaseUrl}/internal/widget-preview/${widgetId}`;
     const screenshot = await options.fetcher(previewUrl, 400, 300);
 
+    // Step 2b: Apply the widget's configured conversion so the persisted
+    // preview matches the e-paper appearance (Requirement: preview reflects
+    // the selected quantization). 'none' passes the image through unchanged.
+    const converted = await convertPreviewSafely(screenshot, config);
+
     // Step 3: Upsert the preview into the database
     await db
       .insert(schema.widgetPreviews)
       .values({
         widgetId,
-        imageData: screenshot,
+        imageData: converted,
         generatedAt: new Date().toISOString(),
       })
       .onConflictDoUpdate({
         target: schema.widgetPreviews.widgetId,
         set: {
-          imageData: screenshot,
+          imageData: converted,
           generatedAt: new Date().toISOString(),
         },
       });
@@ -302,7 +344,11 @@ export function generateWidgetPreview(
 
     // Render at the standard 400×300 widget preview size
     const screenshot = await options.fetcher(previewUrl, 400, 300);
-    return screenshot;
+
+    // Apply the conversion selected in the (possibly unsaved) override config
+    // so the live preview reflects the e-paper appearance. 'none' passes the
+    // image through unchanged.
+    return convertPreviewSafely(screenshot, overrideConfig);
   })();
 
   // Store and clean up in-flight guard on completion (success or failure)

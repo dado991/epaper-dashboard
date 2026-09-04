@@ -122,11 +122,14 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
     </div>
 
     <div class="form-group">
-      <label for="widget-conversion">Black &amp; White Method</label>
-      <p class="help-text">The e-paper display only shows black and white. Choose how colors and grays are converted.</p>
+      <label for="widget-conversion">Grayscale Conversion Method</label>
+      <p class="help-text">Choose how colors and grays are converted for the display.</p>
       <select id="widget-conversion" v-model="conversionMode" data-testid="widget-conversion-mode">
+        <option value="none">None — no quantization, keep the original grayscale/color</option>
         <option value="dither">Dither — simulates shades of gray using a dot pattern (Floyd-Steinberg)</option>
         <option value="threshold">Threshold — pixels above a brightness cutoff become white, the rest become black</option>
+        <option value="grayscale4">4-level grayscale — snaps each pixel to one of 4 gray shades (sharper, may band)</option>
+        <option value="dither4">4-level dither — Floyd-Steinberg across 4 gray shades (best for photos/gradients)</option>
       </select>
     </div>
 
