@@ -244,6 +244,33 @@ describe('immich provider', () => {
       );
     });
 
+    it('falls back to metadata search when the album detail omits embedded assets', async () => {
+      // Some Immich versions return album metadata (e.g. assetCount) without an
+      // embedded `assets` array. The provider must fall back to the search
+      // endpoint scoped to the album so the album still yields candidates.
+      const getJson = vi.fn().mockResolvedValue({ id: 'album-xyz', assetCount: 5 });
+      const postJson = vi.fn().mockResolvedValue({
+        assets: { items: [{ id: 'searched-album-asset', type: 'IMAGE' }] },
+      });
+      const mockClient = createMockClient({ getJson, postJson });
+
+      const provider = createImmichProvider(mockClient);
+      const result = await provider.fetch(albumConfig, ctx);
+
+      // The album-info endpoint was tried first.
+      expect(getJson).toHaveBeenCalledWith(
+        'http://immich.local:2283/api/albums/album-xyz',
+        { 'x-api-key': 'test-api-key-456' },
+      );
+      // Then the search endpoint was used, scoped to the album id.
+      expect(postJson).toHaveBeenCalledWith(
+        'http://immich.local:2283/api/search/metadata',
+        { 'x-api-key': 'test-api-key-456' },
+        expect.objectContaining({ albumIds: ['album-xyz'], type: 'IMAGE' }),
+      );
+      expect(result.images[0]!.assetId).toBe('searched-album-asset');
+    });
+
     it('filters out non-image assets from album', async () => {
       const mockClient = createMockClient({
         getJson: vi.fn().mockResolvedValue({

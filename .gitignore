@@ -55,3 +55,6 @@ logs/
 
 # --- Docker ---
 docker-compose.override.yml
+
+# --- Local test scripts (may contain secrets) ---
+immich_test_server

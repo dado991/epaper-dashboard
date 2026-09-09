@@ -391,7 +391,16 @@ async function selectFromAlbum(
   const headers = { 'x-api-key': connection.apiKey };
 
   const album = await client.getJson<ImmichAlbumResponse>(url, headers);
-  return album.assets ?? [];
+  const embedded = album.assets ?? [];
+  if (embedded.length > 0) {
+    return embedded;
+  }
+
+  // Some Immich versions omit the embedded `assets` array from the album-info
+  // response (returning only album metadata such as `assetCount`). When the
+  // album detail carries no assets, fall back to the server-side metadata
+  // search scoped to this album so a populated album still yields candidates.
+  return searchAssets(connection, config, { albumIds: [config.albumId] }, client);
 }
 
 /**
