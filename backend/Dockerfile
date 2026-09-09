@@ -25,6 +25,7 @@ COPY tsconfig.base.json ./
 COPY backend/package.json backend/tsconfig.json backend/drizzle.config.ts ./backend/
 COPY backend/src ./backend/src
 COPY backend/drizzle ./backend/drizzle
+COPY backend/static ./backend/static
 RUN npm install --workspace=backend --include-workspace-root
 RUN npm run build --workspace=backend
 
@@ -42,10 +43,12 @@ COPY --from=build /app/node_modules ./node_modules
 # GUI static assets (served by the backend's admin listener)
 COPY --from=gui-build /app/gui/dist ./gui/dist
 
-# Static assets for the internal render-target (fonts, icons).
-# Create the directory even if empty — it's populated at build time when
-# font/icon assets are added to the project.
-RUN mkdir -p ./static
+# Static assets for the internal render-target (fonts, icons). These are
+# referenced by @font-face declarations in the rendered dashboard HTML and
+# served by the internal listener at /static/. Without them, custom font
+# selections (e.g. the datetime widget's font family) silently fall back to
+# the browser default in the rendered image.
+COPY --from=build /app/backend/static ./static
 
 EXPOSE 8080 8081 8082
 CMD ["node", "dist/index.js"]
