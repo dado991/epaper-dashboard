@@ -2,12 +2,19 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
+import dayjs from './dayjsSetup.js';
 
 // ---------------------------------------------------------------------------
 // Config & Data shapes
 // ---------------------------------------------------------------------------
 
 export type ImmichSource = 'memories' | 'favorites' | 'album';
+/**
+ * How the `memories` source picks which day's "on this day" memories to show:
+ * - `thisDay`: today's month/day across past years (the classic behavior).
+ * - `randomDay`: a single randomly chosen past calendar day.
+ */
+export type MemoriesMode = 'thisDay' | 'randomDay';
 export type GridLayout = 'single' | 'two_vertical' | 'two_horizontal' | 'grid_2x2';
 export type FitMode = 'cover' | 'contain' | 'fill';
 
@@ -20,6 +27,11 @@ export interface ImmichConfig {
   apiKey: string;
 
   source: ImmichSource;
+  /**
+   * Which day the `memories` source is scoped to. Default `thisDay`. Only
+   * meaningful when `source === 'memories'`.
+   */
+  memoriesMode?: MemoriesMode;
   /** Required when source === 'album'. */
   albumId?: string;
 
@@ -287,15 +299,55 @@ function isImageAsset(asset: ImmichAssetRef): boolean {
 }
 
 /**
- * Collects the candidate assets from today's memories.
- * `GET /api/memories`; flatten `assets[]` across all memories (Req 2.2).
+ * Resolves the `for` date (an `YYYY-MM-DD` string) that scopes the memories
+ * query to a single calendar day.
+ *
+ * Immich's `GET /api/memories` returns a memory only when the `for` date falls
+ * within the memory's show/hide window; when `for` is omitted the endpoint
+ * returns memories for *every* day, which is why an unscoped query shows a mix
+ * of unrelated days. We therefore always send a `for` date.
+ *
+ * - `thisDay` (default): today's date in the dashboard timezone, giving the
+ *   classic "on this day" set anchored to today's month/day.
+ * - `randomDay`: a random day within the past year (relative to today),
+ *   selected via the injected `random` source so it is deterministic in tests.
+ *   Any calendar day is reachable; the memory Immich returns is whichever
+ *   "on this day" group covers that date.
+ */
+export function resolveMemoriesForDate(
+  mode: MemoriesMode,
+  now: Date,
+  timezone: string,
+  random: () => number,
+): string {
+  const today = dayjs(now).tz(timezone || 'UTC');
+  if (mode === 'randomDay') {
+    // Offset 0..364 days into the past so any day of the last year is reachable.
+    const offset = Math.min(Math.floor(random() * 365), 364);
+    return today.subtract(offset, 'day').format('YYYY-MM-DD');
+  }
+  return today.format('YYYY-MM-DD');
+}
+
+/**
+ * Collects the candidate assets from a single day's memories.
+ *
+ * Issues `GET /api/memories?for=<date>` and flattens `assets[]` across all
+ * returned memories (Req 2.2). The `for` date is required to scope the result
+ * to one day — see `resolveMemoriesForDate`. `memoriesMode` (default
+ * `thisDay`) selects today vs. a random past day.
  */
 async function selectFromMemories(
   connection: ImmichConnection,
-  _config: ImmichConfig,
+  config: ImmichConfig,
   client: ImmichHttpClient,
+  now: Date,
+  timezone: string,
+  random: () => number,
 ): Promise<ImmichAssetRef[]> {
-  const url = `${connection.baseUrl}/api/memories`;
+  const mode: MemoriesMode = config.memoriesMode ?? 'thisDay';
+  const forDate = resolveMemoriesForDate(mode, now, timezone, random);
+  const url = `${connection.baseUrl}/api/memories?for=${forDate}`;
   const headers = { 'x-api-key': connection.apiKey };
 
   const memories = await client.getJson<ImmichMemory[]>(url, headers);
@@ -433,12 +485,24 @@ export async function selectCandidates(
   connection: ImmichConnection,
   config: ImmichConfig,
   client: ImmichHttpClient,
+  memoriesDeps: { now: Date; timezone: string; random: () => number } = {
+    now: new Date(),
+    timezone: 'UTC',
+    random: Math.random,
+  },
 ): Promise<ImmichAssetRef[]> {
   let raw: ImmichAssetRef[];
 
   switch (config.source) {
     case 'memories':
-      raw = await selectFromMemories(connection, config, client);
+      raw = await selectFromMemories(
+        connection,
+        config,
+        client,
+        memoriesDeps.now,
+        memoriesDeps.timezone,
+        memoriesDeps.random,
+      );
       break;
     case 'album':
       raw = await selectFromAlbum(connection, config, client);
@@ -664,7 +728,7 @@ export function createImmichProvider(
   client: ImmichHttpClient = defaultHttpClient,
   deps: ImmichProviderDeps = defaultDeps,
 ): WidgetProvider<ImmichConfig, ImmichData> {
-  const { random } = deps;
+  const { random, now } = deps;
 
   return {
     type: 'immich',
@@ -678,8 +742,13 @@ export function createImmichProvider(
 
       // Select image-only candidates for the configured source. Dispatch,
       // image-only filtering, and the empty-set error live in selectCandidates
-      // (Req 2.1, 2.6, 2.7).
-      const candidates = await selectCandidates(connection, config, client);
+      // (Req 2.1, 2.6, 2.7). The memories source needs the current time, the
+      // dashboard timezone, and the random source to compute its `for` day.
+      const candidates = await selectCandidates(connection, config, client, {
+        now: now(),
+        timezone: _ctx.timezone ?? 'UTC',
+        random,
+      });
 
       // Resolve the layout once and derive the slot count from it, so both the
       // number of selected images and the returned data.layout agree (Req 4.2).

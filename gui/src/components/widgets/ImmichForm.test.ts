@@ -50,6 +50,7 @@ describe('ImmichForm', () => {
         serverUrl: 'https://immich.example.com',
         apiKey: 'secret-key',
         source: 'memories',
+        memoriesMode: 'thisDay',
         layout: 'grid_2x2',
         fitMode: 'contain',
         objectPosition: 'top',
@@ -66,6 +67,7 @@ describe('ImmichForm', () => {
         serverUrl: '',
         apiKey: '',
         source: 'memories',
+        memoriesMode: 'thisDay',
         layout: 'single',
         fitMode: 'cover',
         objectPosition: 'center',
@@ -91,6 +93,30 @@ describe('ImmichForm', () => {
       const cfg = (wrapper.vm as unknown as ImmichFormVm).buildConfig();
       expect(cfg.source).toBe('album');
       expect(cfg.albumId).toBe('album-123');
+    });
+
+    it('includes memoriesMode only when the source is memories', async () => {
+      const wrapper = mountForm({});
+
+      // memories (default): memoriesMode emitted, defaulting to thisDay
+      let cfg = (wrapper.vm as unknown as ImmichFormVm).buildConfig();
+      expect(cfg.memoriesMode).toBe('thisDay');
+
+      // switch to randomDay
+      await setValue(wrapper, 'widget-cfg-immich-memories-mode', 'randomDay');
+      cfg = (wrapper.vm as unknown as ImmichFormVm).buildConfig();
+      expect(cfg.memoriesMode).toBe('randomDay');
+
+      // switch to a non-memories source: memoriesMode no longer emitted
+      await setValue(wrapper, 'widget-cfg-immich-source', 'favorites');
+      cfg = (wrapper.vm as unknown as ImmichFormVm).buildConfig();
+      expect(cfg).not.toHaveProperty('memoriesMode');
+    });
+
+    it('pre-populates memoriesMode from initialConfig', () => {
+      const wrapper = mountForm({ source: 'memories', memoriesMode: 'randomDay' });
+      const cfg = (wrapper.vm as unknown as ImmichFormVm).buildConfig();
+      expect(cfg.memoriesMode).toBe('randomDay');
     });
 
     it('includes the date range only for favorites/album sources', async () => {
@@ -155,6 +181,22 @@ describe('ImmichForm', () => {
 
       await setValue(wrapper, 'widget-cfg-immich-source', 'favorites');
       expect(wrapper.find(albumSelector).exists()).toBe(false);
+    });
+
+    it('shows the memories mode select only when source is memories', async () => {
+      const wrapper = mountForm({});
+      const modeSelector = '[data-testid="widget-cfg-immich-memories-mode"]';
+
+      // memories (default): visible
+      expect(wrapper.find(modeSelector).exists()).toBe(true);
+
+      // favorites: hidden
+      await setValue(wrapper, 'widget-cfg-immich-source', 'favorites');
+      expect(wrapper.find(modeSelector).exists()).toBe(false);
+
+      // album: hidden
+      await setValue(wrapper, 'widget-cfg-immich-source', 'album');
+      expect(wrapper.find(modeSelector).exists()).toBe(false);
     });
 
     it('shows the date inputs for favorites and album but not memories', async () => {

@@ -7,6 +7,7 @@ import {
   createImmichProvider,
   pickWithRepeat,
   resolveConnection,
+  resolveMemoriesForDate,
   selectCandidates,
   SLOT_COUNT,
   type GridLayout,
@@ -78,12 +79,16 @@ describe('immich provider', () => {
         ]),
       });
 
-      const provider = createImmichProvider(mockClient);
+      // Pin "now" so the for-date is deterministic (2024-03-15).
+      const provider = createImmichProvider(mockClient, {
+        random: () => 0,
+        now: () => new Date('2024-03-15T10:00:00Z'),
+      });
       const result = await provider.fetch(memoriesConfig, ctx);
 
-      // Verify the correct API call was made
+      // Verify the correct API call was made, scoped to today's date via `for`.
       expect(mockClient.getJson).toHaveBeenCalledWith(
-        'http://immich.local:2283/api/memories',
+        'http://immich.local:2283/api/memories?for=2024-03-15',
         { 'x-api-key': 'test-api-key-123' },
       );
 
@@ -168,6 +173,91 @@ describe('immich provider', () => {
       await expect(provider.fetch(memoriesConfig, ctx)).rejects.toThrow(
         'Network timeout',
       );
+    });
+
+    it('scopes to today via `for` when memoriesMode is thisDay (default)', async () => {
+      const getJson = vi.fn().mockResolvedValue([
+        { id: 'memory-1', assets: [{ id: 'asset-1', type: 'IMAGE' }] },
+      ]);
+      const mockClient = createMockClient({ getJson });
+
+      // thisDay is the default; verify both an explicit and implicit config.
+      const provider = createImmichProvider(mockClient, {
+        random: () => 0,
+        now: () => new Date('2025-12-25T08:00:00Z'),
+      });
+
+      await provider.fetch({ ...memoriesConfig, memoriesMode: 'thisDay' }, ctx);
+
+      expect(getJson).toHaveBeenCalledWith(
+        'http://immich.local:2283/api/memories?for=2025-12-25',
+        { 'x-api-key': 'test-api-key-123' },
+      );
+    });
+
+    it('computes today in the provider context timezone', async () => {
+      const getJson = vi.fn().mockResolvedValue([
+        { id: 'memory-1', assets: [{ id: 'asset-1', type: 'IMAGE' }] },
+      ]);
+      const mockClient = createMockClient({ getJson });
+
+      // 2025-06-01T23:30Z is already 2025-06-02 in Europe/Rome (UTC+2).
+      const provider = createImmichProvider(mockClient, {
+        random: () => 0,
+        now: () => new Date('2025-06-01T23:30:00Z'),
+      });
+
+      await provider.fetch(memoriesConfig, { ...ctx, timezone: 'Europe/Rome' });
+
+      expect(getJson).toHaveBeenCalledWith(
+        'http://immich.local:2283/api/memories?for=2025-06-02',
+        { 'x-api-key': 'test-api-key-123' },
+      );
+    });
+
+    it('scopes to a random past day via `for` when memoriesMode is randomDay', async () => {
+      const getJson = vi.fn().mockResolvedValue([
+        { id: 'memory-1', assets: [{ id: 'asset-1', type: 'IMAGE' }] },
+      ]);
+      const mockClient = createMockClient({ getJson });
+
+      // random()=0.5 -> floor(0.5*365)=182 days before 2025-03-15 -> 2024-09-14.
+      const provider = createImmichProvider(mockClient, {
+        random: () => 0.5,
+        now: () => new Date('2025-03-15T12:00:00Z'),
+      });
+
+      await provider.fetch({ ...memoriesConfig, memoriesMode: 'randomDay' }, ctx);
+
+      expect(getJson).toHaveBeenCalledWith(
+        'http://immich.local:2283/api/memories?for=2024-09-14',
+        { 'x-api-key': 'test-api-key-123' },
+      );
+    });
+  });
+
+  describe('resolveMemoriesForDate', () => {
+    it('returns today (in timezone) for thisDay regardless of random', () => {
+      const date = resolveMemoriesForDate(
+        'thisDay',
+        new Date('2025-01-10T12:00:00Z'),
+        'UTC',
+        () => 0.99,
+      );
+      expect(date).toBe('2025-01-10');
+    });
+
+    it('subtracts a random 0..364 day offset for randomDay', () => {
+      const now = new Date('2025-01-10T12:00:00Z');
+      // random()=0 -> offset 0 -> today
+      expect(resolveMemoriesForDate('randomDay', now, 'UTC', () => 0)).toBe(
+        '2025-01-10',
+      );
+      // random()=~1 -> clamped offset 364 -> 2024-01-12 (2024 is a leap year,
+      // so 364 days before 2025-01-10 lands on 2024-01-12).
+      expect(
+        resolveMemoriesForDate('randomDay', now, 'UTC', () => 0.999999),
+      ).toBe('2024-01-12');
     });
   });
 
@@ -536,12 +626,16 @@ describe('immich provider', () => {
         dateTo: '2020-12-31',
       };
 
-      await selectCandidates(connection, config, mockClient);
+      await selectCandidates(connection, config, mockClient, {
+        now: new Date('2024-03-15T10:00:00Z'),
+        timezone: 'UTC',
+        random: () => 0,
+      });
 
-      // Memories uses GET /api/memories; the search endpoint (the only carrier
-      // of takenAfter/takenBefore) is never touched.
+      // Memories uses GET /api/memories (scoped by `for`); the search endpoint
+      // (the only carrier of takenAfter/takenBefore) is never touched.
       expect(getJson).toHaveBeenCalledWith(
-        'http://immich.local:2283/api/memories',
+        'http://immich.local:2283/api/memories?for=2024-03-15',
         { 'x-api-key': 'range-key' },
       );
       expect(postJson).not.toHaveBeenCalled();

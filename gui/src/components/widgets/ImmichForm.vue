@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 
 type ImmichSource = 'memories' | 'favorites' | 'album';
+type MemoriesMode = 'thisDay' | 'randomDay';
 type GridLayout = 'single' | 'two_vertical' | 'two_horizontal' | 'grid_2x2';
 type FitMode = 'cover' | 'contain' | 'fill';
 
@@ -14,6 +15,9 @@ const immichServerUrl = ref((props.initialConfig.serverUrl as string) || '');
 const immichApiKey = ref((props.initialConfig.apiKey as string) || '');
 const immichSource = ref<ImmichSource>(
   (props.initialConfig.source as ImmichSource) || 'memories',
+);
+const immichMemoriesMode = ref<MemoriesMode>(
+  (props.initialConfig.memoriesMode as MemoriesMode) || 'thisDay',
 );
 const immichAlbumId = ref((props.initialConfig.albumId as string) || '');
 
@@ -67,6 +71,11 @@ function buildConfig(): Record<string, unknown> {
   if (immichSource.value === 'album') {
     cfg.albumId = immichAlbumId.value;
   }
+  // The memories mode (this day vs. a random past day) only applies to the
+  // memories source; other sources ignore it.
+  if (immichSource.value === 'memories') {
+    cfg.memoriesMode = immichMemoriesMode.value;
+  }
   // Only pass the date range through for sources that support it; the memories
   // source ignores it (Req 3.4, 3.5).
   if (showDateRange.value) {
@@ -116,6 +125,22 @@ defineExpose({ buildConfig });
         <option value="favorites">Favorites</option>
         <option value="album">Album</option>
       </select>
+    </div>
+
+    <div v-if="immichSource === 'memories'" class="form-group">
+      <label for="cfg-immich-memories-mode">Memories</label>
+      <select
+        id="cfg-immich-memories-mode"
+        v-model="immichMemoriesMode"
+        data-testid="widget-cfg-immich-memories-mode"
+      >
+        <option value="thisDay">This day (on this day in past years)</option>
+        <option value="randomDay">Random day</option>
+      </select>
+      <p class="help-text">
+        "This day" shows memories from today's date in past years. "Random day"
+        picks memories from a random past day.
+      </p>
     </div>
 
     <div v-if="immichSource === 'album'" class="form-group">

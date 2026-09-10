@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 export interface TypographyConfig {
   fontFamily?: string;
@@ -22,6 +22,15 @@ const FONT_FAMILIES = [
   'Public Sans',
 ] as const;
 
+// Generic CSS fallback category per family, so the preview degrades to a
+// visually similar system font instead of always falling back to sans-serif.
+const FONT_FALLBACKS: Record<string, string> = {
+  'Roboto Slab': 'serif',
+  Bitter: 'serif',
+  Literata: 'serif',
+  'IBM Plex Mono': 'monospace',
+};
+
 const DEFAULTS: Required<TypographyConfig> = {
   fontFamily: 'System Default',
   fontSize: 16,
@@ -29,6 +38,17 @@ const DEFAULTS: Required<TypographyConfig> = {
   textAlign: 'left',
   textColor: '#000000',
 };
+
+const FONT_SIZE_MIN = 12;
+const FONT_SIZE_MAX = 120;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function clampFontSize(v: number): number {
+  if (!Number.isFinite(v)) {
+    return DEFAULTS.fontSize;
+  }
+  return Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, Math.round(v)));
+}
 
 const props = defineProps<{
   modelValue: TypographyConfig;
@@ -49,7 +69,7 @@ const fontFamily = computed({
 
 const fontSize = computed({
   get: () => props.modelValue.fontSize ?? DEFAULTS.fontSize,
-  set: (v: number) => update({ fontSize: v }),
+  set: (v: number) => update({ fontSize: clampFontSize(v) }),
 });
 
 const fontWeight = computed({
@@ -67,11 +87,29 @@ const textColor = computed({
   set: (v: string) => update({ textColor: v }),
 });
 
+// Draft value for the free-text hex input, so we only emit fully-valid
+// 6-digit hex colors (the native color picker requires them).
+const hexDraft = ref(textColor.value);
+
+watch(textColor, (v) => {
+  if (v !== hexDraft.value) {
+    hexDraft.value = v;
+  }
+});
+
+function onHexInput(value: string) {
+  hexDraft.value = value;
+  if (HEX_COLOR_RE.test(value)) {
+    textColor.value = value;
+  }
+}
+
 function resolveFontCss(family: string): string {
   if (family === 'System Default') {
-    return "system-ui, -apple-system, sans-serif";
+    return 'system-ui, -apple-system, sans-serif';
   }
-  return `'${family}', sans-serif`;
+  const fallback = FONT_FALLBACKS[family] ?? 'sans-serif';
+  return `'${family}', ${fallback}`;
 }
 </script>
 
@@ -130,12 +168,14 @@ function resolveFontCss(family: string): string {
           data-testid="typo-text-color"
         />
         <input
-          v-model="textColor"
+          :value="hexDraft"
           type="text"
           class="color-hex-input"
+          :class="{ invalid: !HEX_COLOR_RE.test(hexDraft) }"
           pattern="^#[0-9a-fA-F]{6}$"
           placeholder="#000000"
           data-testid="typo-text-color-hex"
+          @input="onHexInput(($event.target as HTMLInputElement).value)"
         />
       </div>
     </div>
@@ -177,5 +217,10 @@ function resolveFontCss(family: string): string {
   border-radius: 4px;
   font-size: 1rem;
   font-family: monospace;
+}
+
+.color-hex-input.invalid {
+  border-color: #d33;
+  outline-color: #d33;
 }
 </style>
