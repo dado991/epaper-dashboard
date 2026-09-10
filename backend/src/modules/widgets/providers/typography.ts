@@ -17,7 +17,26 @@ export const FONT_FAMILIES = [
   'Archivo',
   'Space Grotesk',
   'Public Sans',
+  'JetBrains Mono',
+  'Lora',
+  'VT323',
+  'Bebas Neue',
 ] as const;
+
+/**
+ * Generic CSS fallback category per family, so text degrades to a visually
+ * similar system font when a webfont fails to load, instead of always falling
+ * back to sans-serif. Families not listed here default to sans-serif.
+ */
+export const FONT_FALLBACKS: Record<string, 'serif' | 'monospace' | 'sans-serif'> = {
+  'Roboto Slab': 'serif',
+  Bitter: 'serif',
+  Literata: 'serif',
+  Lora: 'serif',
+  'IBM Plex Mono': 'monospace',
+  'JetBrains Mono': 'monospace',
+  VT323: 'monospace',
+};
 
 export const TYPOGRAPHY_DEFAULTS: Required<TypographyConfig> = {
   fontFamily: 'System Default',
@@ -36,7 +55,8 @@ export function resolveFontFamily(family: string | undefined): string {
   if (resolved === 'System Default') {
     return "system-ui, -apple-system, 'Noto Color Emoji', sans-serif";
   }
-  return `'${resolved}', 'Noto Color Emoji', sans-serif`;
+  const generic = FONT_FALLBACKS[resolved] ?? 'sans-serif';
+  return `'${resolved}', 'Noto Color Emoji', ${generic}`;
 }
 
 /**

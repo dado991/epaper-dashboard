@@ -119,13 +119,13 @@ describe('TypographyControls', () => {
     it('clamps values above the maximum', async () => {
       const { wrapper, host } = mountControl({});
       await get(wrapper, 'typo-font-size').setValue('999');
-      expect(host.config.fontSize).toBe(120);
+      expect(host.config.fontSize).toBe(400);
     });
 
     it('clamps values below the minimum', async () => {
       const { wrapper, host } = mountControl({});
-      await get(wrapper, 'typo-font-size').setValue('3');
-      expect(host.config.fontSize).toBe(12);
+      await get(wrapper, 'typo-font-size').setValue('1');
+      expect(host.config.fontSize).toBe(4);
     });
 
     it('rounds fractional values', async () => {

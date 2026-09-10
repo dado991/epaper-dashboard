@@ -55,6 +55,15 @@ describe('ImmichForm', () => {
         fitMode: 'contain',
         objectPosition: 'top',
         showOverlay: false,
+        // Selection order + photos-only (Req 5.1, 6.1) and overlay styling +
+        // content (Req 1.7, 7.6) are always emitted with behavior-preserving
+        // defaults so a saved widget round-trips its configuration on edit.
+        order: 'random',
+        photosOnly: false,
+        overlayTypography: {},
+        overlayBackgroundColor: '#000000',
+        overlayBackgroundOpacity: 0.6,
+        overlayContent: { date: true, location: true },
       });
     });
 
@@ -165,6 +174,14 @@ describe('ImmichForm', () => {
         fitMode: 'fill',
         objectPosition: 'bottom',
         showOverlay: true,
+        // initialConfig omits the new keys, so buildConfig() falls back to the
+        // behavior-preserving defaults (Req 5.1, 6.1, 1.7, 7.6).
+        order: 'random',
+        photosOnly: false,
+        overlayTypography: {},
+        overlayBackgroundColor: '#000000',
+        overlayBackgroundOpacity: 0.6,
+        overlayContent: { date: true, location: true },
       });
     });
   });

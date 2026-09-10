@@ -20,6 +20,10 @@ const FONT_FAMILIES = [
   'Archivo',
   'Space Grotesk',
   'Public Sans',
+  'JetBrains Mono',
+  'Lora',
+  'VT323',
+  'Bebas Neue',
 ] as const;
 
 // Generic CSS fallback category per family, so the preview degrades to a
@@ -28,7 +32,10 @@ const FONT_FALLBACKS: Record<string, string> = {
   'Roboto Slab': 'serif',
   Bitter: 'serif',
   Literata: 'serif',
+  Lora: 'serif',
   'IBM Plex Mono': 'monospace',
+  'JetBrains Mono': 'monospace',
+  VT323: 'monospace',
 };
 
 const DEFAULTS: Required<TypographyConfig> = {
@@ -39,8 +46,8 @@ const DEFAULTS: Required<TypographyConfig> = {
   textColor: '#000000',
 };
 
-const FONT_SIZE_MIN = 12;
-const FONT_SIZE_MAX = 120;
+const FONT_SIZE_MIN = 4;
+const FONT_SIZE_MAX = 400;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 function clampFontSize(v: number): number {
@@ -111,72 +118,94 @@ function resolveFontCss(family: string): string {
   const fallback = FONT_FALLBACKS[family] ?? 'sans-serif';
   return `'${family}', ${fallback}`;
 }
+
+// Live preview of the current typography settings. Font size is capped for
+// the preview only, so a large configured size (up to 120px) doesn't blow out
+// the editor layout while still conveying relative scale.
+const PREVIEW_MAX_SIZE = 32;
+
+const previewStyle = computed(() => ({
+  fontFamily: resolveFontCss(fontFamily.value),
+  fontSize: `${Math.min(fontSize.value, PREVIEW_MAX_SIZE)}px`,
+  fontWeight: fontWeight.value,
+  textAlign: textAlign.value,
+  color: textColor.value,
+}));
 </script>
 
 <template>
   <fieldset class="typography-controls">
     <legend>Typography</legend>
 
-    <div class="form-group">
-      <label for="typo-font-family">Font Family</label>
-      <select
-        id="typo-font-family"
-        v-model="fontFamily"
-        data-testid="typo-font-family"
-        :style="{ fontFamily: resolveFontCss(fontFamily) }"
-      >
-        <option v-for="f in FONT_FAMILIES" :key="f" :value="f" :style="{ fontFamily: resolveFontCss(f) }">{{ f }}</option>
-      </select>
-    </div>
+    <div class="typo-grid">
+      <div class="form-group">
+        <label for="typo-font-family">Font Family</label>
+        <select
+          id="typo-font-family"
+          v-model="fontFamily"
+          data-testid="typo-font-family"
+          :style="{ fontFamily: resolveFontCss(fontFamily) }"
+        >
+          <option v-for="f in FONT_FAMILIES" :key="f" :value="f" :style="{ fontFamily: resolveFontCss(f) }">{{ f }}</option>
+        </select>
+      </div>
 
-    <div class="form-group">
-      <label for="typo-font-size">Font Size (px)</label>
-      <input
-        id="typo-font-size"
-        v-model.number="fontSize"
-        type="number"
-        min="12"
-        max="120"
-        data-testid="typo-font-size"
-      />
-    </div>
-
-    <div class="form-group">
-      <label for="typo-font-weight">Font Weight</label>
-      <select id="typo-font-weight" v-model="fontWeight" data-testid="typo-font-weight">
-        <option value="normal">Normal</option>
-        <option value="bold">Bold</option>
-      </select>
-    </div>
-
-    <div class="form-group">
-      <label for="typo-text-align">Text Alignment</label>
-      <select id="typo-text-align" v-model="textAlign" data-testid="typo-text-align">
-        <option value="left">Left</option>
-        <option value="center">Center</option>
-        <option value="right">Right</option>
-      </select>
-    </div>
-
-    <div class="form-group">
-      <label for="typo-text-color">Text Color</label>
-      <div class="color-input-wrapper">
+      <div class="form-group">
+        <label for="typo-font-size">Font Size (px)</label>
         <input
-          id="typo-text-color"
-          v-model="textColor"
-          type="color"
-          data-testid="typo-text-color"
+          id="typo-font-size"
+          v-model.number="fontSize"
+          type="number"
+          min="4"
+          max="400"
+          data-testid="typo-font-size"
         />
-        <input
-          :value="hexDraft"
-          type="text"
-          class="color-hex-input"
-          :class="{ invalid: !HEX_COLOR_RE.test(hexDraft) }"
-          pattern="^#[0-9a-fA-F]{6}$"
-          placeholder="#000000"
-          data-testid="typo-text-color-hex"
-          @input="onHexInput(($event.target as HTMLInputElement).value)"
-        />
+      </div>
+
+      <div class="form-group">
+        <label for="typo-font-weight">Font Weight</label>
+        <select id="typo-font-weight" v-model="fontWeight" data-testid="typo-font-weight">
+          <option value="normal">Normal</option>
+          <option value="bold">Bold</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="typo-text-align">Text Alignment</label>
+        <select id="typo-text-align" v-model="textAlign" data-testid="typo-text-align">
+          <option value="left">Left</option>
+          <option value="center">Center</option>
+          <option value="right">Right</option>
+        </select>
+      </div>
+
+      <div class="form-group typo-grid-full">
+        <label for="typo-text-color">Text Color</label>
+        <div class="color-input-wrapper">
+          <input
+            id="typo-text-color"
+            v-model="textColor"
+            type="color"
+            data-testid="typo-text-color"
+          />
+          <input
+            :value="hexDraft"
+            type="text"
+            class="color-hex-input"
+            :class="{ invalid: !HEX_COLOR_RE.test(hexDraft) }"
+            pattern="^#[0-9a-fA-F]{6}$"
+            placeholder="#000000"
+            data-testid="typo-text-color-hex"
+            @input="onHexInput(($event.target as HTMLInputElement).value)"
+          />
+        </div>
+      </div>
+    </div>
+
+    <div class="typo-preview-wrapper">
+      <span class="typo-preview-label">Preview</span>
+      <div class="typo-preview" data-testid="typo-preview" :style="previewStyle">
+        The quick brown fox
       </div>
     </div>
   </fieldset>
@@ -186,13 +215,58 @@ function resolveFontCss(family: string): string {
 .typography-controls {
   border: 1px solid #ddd;
   border-radius: 4px;
-  padding: 1rem;
+  padding: 0.75rem 1rem 1rem;
   margin-top: 1rem;
 }
 
 .typography-controls legend {
   font-weight: 600;
   padding: 0 0.5rem;
+}
+
+/* Lay the compact typography fields out in a responsive multi-column grid
+   instead of full-width stacked rows, so the panel isn't disproportionately
+   tall for the small amount of data it holds. Collapses to one column when
+   the editor is narrow. */
+.typo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.5rem 1rem;
+  align-items: end;
+}
+
+/* Trim the per-field bottom margin since the grid gap already spaces rows. */
+.typo-grid .form-group {
+  margin-bottom: 0;
+}
+
+/* The color field is a two-part control; give it the full row width. */
+.typo-grid-full {
+  grid-column: 1 / -1;
+}
+
+.typo-preview-wrapper {
+  margin-top: 0.75rem;
+}
+
+.typo-preview-label {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-weight: 500;
+  font-size: 0.9rem;
+}
+
+/* Checkerboard-ish neutral backdrop so light text colors (e.g. #ffffff)
+   remain visible in the preview. */
+.typo-preview {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  background: #d9d9d9;
+  line-height: 1.3;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .color-input-wrapper {

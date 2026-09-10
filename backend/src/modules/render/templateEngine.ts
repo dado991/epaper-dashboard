@@ -32,7 +32,18 @@ const FONT_FILE_MAP: Record<string, string> = {
   Archivo: 'Archivo',
   'Space Grotesk': 'SpaceGrotesk',
   'Public Sans': 'PublicSans',
+  'JetBrains Mono': 'JetBrainsMono',
+  Lora: 'Lora',
+  VT323: 'VT323',
+  'Bebas Neue': 'BebasNeue',
 };
+
+/**
+ * Families that ship only a single (regular / 400) weight — no dedicated bold
+ * file exists. For these we emit just the 400 @font-face; the browser will
+ * synthesize a faux-bold if the user selects bold weight.
+ */
+const SINGLE_WEIGHT_FONTS = new Set<string>(['VT323', 'Bebas Neue']);
 
 /**
  * Generates @font-face CSS declarations for all fonts in FONT_FAMILIES
@@ -51,13 +62,18 @@ function generateFontFaceDeclarations(baseUrl: string): string {
   font-style: normal;
   font-weight: 400;
   src: url('${baseUrl}/fonts/${filePrefix}-Regular.woff2') format('woff2');
-}
-@font-face {
+}`);
+
+    // Single-weight fonts have no bold file; skip the 700 declaration so the
+    // rendered HTML never references a missing woff2.
+    if (!SINGLE_WEIGHT_FONTS.has(family)) {
+      declarations.push(`@font-face {
   font-family: '${family}';
   font-style: normal;
   font-weight: 700;
   src: url('${baseUrl}/fonts/${filePrefix}-Bold.woff2') format('woff2');
 }`);
+    }
   }
 
   return declarations.join('\n');
