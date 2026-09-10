@@ -1082,6 +1082,9 @@ describe('immich provider', () => {
           objectPosition: 'center',
           showOverlay: false,
           locale: 'en',
+          overlayBackgroundColor: '#000000',
+          overlayBackgroundOpacity: 0.6,
+          overlayContent: { date: true, location: true },
         },
         {
           serverUrl: 'http://immich.local:2283',
@@ -1107,6 +1110,9 @@ describe('immich provider', () => {
           objectPosition: 'center',
           showOverlay: false,
           locale: 'en',
+          overlayBackgroundColor: '#000000',
+          overlayBackgroundOpacity: 0.6,
+          overlayContent: { date: true, location: true },
         },
         {
           serverUrl: 'http://x',
@@ -1149,6 +1155,9 @@ describe('immich provider', () => {
         objectPosition: 'center',
         showOverlay: false,
         locale: 'en',
+        overlayBackgroundColor: '#000000',
+        overlayBackgroundOpacity: 0.6,
+        overlayContent: { date: true, location: true },
         ...overrides,
       };
     }
@@ -1464,6 +1473,9 @@ describe('immich provider', () => {
               objectPosition,
               showOverlay,
               locale: 'en',
+              overlayBackgroundColor: '#000000',
+              overlayBackgroundOpacity: 0.6,
+              overlayContent: { date: true, location: true },
             };
 
             const first = pureProvider.render(data, renderConfig);

@@ -1,10 +1,19 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import {
+  checkImmichConnection,
+  listImmichAlbums,
+  type ImmichAlbumSummary,
+} from '../../api';
+import TypographyControls, {
+  type TypographyConfig,
+} from '../TypographyControls.vue';
 
 type ImmichSource = 'memories' | 'favorites' | 'album';
 type MemoriesMode = 'thisDay' | 'randomDay';
 type GridLayout = 'single' | 'two_vertical' | 'two_horizontal' | 'grid_2x2';
 type FitMode = 'cover' | 'contain' | 'fill';
+type SelectionOrder = 'random' | 'newest' | 'oldest';
 
 const props = defineProps<{
   initialConfig: Record<string, unknown>;
@@ -24,12 +33,44 @@ const immichAlbumId = ref((props.initialConfig.albumId as string) || '');
 const immichDateFrom = ref((props.initialConfig.dateFrom as string) || '');
 const immichDateTo = ref((props.initialConfig.dateTo as string) || '');
 
+// Selection order (Req 5.1, 5.5) and photos-only filter (Req 6.1, 6.4) apply to
+// every source. Both pre-populate from initialConfig and fall back to the
+// behavior-preserving defaults (`random`, off) when unset.
+const immichOrder = ref<SelectionOrder>(
+  (props.initialConfig.order as SelectionOrder) || 'random',
+);
+const immichPhotosOnly = ref((props.initialConfig.photosOnly as boolean) || false);
+
 const immichLayout = ref<GridLayout>(
   (props.initialConfig.layout as GridLayout) || 'single',
 );
 const immichFitMode = ref<FitMode>((props.initialConfig.fitMode as FitMode) || 'cover');
 const immichObjectPosition = ref((props.initialConfig.objectPosition as string) || 'center');
 const immichShowOverlay = ref((props.initialConfig.showOverlay as boolean) || false);
+
+// Overlay styling + content controls (Req 1.1-1.3, 1.6, 1.7, 7.1, 7.6). Every
+// control pre-populates from initialConfig and falls back to the
+// behavior-preserving defaults so existing widgets round-trip unchanged
+// (white overlay text handled downstream; band rgba(0,0,0,0.6); content
+// date+location on).
+const overlayTypography = ref<TypographyConfig>({
+  ...((props.initialConfig.overlayTypography as TypographyConfig) || {}),
+});
+const overlayBackgroundColor = ref(
+  (props.initialConfig.overlayBackgroundColor as string) || '#000000',
+);
+const overlayBackgroundOpacity = ref<number>(
+  typeof props.initialConfig.overlayBackgroundOpacity === 'number'
+    ? (props.initialConfig.overlayBackgroundOpacity as number)
+    : 0.6,
+);
+
+const initialOverlayContent =
+  (props.initialConfig.overlayContent as
+    | { date?: boolean; location?: boolean }
+    | undefined) || {};
+const overlayContentDate = ref(initialOverlayContent.date ?? true);
+const overlayContentLocation = ref(initialOverlayContent.location ?? true);
 
 // The Date_Range_Filter applies only to the favorites and album sources; the
 // memories source is inherently scoped to the current day (Req 3.4, 3.5).
@@ -39,6 +80,14 @@ const showDateRange = computed(
 
 // The capture overlay only applies to the single-image layout (Req 6.3).
 const overlayDisabled = computed(() => immichLayout.value !== 'single');
+
+// Overlay styling/content controls are only shown when the overlay is actually
+// enabled — i.e. the toggle is on AND the layout supports it (single). This
+// mirrors the overlayDisabled gating so the controls appear exactly when the
+// overlay would render (Req 1.6, 7.6).
+const overlayControlsVisible = computed(
+  () => immichShowOverlay.value && !overlayDisabled.value,
+);
 
 // Client-side validation: when both dates are set and the start is after the
 // end, surface a message and block save (Req 3.6). Only meaningful while the
@@ -50,6 +99,82 @@ const dateRangeError = computed(() => {
     ? 'Start date must be on or before the end date.'
     : '';
 });
+
+// Connection check (Req 4.1, 4.3, 4.4): verify the server URL + API key reach a
+// working Immich instance via the backend ping helper, mirroring the URL-test
+// UX in StaticImageForm. The check does not require the widget to be saved.
+const connectionTesting = ref(false);
+const connectionResult = ref<{ ok: boolean; error?: string } | null>(null);
+
+async function testConnection() {
+  if (!immichServerUrl.value || !immichApiKey.value) return;
+  connectionTesting.value = true;
+  connectionResult.value = null;
+  try {
+    connectionResult.value = await checkImmichConnection(
+      immichServerUrl.value,
+      immichApiKey.value,
+    );
+  } catch (err) {
+    connectionResult.value = {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Connection check failed',
+    };
+  } finally {
+    connectionTesting.value = false;
+  }
+}
+
+// Album picker (Req 2.1-2.5, 3.1-3.3): when the album source is selected and
+// the connection fields are filled, the admin can load the instance's albums
+// by name (with asset counts) via the backend Albums_Proxy. The picker just
+// sets immichAlbumId; buildConfig() still stores it under `albumId` (Req 2.2).
+// A manual album-ID text input stays available as a fallback (Req 2.4).
+const albums = ref<ImmichAlbumSummary[]>([]);
+const albumsLoading = ref(false);
+const albumsError = ref('');
+
+// The Load-albums affordance requires the connection fields (Req 2.1). Sending
+// happens server-side via the proxy, so the key never leaves the backend.
+const canLoadAlbums = computed(
+  () => !!immichServerUrl.value && !!immichApiKey.value,
+);
+
+// The currently selected album's summary, when it's present in the loaded list
+// — used to surface its asset count and warn on an empty album (Req 3.2, 3.3).
+const selectedAlbum = computed(() =>
+  albums.value.find((a) => a.id === immichAlbumId.value),
+);
+
+const selectedAlbumEmpty = computed(
+  () => !!selectedAlbum.value && selectedAlbum.value.assetCount === 0,
+);
+
+async function loadAlbums() {
+  if (!canLoadAlbums.value) return;
+  albumsLoading.value = true;
+  albumsError.value = '';
+  try {
+    const res = await listImmichAlbums(immichServerUrl.value, immichApiKey.value);
+    if (res.error) {
+      // Structured failure from the proxy (unreachable/rejected key): surface
+      // the message and keep the manual input as a fallback (Req 2.4).
+      albums.value = [];
+      albumsError.value = res.error;
+      return;
+    }
+    albums.value = res.albums ?? [];
+    if (albums.value.length === 0) {
+      albumsError.value = 'No albums were returned for this connection.';
+    }
+  } catch (err) {
+    albums.value = [];
+    albumsError.value =
+      err instanceof Error ? err.message : 'Failed to load albums';
+  } finally {
+    albumsLoading.value = false;
+  }
+}
 
 function buildConfig(): Record<string, unknown> {
   // Block save with a validation message when the date range is invalid. The
@@ -67,6 +192,19 @@ function buildConfig(): Record<string, unknown> {
     fitMode: immichFitMode.value,
     objectPosition: immichObjectPosition.value,
     showOverlay: immichShowOverlay.value,
+    // Selection order and photos-only apply to all sources (Req 5.1, 6.1).
+    order: immichOrder.value,
+    photosOnly: immichPhotosOnly.value,
+    // Overlay styling + content are always emitted (regardless of the current
+    // overlay-enabled/layout state) so a saved widget round-trips its overlay
+    // configuration on edit (Req 1.7). Opacity is kept numeric.
+    overlayTypography: { ...overlayTypography.value },
+    overlayBackgroundColor: overlayBackgroundColor.value,
+    overlayBackgroundOpacity: Number(overlayBackgroundOpacity.value),
+    overlayContent: {
+      date: overlayContentDate.value,
+      location: overlayContentLocation.value,
+    },
   };
   if (immichSource.value === 'album') {
     cfg.albumId = immichAlbumId.value;
@@ -112,6 +250,33 @@ defineExpose({ buildConfig });
         type="text"
         data-testid="widget-cfg-immich-key"
       />
+      <div class="connection-test">
+        <button
+          type="button"
+          class="btn btn-secondary"
+          :disabled="connectionTesting || !immichServerUrl || !immichApiKey"
+          data-testid="widget-immich-test-connection-btn"
+          @click="testConnection"
+        >
+          {{ connectionTesting ? 'Testing...' : 'Test connection' }}
+        </button>
+        <div v-if="connectionResult" class="connection-test-result">
+          <span
+            v-if="connectionResult.ok"
+            class="test-success"
+            data-testid="widget-immich-connection-success"
+          >
+            &#x2713; Connected
+          </span>
+          <span
+            v-else
+            class="test-error"
+            data-testid="widget-immich-connection-error"
+          >
+            &#x2717; {{ connectionResult.error || 'Connection failed' }}
+          </span>
+        </div>
+      </div>
     </div>
 
     <div class="form-group">
@@ -144,13 +309,69 @@ defineExpose({ buildConfig });
     </div>
 
     <div v-if="immichSource === 'album'" class="form-group">
-      <label for="cfg-immich-album">Album ID</label>
-      <input
-        id="cfg-immich-album"
+      <label for="cfg-immich-album">Album</label>
+      <div class="album-load">
+        <button
+          type="button"
+          class="btn btn-secondary"
+          :disabled="albumsLoading || !canLoadAlbums"
+          data-testid="widget-immich-load-albums-btn"
+          @click="loadAlbums"
+        >
+          {{
+            albumsLoading
+              ? 'Loading...'
+              : albums.length
+                ? 'Refresh albums'
+                : 'Load albums'
+          }}
+        </button>
+        <span v-if="!canLoadAlbums" class="help-text album-load-hint">
+          Fill in the server URL and API key to load albums.
+        </span>
+      </div>
+
+      <select
+        v-if="albums.length"
+        id="cfg-immich-album-select"
         v-model="immichAlbumId"
-        type="text"
-        data-testid="widget-cfg-immich-album"
-      />
+        class="album-select"
+        data-testid="widget-cfg-immich-album-select"
+      >
+        <option value="">Select an album…</option>
+        <option v-for="album in albums" :key="album.id" :value="album.id">
+          {{ album.albumName }} ({{ album.assetCount }})
+        </option>
+      </select>
+
+      <p
+        v-if="selectedAlbumEmpty"
+        class="album-empty-warning"
+        data-testid="widget-immich-album-empty-warning"
+      >
+        This album is empty — it has no photos to display.
+      </p>
+
+      <p
+        v-if="albumsError"
+        class="album-error"
+        data-testid="widget-immich-albums-error"
+      >
+        {{ albumsError }}
+      </p>
+
+      <div class="album-manual">
+        <label for="cfg-immich-album">Album ID (manual)</label>
+        <input
+          id="cfg-immich-album"
+          v-model="immichAlbumId"
+          type="text"
+          data-testid="widget-cfg-immich-album"
+        />
+        <p class="help-text">
+          Load albums to pick by name, or enter an album ID directly.
+        </p>
+      </div>
     </div>
 
     <div v-if="showDateRange" class="form-group">
@@ -185,6 +406,34 @@ defineExpose({ buildConfig });
         data-testid="widget-cfg-immich-date-error"
       >
         {{ dateRangeError }}
+      </p>
+    </div>
+
+    <div class="form-group">
+      <label for="cfg-immich-order">Selection order</label>
+      <select
+        id="cfg-immich-order"
+        v-model="immichOrder"
+        data-testid="widget-cfg-immich-order"
+      >
+        <option value="random">Random</option>
+        <option value="newest">Newest</option>
+        <option value="oldest">Oldest</option>
+      </select>
+    </div>
+
+    <div class="form-group">
+      <label class="checkbox-label">
+        <input
+          v-model="immichPhotosOnly"
+          type="checkbox"
+          data-testid="widget-cfg-immich-photos-only"
+        />
+        Photos only
+      </label>
+      <p class="help-text" data-testid="widget-cfg-immich-photos-only-help">
+        Excludes screenshots and other non-camera images, keeping only genuine
+        photos taken with a camera.
       </p>
     </div>
 
@@ -243,6 +492,73 @@ defineExpose({ buildConfig });
       <p class="help-text" data-testid="widget-cfg-immich-overlay-help">
         The capture overlay applies only to the single-image layout.
       </p>
+    </div>
+
+    <!--
+      Overlay styling + content controls (Req 1.1-1.3, 1.6, 7.6). Shown only
+      when the overlay is enabled and the layout supports it (single).
+    -->
+    <div
+      v-if="overlayControlsVisible"
+      class="overlay-controls"
+      data-testid="widget-cfg-immich-overlay-controls"
+    >
+      <TypographyControls v-model="overlayTypography" />
+
+      <div class="form-group">
+        <label>Overlay band background</label>
+        <div class="overlay-band">
+          <div class="overlay-band-field">
+            <label for="cfg-immich-overlay-bg-color">Color</label>
+            <input
+              id="cfg-immich-overlay-bg-color"
+              v-model="overlayBackgroundColor"
+              type="color"
+              data-testid="widget-cfg-immich-overlay-bg-color"
+            />
+          </div>
+          <div class="overlay-band-field">
+            <label for="cfg-immich-overlay-bg-opacity">Opacity</label>
+            <input
+              id="cfg-immich-overlay-bg-opacity"
+              v-model.number="overlayBackgroundOpacity"
+              type="number"
+              step="0.1"
+              min="0"
+              max="1"
+              data-testid="widget-cfg-immich-overlay-bg-opacity"
+            />
+          </div>
+        </div>
+        <p class="help-text">
+          The band drawn behind the overlay text. Opacity ranges from 0
+          (transparent) to 1 (opaque).
+        </p>
+      </div>
+
+      <div class="form-group">
+        <label>Overlay content</label>
+        <label class="checkbox-label">
+          <input
+            v-model="overlayContentDate"
+            type="checkbox"
+            data-testid="widget-cfg-immich-overlay-content-date"
+          />
+          Date
+        </label>
+        <label class="checkbox-label">
+          <input
+            v-model="overlayContentLocation"
+            type="checkbox"
+            data-testid="widget-cfg-immich-overlay-content-location"
+          />
+          Location
+        </label>
+        <p class="help-text">
+          Choose which details appear in the overlay. A detail is shown only
+          when its metadata is available.
+        </p>
+      </div>
     </div>
   </div>
 </template>
@@ -315,5 +631,102 @@ select {
   color: #c62828;
   font-size: 0.85rem;
   margin: 0.5rem 0 0;
+}
+
+.album-load {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+
+.album-load-hint {
+  margin: 0;
+}
+
+.album-select {
+  margin-bottom: 0.5rem;
+}
+
+.album-manual {
+  margin-top: 0.5rem;
+}
+
+.album-manual label {
+  display: block;
+  font-size: 0.85rem;
+  color: #666;
+  margin-bottom: 0.25rem;
+}
+
+.album-empty-warning {
+  color: #b26a00;
+  font-size: 0.85rem;
+  margin: 0.25rem 0 0.5rem;
+}
+
+.album-error {
+  color: #c62828;
+  font-size: 0.85rem;
+  margin: 0.25rem 0 0.5rem;
+}
+
+.connection-test {
+  margin-top: 0.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.connection-test-result {
+  font-size: 0.9rem;
+}
+
+.test-success {
+  color: #2e7d32;
+}
+
+.test-error {
+  color: #c62828;
+}
+
+.overlay-controls {
+  margin-top: 0.5rem;
+}
+
+.overlay-band {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.overlay-band-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.overlay-band-field label {
+  font-size: 0.85rem;
+  color: #666;
+}
+
+.overlay-band-field input[type='color'] {
+  width: 48px;
+  height: 34px;
+  padding: 2px;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.overlay-band-field input[type='number'] {
+  width: 6rem;
+  padding: 0.5rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font-size: 1rem;
+  font-family: inherit;
 }
 </style>

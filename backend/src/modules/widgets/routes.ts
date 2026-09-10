@@ -19,6 +19,7 @@ import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
 import { ACCEPTED_MIME_TYPES, detectImageType, validateImage } from './imageValidation.js';
 import { storeImage } from './imageStore.js';
+import { defaultHttpClient } from './providers/immich.js';
 
 /**
  * Returns a ProviderContext by reading system settings from the DB.
@@ -171,6 +172,127 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
       return { reachable: false, error: message };
     }
   });
+
+  // GET /api/widgets/immich/albums — Albums_Proxy: list an Immich instance's
+  // albums by name so the editor can offer a name-based picker. The API key is
+  // sent to Immich server-side only and never echoed back to the browser
+  // (Req 2.1, 2.3, 2.6, 3.4). Mirrors the URL validation shape of test-url.
+  app.get<{ Querystring: { serverUrl?: string; apiKey?: string } }>(
+    '/api/widgets/immich/albums',
+    async (request, reply) => {
+      const { serverUrl, apiKey } = request.query;
+
+      if (!serverUrl || typeof serverUrl !== 'string') {
+        return reply.code(400).send({ error: 'serverUrl query parameter is required' });
+      }
+      if (!apiKey || typeof apiKey !== 'string') {
+        return reply.code(400).send({ error: 'apiKey query parameter is required' });
+      }
+
+      // Validate the URL the same way test-url does: parseable and http(s).
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(serverUrl);
+      } catch {
+        return reply.code(400).send({ error: 'Invalid URL' });
+      }
+      if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+        return reply.code(400).send({ error: 'Only HTTP and HTTPS URLs are supported' });
+      }
+
+      // Immich AlbumResponseDto exposes id, albumName, assetCount (among other
+      // fields); we consume only those three.
+      interface ImmichAlbumDto {
+        id: string;
+        albumName: string;
+        assetCount: number;
+      }
+
+      const TIMEOUT_MS = 10_000;
+      // Strip a trailing slash so we don't produce a double slash in the path.
+      const base = serverUrl.replace(/\/+$/, '');
+      const url = `${base}/api/albums`;
+
+      // defaultHttpClient.getJson uses the global fetch without a caller-supplied
+      // signal, so bound the request with a timeout race to keep it from hanging
+      // on an unreachable host (matching test-url's 10s bound).
+      try {
+        const albums = await Promise.race([
+          defaultHttpClient.getJson<ImmichAlbumDto[]>(url, { 'x-api-key': apiKey }),
+          new Promise<never>((_, rejectTimeout) =>
+            setTimeout(() => rejectTimeout(new Error('Request timed out')), TIMEOUT_MS),
+          ),
+        ]);
+
+        const mapped = (albums ?? []).map((a) => ({
+          id: a.id,
+          albumName: a.albumName,
+          assetCount: a.assetCount,
+        }));
+
+        return { albums: mapped };
+      } catch (err) {
+        // Immich error / unreachable / rejected key → structured failure the
+        // form can fall back on (manual album-ID entry).
+        const message = err instanceof Error ? err.message : 'Failed to reach Immich';
+        return { albums: [], error: message };
+      }
+    },
+  );
+
+  // GET /api/widgets/immich/ping — Connection_Check: verify that a serverUrl +
+  // apiKey pair can reach the Immich instance and authenticate, without saving
+  // anything. Reuses the cheap authenticated albums call. The API key is sent
+  // to Immich server-side only and never echoed back (Req 4.2, 4.3, 4.4, 4.5).
+  // Mirrors the URL validation shape of the albums proxy / test-url.
+  app.get<{ Querystring: { serverUrl?: string; apiKey?: string } }>(
+    '/api/widgets/immich/ping',
+    async (request, reply) => {
+      const { serverUrl, apiKey } = request.query;
+
+      if (!serverUrl || typeof serverUrl !== 'string') {
+        return reply.code(400).send({ error: 'serverUrl query parameter is required' });
+      }
+      if (!apiKey || typeof apiKey !== 'string') {
+        return reply.code(400).send({ error: 'apiKey query parameter is required' });
+      }
+
+      // Validate the URL the same way the albums proxy / test-url does:
+      // parseable and http(s).
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(serverUrl);
+      } catch {
+        return reply.code(400).send({ error: 'Invalid URL' });
+      }
+      if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+        return reply.code(400).send({ error: 'Only HTTP and HTTPS URLs are supported' });
+      }
+
+      const TIMEOUT_MS = 10_000;
+      // Strip a trailing slash so we don't produce a double slash in the path.
+      const base = serverUrl.replace(/\/+$/, '');
+      const url = `${base}/api/albums`;
+
+      // Perform a cheap authenticated request (reuse the albums call). Bound it
+      // with a timeout race so an unreachable host can't hang the request.
+      try {
+        await Promise.race([
+          defaultHttpClient.getJson<unknown>(url, { 'x-api-key': apiKey }),
+          new Promise<never>((_, rejectTimeout) =>
+            setTimeout(() => rejectTimeout(new Error('Request timed out')), TIMEOUT_MS),
+          ),
+        ]);
+
+        return { ok: true };
+      } catch (err) {
+        // Immich error / unreachable / rejected key → structured failure the
+        // form can surface inline.
+        const message = err instanceof Error ? err.message : 'Failed to reach Immich';
+        return { ok: false, error: message };
+      }
+    },
+  );
 
   // GET /api/widgets/:id — get a single widget
   app.get<{ Params: IdParams }>('/api/widgets/:id', async (request, reply) => {

@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
 import dayjs from './dayjsSetup.js';
+import { typographyToCss, type TypographyConfig } from './typography.js';
 
 // ---------------------------------------------------------------------------
 // Config & Data shapes
@@ -17,6 +18,20 @@ export type ImmichSource = 'memories' | 'favorites' | 'album';
 export type MemoriesMode = 'thisDay' | 'randomDay';
 export type GridLayout = 'single' | 'two_vertical' | 'two_horizontal' | 'grid_2x2';
 export type FitMode = 'cover' | 'contain' | 'fill';
+
+/** Photo selection ordering over the candidate pool before slot selection. */
+export type SelectionOrder = 'random' | 'newest' | 'oldest';
+
+/**
+ * Which parts of the Capture_Overlay to render. Each toggle is optional; the
+ * resolved defaults are date+location on (see `ImmichData`).
+ */
+export interface OverlayContentToggles {
+  /** Include the capture date. Default true. */
+  date?: boolean;
+  /** Include the location. Default true. */
+  location?: boolean;
+}
 
 export interface ImmichConfig {
   /** Base URL of the Immich instance, e.g. 'http://192.168.1.50:2283'. */
@@ -45,6 +60,22 @@ export interface ImmichConfig {
 
   showOverlay?: boolean; // default false
 
+  /** Photo selection ordering. Default 'random'. */
+  order?: SelectionOrder;
+
+  /** Exclude non-photo assets (e.g. screenshots) from candidates. Default false. */
+  photosOnly?: boolean;
+
+  /** Overlay text styling. Reuses the shared TypographyConfig. */
+  overlayTypography?: TypographyConfig;
+  /** Overlay band background color (hex). Default '#000000'. */
+  overlayBackgroundColor?: string;
+  /** Overlay band background opacity (0..1). Default 0.6. */
+  overlayBackgroundOpacity?: number;
+
+  /** Which overlay parts to render. */
+  overlayContent?: OverlayContentToggles;
+
   /** Shared e-paper conversion fields (consumed by the preview pipeline). */
   conversionMode?: string;
   thresholdValue?: number;
@@ -69,6 +100,15 @@ export interface ImmichData {
   showOverlay: boolean;
   /** Localized date formatter locale, baked at fetch time from ctx. */
   locale: string;
+
+  /** Baked overlay text styling (single-layout only consumer). */
+  overlayTypography?: TypographyConfig;
+  /** Resolved overlay band background color (hex, default '#000000'). */
+  overlayBackgroundColor: string;
+  /** Resolved overlay band background opacity (0..1, default 0.6). */
+  overlayBackgroundOpacity: number;
+  /** Resolved overlay content toggles (defaults: date+location on). */
+  overlayContent: Required<OverlayContentToggles>;
 }
 
 /**
@@ -192,6 +232,10 @@ interface ImmichExifInfo {
   city?: string;
   state?: string;
   country?: string;
+  /** Camera manufacturer, when present — backs the Photos_Only_Filter heuristic. */
+  make?: string;
+  /** Camera model, when present — backs the Photos_Only_Filter heuristic. */
+  model?: string;
 }
 
 interface ImmichAlbumResponse {
@@ -299,6 +343,30 @@ function isImageAsset(asset: ImmichAssetRef): boolean {
 }
 
 /**
+ * Photos_Only_Filter heuristic (Req 6.2, 6.3, 6.4): treats an asset as a
+ * genuine photo when its `exifInfo` carries camera provenance — a non-empty
+ * `make` or `model`. Applied only when `config.photosOnly` is enabled.
+ *
+ * - Camera EXIF present (non-empty `make` or `model`) → kept (Req 6.2).
+ * - `exifInfo` present but lacks both `make` and `model` (typical of
+ *   screenshots and generated images) → excluded (Req 6.3).
+ * - `exifInfo` entirely absent → kept (lenient). List/search responses on
+ *   older Immich versions may omit `exifInfo` altogether; treating "unknown"
+ *   as a photo avoids over-filtering and dropping the whole pool (Req 6.4).
+ */
+export function isLikelyPhoto(asset: ImmichAssetRef): boolean {
+  const exif = asset.exifInfo;
+  if (!exif) {
+    // Exif entirely absent → unknown; keep leniently so older Immich versions
+    // aren't over-filtered.
+    return true;
+  }
+  const make = exif.make?.trim();
+  const model = exif.model?.trim();
+  return Boolean(make || model);
+}
+
+/**
  * Resolves the `for` date (an `YYYY-MM-DD` string) that scopes the memories
  * query to a single calendar day.
  *
@@ -355,6 +423,7 @@ async function selectFromMemories(
     return [];
   }
 
+  // Flatten assets across all returned memories (Req 2.2).
   return memories.flatMap((m) => m.assets ?? []);
 }
 
@@ -517,13 +586,21 @@ export async function selectCandidates(
   // Image-only filter, applied centrally so all sources benefit (Req 2.6).
   const images = raw.filter(isImageAsset);
 
-  if (images.length === 0) {
+  // Photos_Only_Filter (Req 6.2, 6.3, 6.4): when enabled, drop non-camera
+  // assets (e.g. screenshots) from the candidate pool. Applied after the
+  // image-only filter and before the empty-check so an emptied pool falls
+  // through to the existing "no suitable image found" error (Req 6.5). When
+  // disabled or unset, all image-type candidates are considered as before
+  // (Req 6.3, 6.4 default off).
+  const photos = config.photosOnly ? images.filter(isLikelyPhoto) : images;
+
+  if (photos.length === 0) {
     throw new Error(
       `Immich provider: no suitable image found (source: ${config.source})`,
     );
   }
 
-  return images;
+  return photos;
 }
 
 // ---------------------------------------------------------------------------
@@ -579,6 +656,91 @@ export function pickWithRepeat<T>(list: T[], n: number, random: () => number): T
   // pool until every slot is filled (Req 4.4).
   while (picked.length < n && shuffled.length > 0) {
     picked.push(shuffled[randomIndex(shuffled.length)]!);
+  }
+
+  return picked;
+}
+
+/**
+ * Orders the candidate pool by the configured Selection_Order before slot
+ * selection (Req 5.2–5.5).
+ *
+ * - `newest`: sort by `exifInfo.dateTimeOriginal` descending (most recent
+ *   first), assets with a missing/invalid capture date sorting last (Req 5.3).
+ * - `oldest`: sort ascending (least recent first), missing dates last
+ *   (Req 5.4).
+ * - `random` (default when unset, Req 5.5): leave the pool unchanged so the
+ *   downstream shuffle in `pickWithRepeat` produces the current random
+ *   behavior (Req 5.2).
+ *
+ * The sort is a pure function over data already present on each asset
+ * (`exifInfo.dateTimeOriginal`) — it issues no requests and never throws. The
+ * input array is left untouched (a copy is sorted for the date orders).
+ */
+export function applyOrder(
+  candidates: ImmichAssetRef[],
+  order: SelectionOrder = 'random',
+): ImmichAssetRef[] {
+  if (order === 'random') {
+    return candidates;
+  }
+
+  // Parse a capture date into a comparable timestamp; missing/invalid dates
+  // yield NaN so they can be forced to the end regardless of sort direction.
+  const timestamp = (asset: ImmichAssetRef): number => {
+    const raw = asset.exifInfo?.dateTimeOriginal;
+    if (!raw) {
+      return Number.NaN;
+    }
+    const t = new Date(raw).getTime();
+    return Number.isNaN(t) ? Number.NaN : t;
+  };
+
+  const sorted = [...candidates];
+  sorted.sort((a, b) => {
+    const ta = timestamp(a);
+    const tb = timestamp(b);
+    const aMissing = Number.isNaN(ta);
+    const bMissing = Number.isNaN(tb);
+    // Missing dates always sort last, whichever direction (Req 5.3, 5.4).
+    if (aMissing && bMissing) {
+      return 0;
+    }
+    if (aMissing) {
+      return 1;
+    }
+    if (bMissing) {
+      return -1;
+    }
+    return order === 'newest' ? tb - ta : ta - tb;
+  });
+  return sorted;
+}
+
+/**
+ * Selects exactly `n` items from an already-ordered `list` by taking the first
+ * `n` distinct items (deterministic top-N), then — only if that is short of
+ * `n` — repeating from the front of the pool until the result length === `n`.
+ *
+ * This is the `newest`/`oldest` counterpart to `pickWithRepeat`: it consumes
+ * the order `applyOrder` produced instead of shuffling, so the top-`Slot_Count`
+ * by capture date are chosen deterministically (Req 5.3, 5.4; Property E),
+ * while preserving the same repeat-to-fill guarantee when the pool is shorter
+ * than `n` (Req 5.6). `n <= 0` yields an empty array.
+ */
+export function pickTopWithRepeat<T>(list: T[], n: number): T[] {
+  if (n <= 0) {
+    return [];
+  }
+
+  const picked = list.slice(0, n);
+
+  // Repeat from the front of the ordered pool until every slot is filled
+  // (Req 5.6), mirroring pickWithRepeat's repeat-to-fill for short pools.
+  let i = 0;
+  while (picked.length < n && list.length > 0) {
+    picked.push(list[i % list.length]!);
+    i++;
   }
 
   return picked;
@@ -661,11 +823,11 @@ export function assembleLocation(exifInfo?: ImmichExifInfo): string | undefined 
 
 /**
  * Assembles the per-image capture-overlay metadata (`captureDate`, `location`)
- * from an asset's `exifInfo`. `captureDate` comes from
- * `exifInfo.dateTimeOriginal` when present, else stays `undefined` so the
- * overlay never renders an invalid/empty date (Req 6.7). `location` is the
- * joined city/state/country (Req 6.5, 6.6). This reads only the `exifInfo`
- * already present on the asset — backfilling missing exif is a separate step.
+ * from an asset. `captureDate` comes from `exifInfo.dateTimeOriginal`
+ * when present, else stays `undefined` so the overlay never renders an
+ * invalid/empty date (Req 6.7). `location` is the joined city/state/country
+ * (Req 6.5, 6.6). This reads only data already present on the asset —
+ * backfilling missing exif is a separate step.
  */
 function assembleImageMetadata(
   asset: ImmichAssetRef,
@@ -755,10 +917,22 @@ export function createImmichProvider(
       const layout: GridLayout = config.layout ?? 'single';
       const slotCount = SLOT_COUNT[layout];
 
-      // Pick exactly slotCount assets, distinct before repeating and repeating
-      // only to fill when candidates < slotCount (Req 4.2–4.4). The result
-      // always has slotCount entries (Property 1).
-      const picked = pickWithRepeat(candidates, slotCount, random);
+      // Order the candidate pool per the configured Selection_Order before slot
+      // selection (Req 5.2–5.5). `random` (the default when unset) leaves the
+      // pool untouched so the downstream shuffle preserves current behavior;
+      // `newest`/`oldest` sort by capture date (missing dates last).
+      const order: SelectionOrder = config.order ?? 'random';
+      const ordered = applyOrder(candidates, order);
+
+      // Pick exactly slotCount assets, repeating only to fill when the pool is
+      // shorter than slotCount (Req 4.2–4.4, 5.6). The result always has
+      // slotCount entries (Property 1, Property E). For `random` we keep the
+      // existing shuffle; for `newest`/`oldest` we take the deterministic
+      // top-N over the ordered pool (Req 5.2–5.4).
+      const picked =
+        order === 'random'
+          ? pickWithRepeat(ordered, slotCount, random)
+          : pickTopWithRepeat(ordered, slotCount);
 
       // Ensure the picked asset has the exifInfo the Capture_Overlay needs.
       // List/search responses may omit or under-populate exifInfo, so when the
@@ -804,6 +978,13 @@ export function createImmichProvider(
         objectPosition: config.objectPosition ?? 'center',
         showOverlay,
         locale: _ctx.locale ?? 'en',
+        overlayTypography: config.overlayTypography,
+        overlayBackgroundColor: config.overlayBackgroundColor ?? '#000000',
+        overlayBackgroundOpacity: config.overlayBackgroundOpacity ?? 0.6,
+        overlayContent: {
+          date: config.overlayContent?.date ?? true,
+          location: config.overlayContent?.location ?? true,
+        },
       };
     },
 
@@ -833,7 +1014,7 @@ export function createImmichProvider(
       // data, keeping render() deterministic (Property 3).
       const overlay =
         data.showOverlay && data.layout === 'single'
-          ? renderOverlayBand(data.images[0], data.locale)
+          ? renderOverlayBand(data.images[0], data.locale, data)
           : '';
 
       return `<div style="${escapeAttr(containerStyle)}">${cells}${overlay}</div>`;
@@ -875,29 +1056,64 @@ function gridContainerStyle(layout: GridLayout): string {
 }
 
 /**
+ * The overlay's baked styling/content inputs, taken from `ImmichData`. Passed
+ * to `renderOverlayBand` so the band's text style, background, and which parts
+ * appear are all data-driven (Property A) rather than hardcoded.
+ */
+type OverlayStyleData = Pick<
+  ImmichData,
+  'overlayTypography' | 'overlayBackgroundColor' | 'overlayBackgroundOpacity' | 'overlayContent'
+>;
+
+/**
+ * The previous default overlay text appearance (white, 12px), used when
+ * `overlayTypography` is unset so existing widgets keep their look (Req 1.5,
+ * Property B). The typography default `textColor` is black, so we do NOT fall
+ * back to `typographyToCss` here — we emit the white-text default directly.
+ */
+const OVERLAY_DEFAULT_TEXT_STYLE = 'color:#fff;font-size:12px';
+
+/**
  * Renders the Capture_Overlay band for the single-image layout. The band is an
  * absolutely-positioned strip at the bottom of the photo with a contrasting
  * semi-transparent background so the text stays legible after the e-paper
- * conversion (Req 6.2, 6.8).
+ * conversion (Req 1.4, 6.2, 6.8).
  *
- * The band text is `"{localized date} · {location}"`, but each part is included
- * only when present: a missing/invalid capture date is omitted entirely (never
- * "Invalid Date", Req 6.7), a missing location is omitted (Req 6.6), and the
- * `·` separator is dropped whenever either side is absent (Property 7). When
- * neither a date nor a location is available the band renders nothing at all,
- * so the overlay never shows an empty strip.
+ * Text style and band background are data-driven (Property A): the text style
+ * comes from `typographyToCss(data.overlayTypography)` when set, else the
+ * previous white/12px default (preserving current appearance, Req 1.5,
+ * Property B); the band background is `rgba(<hex→rgb>, <opacity>)` from
+ * `data.overlayBackgroundColor` / `data.overlayBackgroundOpacity` (defaults
+ * `#000000` / `0.6`, baked at fetch), falling back to black on an invalid
+ * color.
+ *
+ * Content honors `data.overlayContent` (Property G): the date is included only
+ * when `overlayContent.date` is on AND a valid capture date is present (never
+ * "Invalid Date", Req 6.7); the location only when `overlayContent.location`
+ * is on AND a `location` exists (Req 7.3). Present parts
+ * are joined with `" · "`, dropping the separator for absent parts (Req 7.2).
+ * When no enabled part has metadata the band renders nothing at all so the
+ * overlay never shows an empty strip (Req 7.7). All values are HTML-escaped.
  */
-function renderOverlayBand(image: ImmichImage | undefined, locale: string): string {
+function renderOverlayBand(
+  image: ImmichImage | undefined,
+  locale: string,
+  data: OverlayStyleData,
+): string {
   if (!image) {
     return '';
   }
 
+  const content = data.overlayContent;
   const parts: string[] = [];
-  const date = formatCaptureDate(image.captureDate, locale);
-  if (date) {
-    parts.push(date);
+
+  if (content.date) {
+    const date = formatCaptureDate(image.captureDate, locale);
+    if (date) {
+      parts.push(date);
+    }
   }
-  if (image.location) {
+  if (content.location && image.location) {
     parts.push(image.location);
   }
 
@@ -906,11 +1122,52 @@ function renderOverlayBand(image: ImmichImage | undefined, locale: string): stri
   }
 
   const text = parts.join(' · ');
+
+  // Text style: config-driven when overlayTypography is set; otherwise the
+  // previous white/12px default (Req 1.5, Property B).
+  const textStyle = data.overlayTypography
+    ? typographyToCss(data.overlayTypography)
+    : OVERLAY_DEFAULT_TEXT_STYLE;
+
+  // Band background from the resolved color + opacity (defaults #000000/0.6
+  // baked at fetch), falling back to black on an invalid color.
+  const background = `background:${hexToRgba(
+    data.overlayBackgroundColor,
+    data.overlayBackgroundOpacity,
+  )}`;
+
   const style =
     'position:absolute;left:0;right:0;bottom:0;padding:4px 8px;' +
-    'background:rgba(0,0,0,0.6);color:#fff;font-size:12px';
+    `${background};${textStyle}`;
 
   return `<div style="${escapeAttr(style)}">${escapeHtml(text)}</div>`;
+}
+
+/**
+ * Converts a `#rrggbb` hex color plus an opacity (0..1) into a CSS
+ * `rgba(r,g,b,opacity)` string for the overlay band background. Accepts hex
+ * with or without a leading `#` and is case-insensitive; an absent or
+ * malformed color falls back to black (`0,0,0`) so the band always renders a
+ * legible backdrop. The opacity is clamped to `[0, 1]`, defaulting to `0.6`
+ * when not a finite number.
+ */
+function hexToRgba(hex: string | undefined, opacity: number | undefined): string {
+  const alpha = Number.isFinite(opacity) ? Math.min(Math.max(opacity as number, 0), 1) : 0.6;
+
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (hex) {
+    const match = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+    if (match) {
+      const value = parseInt(match[1]!, 16);
+      r = (value >> 16) & 0xff;
+      g = (value >> 8) & 0xff;
+      b = value & 0xff;
+    }
+  }
+
+  return `rgba(${r},${g},${b},${alpha})`;
 }
 
 /**

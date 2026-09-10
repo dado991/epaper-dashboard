@@ -321,6 +321,29 @@ export async function uploadWidgetImage(widgetId: number, file: File): Promise<v
   }
 }
 
+// --- Immich widget helpers ---
+export interface ImmichAlbumSummary {
+  id: string;
+  albumName: string;
+  assetCount: number;
+}
+
+export function listImmichAlbums(serverUrl: string, apiKey: string) {
+  const params = new URLSearchParams({ serverUrl, apiKey });
+  return request<{ albums: ImmichAlbumSummary[]; error?: string }>(
+    'GET',
+    `/api/widgets/immich/albums?${params.toString()}`,
+  );
+}
+
+export function checkImmichConnection(serverUrl: string, apiKey: string) {
+  const params = new URLSearchParams({ serverUrl, apiKey });
+  return request<{ ok: boolean; error?: string }>(
+    'GET',
+    `/api/widgets/immich/ping?${params.toString()}`,
+  );
+}
+
 // --- Dashboards ---
 export interface DashboardWidget {
   slotIndex: number;

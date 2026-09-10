@@ -175,20 +175,27 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
         return reply.status(500).send({ error: `No provider for widget type: ${widget.type}` });
       }
 
-      // Fetch fresh data using a default context (UTC timezone, metric units).
-      // When a config override is present, do NOT fall back to cached data on
-      // fetch failure (the caller explicitly wants to test live fetching with
-      // the overridden config — masking a failure with stale data would be
-      // misleading). When no override is present, retain the existing fallback
-      // to cached lastDataJson.
+      // Build the provider context from the system settings so previews use
+      // the same timezone / units / locale as the real dashboard render (e.g.
+      // an Italian locale formats overlay dates in Italian). Fall back to
+      // sensible defaults when no settings row exists yet.
+      const settingsRow = await db.query.settings.findFirst();
+      const ctx = {
+        timezone: settingsRow?.timezone ?? 'UTC',
+        unitSystem: (settingsRow?.unitSystem as 'metric' | 'imperial') ?? 'metric',
+        language: (settingsRow?.language as 'en' | 'it') ?? 'en',
+        locale: (settingsRow?.locale as 'en' | 'it') ?? 'en',
+      };
+
+      // Fetch fresh data using the resolved context. When a config override is
+      // present, do NOT fall back to cached data on fetch failure (the caller
+      // explicitly wants to test live fetching with the overridden config —
+      // masking a failure with stale data would be misleading). When no
+      // override is present, retain the existing fallback to cached
+      // lastDataJson.
       let data: unknown = null;
       try {
-        data = await provider.fetch(config, {
-          timezone: 'UTC',
-          unitSystem: 'metric',
-          language: 'en',
-          locale: 'en',
-        });
+        data = await provider.fetch(config, ctx);
       } catch (err) {
         request.log.error(`Widget preview fetch failed for widget ${widgetId}: ${err}`);
         if (!hasOverride && widget.lastDataJson) {
