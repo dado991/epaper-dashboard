@@ -1,0 +1,412 @@
+# =============================================================================
+# reTerminal E1001 — ESPHome Full Hardware Example
+# All onboard peripherals enabled in the most basic way
+# =============================================================================
+#
+# Hardware list :
+#   1. 7.5" B/W ePaper display (800x480, SPI)     / 7.5 
+#   2. 3x buttons (GPIO3, GPIO4, GPIO5)            / 3 
+#   3. Buzzer (GPIO45, PWM)                         /
+#   4. Onboard LED (GPIO6)                          / LED
+#   5. Battery voltage (GPIO1 ADC + GPIO21 EN)      / 
+#   6. SHT4x temp & humidity sensor (I2C)           / SHT4x 
+#   7. PCF8563 RTC (I2C addr 0x51, CR1220 backup)   / PCF8563 
+#   8. PDM Microphone (CLK=42, DATA=41, EN=38)      / PDM 
+#   9. MicroSD card slot (SPI + DET=15, EN=16)      / MicroSD 
+#  10. Deep sleep with button wake-up               
+#
+# Serial debug: UART0 via CH340K USB bridge
+# =============================================================================
+substitutions:
+  device_name: reterminal-e1001
+  friendly_name: "reTerminal_E1001"
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  on_boot:
+    priority: 600
+    then:
+      # Turn on SD card power rail
+      - output.turn_on: bsp_sd_enable
+      # Turn on battery measurement circuit
+      - output.turn_on: bsp_battery_enable
+      # Turn on microphone power
+      - output.turn_on: mic_power_enable
+      # Wait for voltages to stabilize
+      - delay: 1000ms
+      # Take first battery reading
+      - component.update: battery_voltage
+      - component.update: battery_level
+      # Read RTC time on boot
+      - pcf8563.read_time:
+      # Run a short LED and buzzer self-test
+      - light.turn_on: onboard_led
+#      - light.turn_on:
+#          id: buzzer
+#          brightness: 50%
+#      - delay: 250ms
+      - light.turn_off: buzzer
+      - light.turn_off: onboard_led
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: arduino
+
+
+
+
+# Enable serial logging
+# The reTerminal E series has a CH340K USB-to-UART bridge on UART0.
+# Default ESP32-S3 logger uses USB_CDC — won't produce output on the physical port.
+logger:
+  hardware_uart: UART0
+
+# =============================================================================
+# Fonts
+# =============================================================================
+
+font:
+  - file: "gfonts://Inter@700"
+    id: font_small
+    size: 20
+  - file: "gfonts://Inter@700"
+    id: font_medium
+    size: 32
+  - file: "gfonts://Inter@700"
+    id: font_large
+    size: 48
+
+# SPI — shared by ePaper display and SD card
+spi:
+  id: epaper_spi_bus
+  clk_pin: GPIO7
+  mosi_pin: GPIO9
+  # MISO is needed for SD card reading (ePaper is write-only)
+  miso_pin: GPIO8
+
+# I2C — shared by SHT4x sensor, PCF8563 RTC
+i2c:
+  scl: GPIO20
+  sda: GPIO19
+
+# I2S audio bus — for the onboard PDM microphone
+# i2s_lrclk_pin serves as the PDM clock output in PDM mode
+i2s_audio:
+  i2s_lrclk_pin: GPIO42
+
+output:
+  # [4] Onboard LED (active low)
+  - platform: gpio
+    pin: GPIO6
+    id: bsp_led
+    inverted: true
+
+  # [9] SD card power enable
+  - platform: gpio
+    pin: GPIO16
+    id: bsp_sd_enable
+
+  # [5] Battery measurement enable
+  - platform: gpio
+    pin: GPIO21
+    id: bsp_battery_enable
+
+  # [3] Buzzer PWM output
+  # 'ledc' is ESP32 hardware PWM
+  - platform: ledc
+    pin: GPIO45
+    id: buzzer_pwm
+    frequency: 1000Hz
+
+  # [8] Microphone power enable (TPS22916 load switch)
+  # Must be HIGH before recording
+  - platform: gpio
+    pin: GPIO38
+    id: mic_power_enable
+
+sensor:
+  # --- Battery voltage (ADC on GPIO1) ---
+  - platform: adc
+    pin: GPIO1
+    name: "Battery Voltage"
+    id: battery_voltage
+    update_interval: 60s
+    attenuation: 12db
+    filters:
+      # Compensate for onboard voltage divider (1:2)
+      - multiply: 2.0
+
+  # --- Battery level (percentage) ---
+  - platform: template
+    name: "Battery Level"
+    id: battery_level
+    unit_of_measurement: "%"
+    icon: "mdi:battery"
+    device_class: battery
+    state_class: measurement
+    lambda: 'return id(battery_voltage).state;'
+    update_interval: 60s
+    filters:
+      - calibrate_linear:
+          - 4.15 -> 100.0
+          - 3.96 -> 90.0
+          - 3.91 -> 80.0
+          - 3.85 -> 70.0
+          - 3.80 -> 60.0
+          - 3.75 -> 50.0
+          - 3.68 -> 40.0
+          - 3.58 -> 30.0
+          - 3.49 -> 20.0
+          - 3.41 -> 10.0
+          - 3.30 -> 5.0
+          - 3.27 -> 0.0
+      - clamp:
+          min_value: 0
+          max_value: 100
+
+  # --- SHT4x temperature & humidity (I2C) ---
+  - platform: sht4x
+    id: sht4x_sensor
+    temperature:
+      name: "Temperature"
+      id: temp_sensor
+    humidity:
+      name: "Relative Humidity"
+      id: hum_sensor
+    update_interval: 60s
+
+binary_sensor:
+  # KEY0 (GPIO3)
+  - platform: gpio
+    pin:
+      number: GPIO3
+      allow_other_uses: true
+      mode: INPUT
+      inverted: true
+    id: button_1
+    name: "KEY0 Right Green Button"
+    filters:
+      - delayed_on: 20ms
+      - delayed_off: 20ms
+    on_press:
+      then:
+        - logger.log: "KEY0 (GPIO3) pressed"
+
+  # KEY1 (GPIO4)
+  - platform: gpio
+    pin:
+      number: GPIO4
+      mode: INPUT
+      inverted: true
+    id: button_2
+    name: "KEY1 Middle Button"
+    filters:
+      - delayed_on: 20ms
+      - delayed_off: 20ms
+    on_press:
+      then:
+        - logger.log: "KEY1 (GPIO4) pressed"
+
+  # KEY2 (GPIO5)
+  - platform: gpio
+    pin:
+      number: GPIO5
+      mode: INPUT
+      inverted: true
+    id: button_3
+    name: "KEY2 Left Button"
+    filters:
+      - delayed_on: 20ms
+      - delayed_off: 20ms
+    on_press:
+      then:
+        - logger.log: "KEY2 (GPIO5) pressed"
+
+  # [9] SD card detect (LOW = card present)
+  #
+  # NOTE on SD card in ESPHome:
+  # ESPHome cannot directly access the SD card file system (read/write files,
+  # create directories, etc.) the way Arduino can. In ESPHome, the SD card is
+  # used indirectly by specific components:
+  #   - online_image: caches downloaded images to SD card
+  #   - media_player: plays audio files stored on the card
+  #   - Works with PSRAM for large buffer allocation
+  # For direct file operations (e.g. recording WAV files), use the Arduino framework.
+  - platform: gpio
+    pin:
+      number: GPIO15
+      mode: INPUT_PULLUP
+      inverted: true
+    id: sd_card_detect
+    name: "SD Card Detected"
+
+light:
+  - platform: binary
+    name: "Onboard LED"
+    output: bsp_led
+    id: onboard_led
+
+  # Buzzer wrapped as a "light": brightness = volume
+  - platform: monochromatic
+    output: buzzer_pwm
+    name: "Buzzer"
+    id: buzzer
+    default_transition_length: 0s
+
+time:
+  # PCF8563 is at I2C address 0x51 with a CR1220 coin cell backup.
+  # On boot we read the RTC; when HA syncs, we write back to the RTC.
+  - platform: pcf8563
+    id: rtc_time
+    address: 0x51
+    # No periodic re-reads needed; HA sync handles it
+    update_interval: never
+
+  - platform: homeassistant
+    # When HA pushes a time sync, write it to the hardware RTC
+    on_time_sync:
+      then:
+        - pcf8563.write_time:
+
+# Home Assistant native API
+api:
+  encryption:
+    key: !secret reterminal_e1001__encryption_key
+
+# OTA (Over-The-Air) firmware update
+ota:
+  - platform: esphome
+    id: ota_esphome_1
+    password: !secret reterminal_e1001__ota_password
+
+# Wi-Fi settings
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "reTerminal-E1001"
+    password: "ChangeMe123"
+
+captive_portal:
+
+# =============================================================================
+# [8] PDM Microphone
+# =============================================================================
+# The onboard PDM mic outputs a 1-bit sigma-delta stream.
+# ESP32-S3 built-in PDM peripheral decodes it — no external codec needed.
+#
+# In HA, this microphone can be used with Voice Assistant / Assist Pipeline.
+
+microphone:
+  - platform: i2s_audio
+    id: onboard_mic
+    adc_type: external
+    pdm: true
+    i2s_din_pin: GPIO41
+
+# =============================================================================
+# [1] ePaper display (7.5" B/W, 800x480)
+# =============================================================================
+
+display:
+  - platform: waveshare_epaper
+    id: epaper_display
+    model: 7.50inv2
+    cs_pin: GPIO10
+    dc_pin: GPIO11
+    reset_pin:
+      number: GPIO12
+      inverted: false
+    busy_pin:
+      number: GPIO13
+      inverted: true
+    update_interval: 300s
+    lambda: |-
+      // ---- Log all sensor values  ----
+      ESP_LOGD("display", "=== ePaper display refresh ===");
+
+      // ---- Title  ----
+      it.printf(400, 15, id(font_medium), TextAlign::TOP_CENTER,
+                "reTerminal E1001 Dashboard");
+      it.line(20, 55, 780, 55);
+
+      // ---- RTC Time  ----
+      auto now = id(rtc_time).now();
+      if (now.is_valid()) {
+        it.strftime(400, 65, id(font_medium), TextAlign::TOP_CENTER,
+                    "%Y-%m-%d  %H:%M", now);
+        ESP_LOGD("display", "RTC time: %04d-%02d-%02d %02d:%02d",
+                 now.year, now.month, now.day_of_month, now.hour, now.minute);
+      } else {
+        it.printf(400, 65, id(font_medium), TextAlign::TOP_CENTER,
+                  "RTC: waiting for sync...");
+        ESP_LOGW("display", "RTC: not synced yet");
+      }
+
+      // ---- Temperature  ----
+      if (id(temp_sensor).has_state()) {
+        ESP_LOGD("display", "Temperature: %.1f C", id(temp_sensor).state);
+        it.printf(30, 120, id(font_large), "Temp: %.1f C", id(temp_sensor).state);
+      } else {
+        ESP_LOGW("display", "Temperature: NO DATA");
+        it.printf(30, 120, id(font_large), "Temp: -- C");
+      }
+
+      // ---- Humidity  ----
+      if (id(hum_sensor).has_state()) {
+        ESP_LOGD("display", "Humidity: %.1f %%", id(hum_sensor).state);
+        it.printf(30, 185, id(font_large), "Hum:  %.1f %%", id(hum_sensor).state);
+      } else {
+        ESP_LOGW("display", "Humidity: NO DATA");
+        it.printf(30, 185, id(font_large), "Hum:  -- %%");
+      }
+
+      // ---- Battery  ----
+      if (id(battery_level).has_state()) {
+        ESP_LOGD("display", "Battery: %.0f%%  Voltage: %.2fV",
+                 id(battery_level).state, id(battery_voltage).state);
+        it.printf(30, 260, id(font_medium), "Battery: %.0f%%  (%.2fV)",
+                  id(battery_level).state, id(battery_voltage).state);
+      } else {
+        it.printf(30, 260, id(font_medium), "Battery: --");
+      }
+
+      // ---- SD card status  ----
+      if (id(sd_card_detect).state) {
+        it.printf(30, 305, id(font_small), "SD Card: inserted");
+      } else {
+        it.printf(30, 305, id(font_small), "SD Card: not detected");
+      }
+
+      // ---- Microphone status  ----
+      it.printf(30, 335, id(font_small), "PDM Microphone: enabled (GPIO41/42)");
+
+      // ---- Button hints  ----
+      it.line(20, 370, 780, 370);
+      it.printf(30, 380, id(font_small), "KEY0 GPIO3: Right green button");
+      it.printf(30, 405, id(font_small), "KEY1 GPIO4: Middle button");
+      it.printf(30, 430, id(font_small), "KEY2 GPIO5: Left button");
+
+      // ---- Footer  ----
+      it.printf(400, 458, id(font_small), TextAlign::TOP_CENTER,
+                "Selected reTerminal hardware features enabled");
+
+# =============================================================================
+# [10] Deep sleep
+# The device wakes for run_duration, updates sensors & display, then sleeps.
+# Press the right green KEY0 button (GPIO3) to wake manually at any time.
+# =============================================================================
+
+deep_sleep:
+  id: deep_sleep_1
+  run_duration: 30s
+  sleep_duration: 60min
+  # ESP32-S3 only supports ext1 wakeup (ext0 not available)
+  esp32_ext1_wakeup:
+    pins:
+      - number: GPIO3
+        allow_other_uses: true
+        mode: INPUT_PULLUP
+    mode: ANY_LOW

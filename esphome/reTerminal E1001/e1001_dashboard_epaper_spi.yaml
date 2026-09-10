@@ -1,0 +1,567 @@
+# =============================================================================
+# reTerminal E1001 — Home Dashboard client (epaper_spi, ESPHome >= 2026.9.0)
+# =============================================================================
+#
+# This variant uses the NEW epaper_spi display platform with the built-in
+# "seeed-reterminal-e1001" model (added in ESPHome 2026.9.0, PR #17568). It is
+# the officially-supported E1001 driver and runs on the newer NON-BLOCKING,
+# queue-based ePaper state machine — a better fit for a deep-sleep device than
+# the older blocking waveshare_epaper driver.
+#
+#   REQUIRES ESPHome 2026.9.0 or newer. On 2026.8.x and earlier the
+#   "seeed-reterminal-e1001" model does not exist and this config will fail
+#   with "Unknown value 'SEEED-RETERMINAL-E1001'". Use e1001_dashboard_stable.yaml
+#   (waveshare_epaper) until you have updated.
+#
+# Still 1-bit black/white (three refresh modes: full / fast-full / partial).
+# For experimental 4-level gray see e1001_dashboard_dev.yaml (PR #15682).
+#
+# Behaviour on each wake (identical to the stable build):
+#   1. Powers up its rails and reads the onboard sensors.
+#   2. Downloads the current dashboard image (PNG) from the backend.
+#   3. Draws the image full-screen, then overlays a small status bar in the
+#      bottom-left corner (battery %, temperature, humidity, last refresh).
+#   4. Computes a night-aware sleep duration and enters deep sleep.
+#
+# Wake schedule:
+#   - Active window 07:00–23:00: wake every 3h.
+#   - When the next 3h wake would fall past 23:00, the device instead sleeps
+#     until the next 07:00 (~8h) to preserve battery overnight.
+#
+# Manual wake:
+#   - Press KEY0 (GPIO3, right green button) to wake at any time. A short
+#     jingle is played only on a manual wake; automatic (timer) wakes are mute.
+#
+# Secrets (secrets.yaml):
+#   reterminal_e1001__image_url         Full dashboard image URL WITH token,
+#                                       copied from the software's device menu,
+#                                       e.g. http://192.168.1.50:8081/image?device_token=abc123
+#   reterminal_e1001__encryption_key    Home Assistant API encryption key
+#   reterminal_e1001__ota_password      OTA password
+#   wifi_ssid / wifi_password           Wi-Fi credentials
+#
+# Serial debug: UART0 via CH340K USB bridge.
+# =============================================================================
+
+substitutions:
+  device_name: reterminal-e1001-dash-spi
+  friendly_name: "reTerminal_E1001_Dashboard_SPI"
+
+  # --- Wake schedule (24h clock, local time from RTC) ---
+  wake_start_hour: "7"    # 07:00 — first daytime wake
+  wake_end_hour: "23"     # 23:00 — after this, sleep until wake_start_hour
+  wake_interval_hours: "3"
+
+  # Safety timeout: if the image download neither finishes nor errors within
+  # this window, sleep anyway so the device never stays awake draining battery.
+  download_timeout_s: "60s"
+
+  # Retry sleep after a failed download (short, so a transient backend outage
+  # recovers quickly without waiting a full interval).
+  retry_sleep_minutes: "15"
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  # Enforce the minimum ESPHome version that ships the E1001 epaper_spi model.
+  min_version: 2026.9.0
+  on_boot:
+    priority: 600
+    then:
+      # Power up the battery measurement circuit (SD/mic left off — saves power).
+      - output.turn_on: bsp_battery_enable
+      # Determine whether this wake was manual (button) or automatic (timer).
+      # Only manual wakes are allowed to play the update jingle.
+      - lambda: |-
+          esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+          bool manual = (cause == ESP_SLEEP_WAKEUP_EXT1);
+          id(woke_manually) = manual;
+          ESP_LOGI("boot", "Wake cause=%d manual=%s", (int) cause, manual ? "yes" : "no");
+      # Let the rails settle, then take fresh sensor readings for the status bar.
+      - delay: 1000ms
+      - component.update: battery_voltage
+      - component.update: battery_level
+      - component.update: sht4x_sensor
+      # Read the hardware RTC (survives deep sleep via CR1220 backup).
+      - pcf8563.read_time:
+      # Kick off the dashboard image download. The rest of the flow (draw +
+      # sleep) is driven by online_image's on_download_finished / on_error.
+      - logger.log: "Requesting dashboard image..."
+      - online_image.set_url:
+          id: dashboard_image
+          url: !secret reterminal_e1001__image_url
+      # Safety net: if neither finished nor error fires within the timeout,
+      # go to sleep anyway.
+      - delay: ${download_timeout_s}
+      - if:
+          condition:
+            lambda: 'return !id(refresh_done);'
+          then:
+            - logger.log: "Download timed out — sleeping to protect battery."
+            - script.execute: enter_scheduled_sleep
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: arduino
+
+# PSRAM is required to buffer the decoded dashboard image (800x480).
+psram:
+  mode: octal
+  speed: 80MHz
+
+# Serial logging over the CH340K USB-to-UART bridge on UART0.
+logger:
+  hardware_uart: UART0
+
+# HTTP client used by online_image to fetch the dashboard PNG over the LAN.
+http_request:
+  useragent: reterminal-e1001-dashboard
+  timeout: 30s
+  verify_ssl: false
+
+globals:
+  # True when the current wake was triggered by a button press (manual).
+  - id: woke_manually
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # Set once the display has been refreshed (image or error) so the safety
+  # timeout doesn't double-trigger sleep.
+  - id: refresh_done
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # Set true when the most recent download failed, so the status bar can note it.
+  - id: last_download_failed
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # True while the jingle script is running (so we can wait for it to finish
+  # before sleeping on a manual wake).
+  - id: jingle_playing
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # "Last refresh" time, captured from the RTC when the download completed.
+  - id: last_refresh_valid
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  - id: last_refresh_hour
+    type: int
+    restore_value: no
+    initial_value: "0"
+  - id: last_refresh_minute
+    type: int
+    restore_value: no
+    initial_value: "0"
+
+# =============================================================================
+# Fonts
+# =============================================================================
+font:
+  - file: "gfonts://Inter@700"
+    id: font_status
+    size: 16      # status bar text — kept small to fit within a ~20px band
+
+# =============================================================================
+# Buses
+# =============================================================================
+
+# SPI — ePaper display. The seeed-reterminal-e1001 model predefines the
+# display's CS/DC/RST/BUSY pins, but the SPI bus pins are still declared here.
+spi:
+  id: epaper_spi_bus
+  clk_pin: GPIO7
+  mosi_pin: GPIO9
+  miso_pin: GPIO8
+
+# I2C — SHT4x sensor + PCF8563 RTC.
+i2c:
+  scl: GPIO20
+  sda: GPIO19
+
+output:
+  # Battery measurement enable.
+  - platform: gpio
+    pin: GPIO21
+    id: bsp_battery_enable
+
+  # Onboard LED (active low).
+  - platform: gpio
+    pin: GPIO6
+    id: bsp_led
+    inverted: true
+
+  # Buzzer PWM output (ESP32 hardware PWM).
+  - platform: ledc
+    pin: GPIO45
+    id: buzzer_pwm
+    frequency: 1000Hz
+
+# =============================================================================
+# Online image — the dashboard PNG fetched from the backend
+# =============================================================================
+# online_image is a *platform* of the image component.
+image:
+  - platform: online_image
+    id: dashboard_image
+    # URL is set at runtime in on_boot from the full-URL secret so the admin
+    # can copy/paste it straight from the software's device menu. set_url with
+    # the default update:true triggers the download immediately.
+    url: "http://127.0.0.1/placeholder"
+    format: PNG
+    # 1-bit output on this driver: BINARY keeps the buffer small and matches
+    # the 1-bit B/W panel. (The dev/gray build uses GRAYSCALE instead.)
+    type: BINARY
+    resize: 800x480
+    update_interval: never # we drive downloads manually on each wake
+    on_download_finished:
+      then:
+        - logger.log: "Dashboard image downloaded — refreshing display."
+        - lambda: 'id(last_download_failed) = false;'
+        # Capture the refresh time BEFORE drawing so the status bar shows it in
+        # a single ePaper refresh (full refreshes are slow — avoid doing two).
+        - lambda: |-
+            auto now = id(rtc_time).now();
+            if (now.is_valid()) {
+              id(last_refresh_hour) = now.hour;
+              id(last_refresh_minute) = now.minute;
+              id(last_refresh_valid) = true;
+            }
+        - component.update: epaper_display
+        - lambda: 'id(refresh_done) = true;'
+        # Manual wake → play the "updated" jingle. Automatic wake stays mute.
+        - if:
+            condition:
+              lambda: 'return id(woke_manually);'
+            then:
+              - script.execute: play_update_jingle
+              - wait_until:
+                  condition:
+                    lambda: 'return !id(jingle_playing);'
+                  timeout: 3s
+        - script.execute: enter_scheduled_sleep
+    on_error:
+      then:
+        - logger.log: "Dashboard image download FAILED."
+        - lambda: 'id(last_download_failed) = true;'
+        - component.update: epaper_display
+        - lambda: 'id(refresh_done) = true;'
+        # Short retry sleep so a transient backend outage recovers quickly.
+        - deep_sleep.enter:
+            id: deep_sleep_1
+            sleep_duration: ${retry_sleep_minutes}min
+
+sensor:
+  # --- Battery voltage (ADC on GPIO1) ---
+  - platform: adc
+    pin: GPIO1
+    name: "Battery Voltage"
+    id: battery_voltage
+    update_interval: never
+    attenuation: 12db
+    filters:
+      - multiply: 2.0     # compensate for the 1:2 onboard divider
+
+  # --- Battery level (percentage) ---
+  - platform: template
+    name: "Battery Level"
+    id: battery_level
+    unit_of_measurement: "%"
+    icon: "mdi:battery"
+    device_class: battery
+    state_class: measurement
+    lambda: 'return id(battery_voltage).state;'
+    update_interval: never
+    filters:
+      - calibrate_linear:
+          - 4.15 -> 100.0
+          - 3.96 -> 90.0
+          - 3.91 -> 80.0
+          - 3.85 -> 70.0
+          - 3.80 -> 60.0
+          - 3.75 -> 50.0
+          - 3.68 -> 40.0
+          - 3.58 -> 30.0
+          - 3.49 -> 20.0
+          - 3.41 -> 10.0
+          - 3.30 -> 5.0
+          - 3.27 -> 0.0
+      - clamp:
+          min_value: 0
+          max_value: 100
+
+  # --- SHT4x temperature & humidity (I2C) ---
+  - platform: sht4x
+    id: sht4x_sensor
+    temperature:
+      name: "Temperature"
+      id: temp_sensor
+    humidity:
+      name: "Relative Humidity"
+      id: hum_sensor
+    update_interval: never
+
+binary_sensor:
+  # KEY0 (GPIO3) — also the deep-sleep wake pin (manual wake / jingle trigger).
+  - platform: gpio
+    pin:
+      number: GPIO3
+      allow_other_uses: true
+      mode: INPUT
+      inverted: true
+    id: button_1
+    name: "KEY0 Right Green Button"
+    filters:
+      - delayed_on: 20ms
+      - delayed_off: 20ms
+    on_press:
+      then:
+        - logger.log: "KEY0 (GPIO3) pressed"
+
+  # KEY1 (GPIO4) — reserved for future multi-page dashboard navigation.
+  - platform: gpio
+    pin:
+      number: GPIO4
+      mode: INPUT
+      inverted: true
+    id: button_2
+    name: "KEY1 Middle Button"
+    filters:
+      - delayed_on: 20ms
+      - delayed_off: 20ms
+    on_press:
+      then:
+        - logger.log: "KEY1 (GPIO4) pressed"
+
+  # KEY2 (GPIO5) — reserved for future multi-page dashboard navigation.
+  - platform: gpio
+    pin:
+      number: GPIO5
+      mode: INPUT
+      inverted: true
+    id: button_3
+    name: "KEY2 Left Button"
+    filters:
+      - delayed_on: 20ms
+      - delayed_off: 20ms
+    on_press:
+      then:
+        - logger.log: "KEY2 (GPIO5) pressed"
+
+light:
+  - platform: binary
+    name: "Onboard LED"
+    output: bsp_led
+    id: onboard_led
+
+  # Buzzer wrapped as a monochromatic "light": brightness = volume.
+  - platform: monochromatic
+    output: buzzer_pwm
+    name: "Buzzer"
+    id: buzzer
+    default_transition_length: 0s
+
+time:
+  # PCF8563 RTC (I2C 0x51, CR1220 backup). Read on boot; written on HA sync.
+  - platform: pcf8563
+    id: rtc_time
+    address: 0x51
+    update_interval: never
+
+  - platform: homeassistant
+    on_time_sync:
+      then:
+        - pcf8563.write_time:
+
+# Home Assistant native API.
+api:
+  encryption:
+    key: !secret reterminal_e1001__encryption_key
+
+# OTA firmware updates.
+ota:
+  - platform: esphome
+    id: ota_esphome_1
+    password: !secret reterminal_e1001__ota_password
+
+# Wi-Fi.
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "reTerminal-E1001-spi"
+    password: "ChangeMe123"
+
+captive_portal:
+
+# =============================================================================
+# ePaper display (7.5" B/W, 800x480) — epaper_spi built-in E1001 model
+# =============================================================================
+# The seeed-reterminal-e1001 model predefines dimensions and the CS/DC/RST/BUSY
+# pins (including the inverted busy pin). Only spi_id and rendering are set here.
+display:
+  - platform: epaper_spi
+    id: epaper_display
+    model: seeed-reterminal-e1001
+    spi_id: epaper_spi_bus
+    update_interval: never   # refreshed explicitly after each download
+    lambda: |-
+      // ---- Full-screen dashboard image ----
+      // Drawn 1:1. On this 1-bit driver, gray pixels threshold to B/W.
+      if (id(dashboard_image).get_width() > 0) {
+        it.image(0, 0, id(dashboard_image));
+      } else {
+        it.printf(400, 220, id(font_status), TextAlign::CENTER,
+                  "Waiting for dashboard image...");
+      }
+
+      // ---- Status bar (bottom-left, <=20px tall) ----
+      // Small white box with a black border + black text, so it stays legible
+      // over whatever the dashboard image painted underneath.
+      const int bar_h = 20;                 // status band height
+      const int bar_y = 480 - bar_h;        // top edge of the band (460)
+      const int text_y = bar_y + 2;         // small top padding for the text
+      const int bar_w = 360;                // left-side width only (not full)
+
+      it.filled_rectangle(0, bar_y, bar_w, bar_h, COLOR_ON);   // white fill
+      it.rectangle(0, bar_y, bar_w, bar_h, COLOR_OFF);         // thin black border
+
+      // Battery
+      char batt[24];
+      if (id(battery_level).has_state()) {
+        snprintf(batt, sizeof(batt), "%.0f%%", id(battery_level).state);
+      } else {
+        snprintf(batt, sizeof(batt), "--%%");
+      }
+
+      // Temperature
+      char temp[24];
+      if (id(temp_sensor).has_state()) {
+        snprintf(temp, sizeof(temp), "%.1fC", id(temp_sensor).state);
+      } else {
+        snprintf(temp, sizeof(temp), "--C");
+      }
+
+      // Humidity
+      char hum[24];
+      if (id(hum_sensor).has_state()) {
+        snprintf(hum, sizeof(hum), "%.0f%%RH", id(hum_sensor).state);
+      } else {
+        snprintf(hum, sizeof(hum), "--%%RH");
+      }
+
+      // Last refresh time (captured when the image download completed).
+      char upd[24];
+      if (id(last_refresh_valid)) {
+        snprintf(upd, sizeof(upd), "%02d:%02d",
+                 id(last_refresh_hour), id(last_refresh_minute));
+      } else {
+        snprintf(upd, sizeof(upd), "--:--");
+      }
+
+      if (id(last_download_failed)) {
+        it.printf(4, text_y, id(font_status), COLOR_OFF, TextAlign::TOP_LEFT,
+                  "Batt %s  %s  %s  fetch failed", batt, temp, hum);
+      } else {
+        it.printf(4, text_y, id(font_status), COLOR_OFF, TextAlign::TOP_LEFT,
+                  "Batt %s  %s  %s  Upd %s", batt, temp, hum, upd);
+      }
+
+# =============================================================================
+# Scripts
+# =============================================================================
+script:
+  # Play a short two-note "updated" jingle, then release the buzzer.
+  # Only invoked on a manual (button) wake.
+  - id: play_update_jingle
+    mode: restart
+    then:
+      - lambda: 'id(jingle_playing) = true;'
+      - output.set_level:
+          id: buzzer_pwm
+          level: 50%
+      - delay: 120ms
+      - output.turn_off: buzzer_pwm
+      - delay: 60ms
+      - output.set_level:
+          id: buzzer_pwm
+          level: 50%
+      - delay: 160ms
+      - output.turn_off: buzzer_pwm
+      - lambda: 'id(jingle_playing) = false;'
+
+  # Compute a night-aware sleep duration from the RTC and enter deep sleep.
+  #
+  # Rules (local time):
+  #   - Inside the active window [wake_start, wake_end):
+  #       next wake = now + interval, UNLESS now + interval >= wake_end,
+  #       in which case sleep until the next wake_start (overnight).
+  #   - Outside the window (night): sleep until the next wake_start.
+  #   - RTC invalid (rare first boot): fall back to the normal interval.
+  - id: enter_scheduled_sleep
+    mode: single
+    then:
+      - lambda: |-
+          const int start_h = ${wake_start_hour};
+          const int end_h = ${wake_end_hour};
+          const int interval_h = ${wake_interval_hours};
+
+          uint32_t sleep_seconds;
+          auto now = id(rtc_time).now();
+
+          if (!now.is_valid()) {
+            // No reliable clock yet — use the normal interval.
+            sleep_seconds = (uint32_t) interval_h * 3600UL;
+            ESP_LOGW("sleep", "RTC invalid; sleeping normal interval %u s", sleep_seconds);
+          } else {
+            int h = now.hour;
+            int m = now.minute;
+            int s = now.second;
+            int secs_into_day = h * 3600 + m * 60 + s;
+
+            int start_secs = start_h * 3600;
+            int end_secs = end_h * 3600;
+            int next_wake_secs = secs_into_day + interval_h * 3600;
+
+            if (secs_into_day >= start_secs && next_wake_secs < end_secs) {
+              // Normal daytime cadence.
+              sleep_seconds = (uint32_t) interval_h * 3600UL;
+              ESP_LOGI("sleep", "Daytime cadence: sleeping %u s", sleep_seconds);
+            } else {
+              // Sleep until the next start hour (overnight or last daytime wake).
+              int target;
+              if (secs_into_day < start_secs) {
+                // Early morning before the window opens — later today.
+                target = start_secs - secs_into_day;
+              } else {
+                // At/after the point where the next interval would exceed the
+                // window: wait until start_hour tomorrow.
+                target = (24 * 3600 - secs_into_day) + start_secs;
+              }
+              sleep_seconds = (uint32_t) target;
+              ESP_LOGI("sleep", "Overnight: sleeping %u s until %02d:00", sleep_seconds, start_h);
+            }
+          }
+
+          id(deep_sleep_1).set_sleep_duration(sleep_seconds * 1000UL);
+      - deep_sleep.enter:
+          id: deep_sleep_1
+
+# =============================================================================
+# Deep sleep
+# =============================================================================
+# The scheduled sleep duration is set at runtime by enter_scheduled_sleep.
+# KEY0 (GPIO3) wakes the device manually (ANY_LOW ext1 wakeup).
+deep_sleep:
+  id: deep_sleep_1
+  # Fallback duration if we ever enter sleep without an explicit computed value.
+  sleep_duration: ${wake_interval_hours}h
+  esp32_ext1_wakeup:
+    pins:
+      - number: GPIO3
+        allow_other_uses: true
+        mode: INPUT_PULLUP
+    mode: ANY_LOW
