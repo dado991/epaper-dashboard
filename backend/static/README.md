@@ -7,12 +7,37 @@ requests are made during rendering** (Requirement 5.1, 10.3).
 
 ## Fonts
 
-Place the following woff2 font files in `fonts/`:
+The `fonts/` directory holds the woff2 files for every family in
+`FONT_FAMILIES` (see `backend/src/modules/widgets/providers/typography.ts`).
+Each family ships a regular (400) file and, unless it is single-weight, a
+bold (700) file, named `<Prefix>-Regular.woff2` / `<Prefix>-Bold.woff2` where
+`<Prefix>` is the value in `FONT_FILE_MAP` (`templateEngine.ts`).
 
-- `Inter-Regular.woff2` — Inter regular weight (400)
-- `Inter-Bold.woff2` — Inter bold weight (700)
+| Family | File prefix | Weights | Source |
+|--------|-------------|---------|--------|
+| Inter | `Inter` | 400, 700 | https://github.com/rsms/inter/releases |
+| Roboto Slab | `RobotoSlab` | 400, 700 | Google Fonts |
+| Bitter | `Bitter` | 400, 700 | Google Fonts |
+| IBM Plex Sans | `IBMPlexSans` | 400, 700 | Google Fonts |
+| IBM Plex Mono | `IBMPlexMono` | 400, 700 | Google Fonts |
+| Literata | `Literata` | 400, 700 | Google Fonts |
+| Archivo | `Archivo` | 400, 700 | Google Fonts |
+| Space Grotesk | `SpaceGrotesk` | 400, 700 | Google Fonts |
+| Public Sans | `PublicSans` | 400, 700 | Google Fonts |
+| JetBrains Mono | `JetBrainsMono` | 400, 700\* | Google Fonts |
+| Lora | `Lora` | 400, 700\* | Google Fonts |
+| VT323 | `VT323` | 400 only | Google Fonts |
+| Bebas Neue | `BebasNeue` | 400 only | Google Fonts |
 
-Download from: https://github.com/rsms/inter/releases
+All files use the Latin subset. The `latin` woff2 URL for each family can be
+obtained from the Google Fonts CSS2 API with a browser `User-Agent`.
+
+\* JetBrains Mono and Lora are distributed by Google as variable fonts: a
+single woff2 covers the whole weight axis, so `-Bold.woff2` is a copy of
+`-Regular.woff2` and the `@font-face` weight declaration selects the bold
+instance. VT323 and Bebas Neue are single-weight (400 only) — they are listed
+in `SINGLE_WEIGHT_FONTS` and get no bold `@font-face`; bold selection is
+synthesized by the browser.
 
 ## Icons
 
