@@ -84,6 +84,35 @@ esphome:
       - component.update: sht4x_sensor
       # Read the hardware RTC (survives deep sleep via CR1220 backup).
       - pcf8563.read_time:
+      # Wait for Wi-Fi to associate + get an IP before attempting the download.
+      # On a cold boot the radio needs several seconds to scan, associate and
+      # complete DHCP; firing the fetch immediately fails with
+      # "Not connected to network". If Wi-Fi never comes up within the window,
+      # fall through and let on_error / the safety timeout handle sleep.
+      - logger.log: "Waiting for Wi-Fi connection..."
+      - wait_until:
+          condition:
+            wifi.connected:
+          timeout: 30s
+      - if:
+          condition:
+            not:
+              wifi.connected:
+          then:
+            - logger.log: "Wi-Fi did not connect in time — sleeping to retry."
+            - lambda: 'id(last_download_failed) = true;'
+            - component.update: epaper_display
+            - lambda: 'id(refresh_done) = true;'
+            - deep_sleep.enter:
+                id: deep_sleep_1
+                sleep_duration: ${retry_sleep_minutes}min
+      # NOTE: we intentionally do NOT block the image download on time sync.
+      # The download only needs Wi-Fi + a reachable backend; Home Assistant time
+      # arrives over a separate, slower API connection. Coupling the two would
+      # delay the display refresh whenever HA is slow to connect. The RTC only
+      # needs to be set once (it is CR1220-backed and survives deep sleep), so
+      # the one-time recovery for an invalid RTC happens later, just before
+      # sleep (see enter_scheduled_sleep), giving HA a bounded window to sync.
       # Kick off the dashboard image download. The rest of the flow (draw +
       # sleep) is driven by online_image's on_download_finished / on_error.
       - logger.log: "Requesting dashboard image..."
@@ -371,9 +400,17 @@ time:
     address: 0x51
     update_interval: never
 
+  # Home Assistant time — the ONLY network time source available. This device
+  # may live on a restricted network with no internet access (only Home
+  # Assistant is reachable), so SNTP/NTP is deliberately NOT used. Time arrives
+  # over the native API once HA connects to the device, and is persisted to the
+  # PCF8563 (CR1220-backed) so it survives deep sleep and remains valid across
+  # subsequent wakes even before HA reconnects.
   - platform: homeassistant
+    id: ha_time
     on_time_sync:
       then:
+        - logger.log: "Time synced from Home Assistant — writing RTC."
         - pcf8563.write_time:
 
 # Home Assistant native API.
@@ -411,8 +448,14 @@ display:
     lambda: |-
       // ---- Full-screen dashboard image ----
       // Drawn 1:1. On this 1-bit driver, gray pixels threshold to B/W.
+      //
+      // Color polarity: online_image BINARY draws set bits with color_on and
+      // unset bits with color_off. On this panel the default mapping comes out
+      // inverted (black<->white swapped), so we pass swapped colors here —
+      // COLOR_OFF as "on", COLOR_ON as "off" — to correct it. The status bar
+      // below draws with its own explicit colors and is unaffected.
       if (id(dashboard_image).get_width() > 0) {
-        it.image(0, 0, id(dashboard_image));
+        it.image(0, 0, id(dashboard_image), COLOR_OFF, COLOR_ON);
       } else {
         it.printf(400, 220, id(font_status), TextAlign::CENTER,
                   "Waiting for dashboard image...");
@@ -504,6 +547,32 @@ script:
   - id: enter_scheduled_sleep
     mode: single
     then:
+      # One-time RTC recovery: if the RTC is still invalid (first boot, or the
+      # CR1220 backup cell died), give Home Assistant a bounded window to sync
+      # time over the API before we sleep. HA is the only reachable time source
+      # on a restricted/offline network. This runs after the download+draw, so
+      # HA has already had that whole window to (re)connect in parallel; the
+      # wait here is usually near-zero. Once ha_time reports valid, on_time_sync
+      # has written the RTC, so we re-read it for the schedule calculation.
+      # If HA never syncs, we fall through and the lambda below uses the plain
+      # interval fallback — no worse than before.
+      - if:
+          condition:
+            lambda: 'return !id(rtc_time).now().is_valid();'
+          then:
+            - logger.log: "RTC invalid — waiting for Home Assistant time sync before sleep..."
+            - wait_until:
+                condition:
+                  lambda: 'return id(ha_time).now().is_valid();'
+                timeout: 15s
+            - if:
+                condition:
+                  lambda: 'return id(ha_time).now().is_valid();'
+                then:
+                  - pcf8563.read_time:
+                  - logger.log: "RTC set from Home Assistant."
+                else:
+                  - logger.log: "HA time did not sync; sleeping on interval fallback."
       - lambda: |-
           const int start_h = ${wake_start_hour};
           const int end_h = ${wake_end_hour};
@@ -515,7 +584,7 @@ script:
           if (!now.is_valid()) {
             // No reliable clock yet — use the normal interval.
             sleep_seconds = (uint32_t) interval_h * 3600UL;
-            ESP_LOGW("sleep", "RTC invalid; sleeping normal interval %u s", sleep_seconds);
+            ESP_LOGW("sleep", "RTC invalid; sleeping normal interval %u s", (unsigned) sleep_seconds);
           } else {
             int h = now.hour;
             int m = now.minute;
@@ -529,7 +598,7 @@ script:
             if (secs_into_day >= start_secs && next_wake_secs < end_secs) {
               // Normal daytime cadence.
               sleep_seconds = (uint32_t) interval_h * 3600UL;
-              ESP_LOGI("sleep", "Daytime cadence: sleeping %u s", sleep_seconds);
+              ESP_LOGI("sleep", "Daytime cadence: sleeping %u s", (unsigned) sleep_seconds);
             } else {
               // Sleep until the next start hour (overnight or last daytime wake).
               int target;
@@ -542,7 +611,7 @@ script:
                 target = (24 * 3600 - secs_into_day) + start_secs;
               }
               sleep_seconds = (uint32_t) target;
-              ESP_LOGI("sleep", "Overnight: sleeping %u s until %02d:00", sleep_seconds, start_h);
+              ESP_LOGI("sleep", "Overnight: sleeping %u s until %02d:00", (unsigned) sleep_seconds, start_h);
             }
           }
 

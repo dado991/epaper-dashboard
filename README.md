@@ -11,7 +11,7 @@ Design dashboards from a grid of reusable widgets (static text/images, date/time
 - Per-widget data refresh scheduling, independent of device polling interval
 - Server-side HTML rendering via an isolated, internet-less Puppeteer render service
 - Per-widget monochrome conversion (simple threshold or Floyd-Steinberg dithering)
-- Device authentication via API key on a LAN-only image endpoint
+- Device authentication via per-device token on a LAN-only image endpoint
 - Full relational data model supporting multiple devices, dashboards, and time-of-day schedules (v1 GUI keeps it simple; v2 unlocks multi-schedule with no schema migration)
 - Single `docker compose up` deployment
 
@@ -92,7 +92,7 @@ Open `http://<your-server-ip>:8080` in a browser. You'll be prompted to create a
 
 1. Go to **Devices** and click **Add Device**
 2. Enter a name, resolution (e.g. 800x480), orientation (landscape), and color mode (monochrome)
-3. The system will show you the generated **API key exactly once** — copy it immediately. You'll need it for the device's ESPHome config.
+3. The system will show you the generated **device token exactly once** — copy it immediately. You'll need it for the device's ESPHome config (as part of `reterminal_e1001__image_url`).
 
 ### 4. Create widgets and a dashboard
 
@@ -102,13 +102,13 @@ Open `http://<your-server-ip>:8080` in a browser. You'll be prompted to create a
 
 ### 5. Point the device at the image endpoint
 
-Configure your ESPHome device to poll:
+Configure your ESPHome device to fetch:
 
 ```
-http://<your-server-ip>:8081/image?api_key=<YOUR_API_KEY>
+http://<your-server-ip>:8081/image?device_token=<YOUR_DEVICE_TOKEN>
 ```
 
-See the [ESPHome Configuration](#esphome-configuration-reterminal-e1001) section below for a complete YAML snippet.
+See the [ESPHome Configuration](#esphome-configuration-reterminal-e1001) section below for the ready-to-flash firmware files and how to choose between them.
 
 ## Configuration
 
@@ -150,7 +150,7 @@ dashboard.yourdomain.com {
 }
 ```
 
-The **image port** (default 8081) should **NOT** be exposed through your reverse proxy. It's intended for LAN-only access by your e-paper devices. It uses API key authentication only (no sessions, no CSRF), so exposing it to the internet would be inappropriate.
+The **image port** (default 8081) should **NOT** be exposed through your reverse proxy. It's intended for LAN-only access by your e-paper devices. It uses per-device token authentication only (no sessions, no CSRF), so exposing it to the internet would be inappropriate.
 
 If your server has a public-facing interface, bind the image port to your LAN interface only:
 
@@ -163,75 +163,53 @@ Or use firewall rules to restrict access to the image port from your local subne
 
 ## ESPHome Configuration (reTerminal E1001)
 
-The reTerminal E1001 uses an ESP32-S3 with a 7.5" e-paper display driven over SPI. The following ESPHome YAML configures the display and points it at this system's image endpoint.
+The reTerminal E1001 uses an ESP32-S3 with a 7.5" e-paper display driven over SPI. Ready-to-flash ESPHome configs live in [`esphome/reTerminal E1001/`](esphome/reTerminal%20E1001). Rather than a single inline snippet, the repo ships several complete firmware files so you can pick the one that matches your ESPHome version and needs.
 
-```yaml
-esphome:
-  name: reterminal-epaper
-  friendly_name: "reTerminal E-Paper Dashboard"
+### Which firmware file to use
 
-esp32:
-  board: esp32-s3-devkitc-1
-  framework:
-    type: arduino
+| File | Display driver | Color | ESPHome | Use it when |
+|------|----------------|-------|---------|-------------|
+| **`e1001_dashboard_stable.yaml`** | mainline `waveshare_epaper` (`7.50inv2`) | 1-bit B/W | any recent | **Default. Start here.** Reliable, no external components, needs nothing beyond stock ESPHome. This is the daily-driver firmware. |
+| **`e1001_dashboard_epaper_spi.yaml`** | new `epaper_spi` platform, built-in `seeed-reterminal-e1001` model | 1-bit B/W | **≥ 2026.9.0** | You're on ESPHome 2026.9.0+ and want the officially-supported E1001 driver on the newer non-blocking, queue-based state machine — a better fit for a deep-sleep device. Use the stable file on older ESPHome. |
+| **`e1001_dashboard_dev.yaml`** | `waveshare_epaper` from PR #15682 (`7.50inv2p4gray`) | **4-level grayscale (experimental)** | any recent | You specifically want to test 4-level grayscale. **Not for daily use** — known to hang in `wait_until_idle_()` on post-Sept-2023 "p"-revision panels, requiring a physical power-cycle. Keep the stable file ready to reflash. |
+| **`e1001_example.yaml`** | `waveshare_epaper` | 1-bit B/W | any recent | Not a dashboard client. A full hardware reference that exercises every onboard peripheral (display, 3 buttons, buzzer, LED, battery ADC, SHT4x, RTC, PDM mic, microSD, deep sleep). Handy for bring-up and pin verification. |
 
-wifi:
-  ssid: !secret wifi_ssid
-  password: !secret wifi_password
+All three dashboard files (`stable`, `epaper_spi`, `dev`) behave identically at runtime: on each wake they power the rails, read the onboard sensors, download the current dashboard image from the backend, draw it full-screen with a small status bar (battery %, temperature, humidity, last refresh), then enter a night-aware deep sleep. They differ only in the display driver and color depth noted above.
 
-api:
-  encryption:
-    key: !secret api_encryption_key
+### Flashing
 
-ota:
-  - platform: esphome
-    password: !secret ota_password
+1. Open the file you picked in the ESPHome dashboard (or use the ESPHome CLI).
+2. Create a `secrets.yaml` alongside it with the required secrets (see below).
+3. Compile and flash over USB for the first flash; subsequent updates can go over the air (OTA).
 
-logger:
-  level: INFO
+### Required secrets (`secrets.yaml`)
 
-spi:
-  clk_pin: GPIO13
-  mosi_pin: GPIO14
+| Secret | Description |
+|--------|-------------|
+| `reterminal_e1001__image_url` | Full dashboard image URL **with token**, copied straight from the device's menu in the web GUI, e.g. `http://192.168.1.50:8081/image?device_token=abc123` |
+| `reterminal_e1001__encryption_key` | Home Assistant API encryption key |
+| `reterminal_e1001__ota_password` | OTA update password |
+| `wifi_ssid` / `wifi_password` | Wi-Fi credentials |
 
-display:
-  - platform: waveshare_epaper
-    id: epaper_display
-    model: 7.50inv2
-    cs_pin: GPIO15
-    dc_pin: GPIO27
-    busy_pin: GPIO25
-    reset_pin: GPIO26
-    update_interval: never
-    lambda: |-
-      // The display is updated by the online_image component below;
-      // no manual drawing needed here.
-      it.image(0, 0, id(dashboard_image));
+The image URL uses a per-device **token** (`device_token=...`) issued when you enroll the device — copy it from the device's menu in the GUI. Point the firmware at your server's LAN address on the image port (default 8081).
 
-image:
-  - platform: online_image
-    id: dashboard_image
-    url: "http://YOUR_SERVER_IP:8081/image?api_key=YOUR_API_KEY"
-    format: PNG
-    type: BINARY
-    resize: 800x480
-    update_interval: 15min
-    on_download_finished:
-      then:
-        - component.update: epaper_display
-```
+### Wake schedule and power
 
-### Pin mapping notes
+The dashboard firmware is built for battery use: it wakes on a schedule, refreshes once, and deep-sleeps. By default it wakes every 3h during an active window (07:00–23:00) and sleeps through the night until the next 07:00 to conserve battery. Press **KEY0** (the right green button) to wake and refresh manually at any time — a short jingle plays only on a manual wake.
 
-The SPI and control pin assignments above are for the standard reTerminal E1001 e-paper adapter board. If your hardware revision differs, consult the [Seeed wiki](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1001/) for the correct pinout.
+This on-device schedule is **completely independent** of the backend's per-widget data refresh schedules. The backend renders and caches images proactively; the device simply fetches the latest cached image when it wakes. Adjust the `wake_*` substitutions at the top of the file for a different cadence.
 
-### Polling interval
+### Restricted / offline networks
 
-The device's `update_interval` (15 minutes in this example) is **completely independent** of the backend's per-widget data refresh schedules. The backend renders and caches images proactively; the device simply fetches the latest cached image at its own pace. You can set the device's interval shorter for more responsive updates or longer to conserve power, without affecting the backend's behavior.
+The device only needs to reach two things: the backend image endpoint (port 8081) and, for time sync, Home Assistant over the native API. It does **not** use SNTP/NTP, so it works on a locked-down network with no internet access as long as Home Assistant is reachable. Time is written to the onboard PCF8563 RTC (CR1220-backed) once and survives deep sleep, so the night-aware schedule keeps working across wakes.
 
 ### Conditional requests
 
 The image endpoint supports `If-None-Match` / `If-Modified-Since` headers. ESPHome's `online_image` component handles this automatically — if the image hasn't changed since the last fetch, the server responds with HTTP 304 (no body), saving bandwidth and e-paper refresh cycles.
+
+### Pin mapping notes
+
+The SPI and control pin assignments in these files are for the standard reTerminal E1001 e-paper adapter board. If your hardware revision differs, consult the [Seeed wiki](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1001/) for the correct pinout.
 
 ## CI/CD
 
@@ -318,10 +296,10 @@ After deploying a fresh stack (`docker compose up` on empty volumes), walk throu
 
 ### 4. Device enrollment
 - [ ] Create a device (e.g. "Living Room", 800x480, landscape, monochrome)
-- [ ] The API key is displayed exactly once — copy it
-- [ ] Refresh the device list — the key is no longer shown
-- [ ] Test the image endpoint: `curl "http://localhost:8081/image?api_key=<KEY>"` returns 200 (or triggers a render if no dashboard is assigned yet)
-- [ ] Test with an invalid key: `curl "http://localhost:8081/image?api_key=invalid"` returns 401/403
+- [ ] The device token is displayed exactly once — copy it
+- [ ] Refresh the device list — the token is no longer shown
+- [ ] Test the image endpoint: `curl "http://localhost:8081/image?device_token=<TOKEN>"` returns 200 (or triggers a render if no dashboard is assigned yet)
+- [ ] Test with an invalid token: `curl "http://localhost:8081/image?device_token=invalid"` returns 401/403
 
 ### 5. Widget creation
 - [ ] Create a static_text widget (e.g. "Hello, World!")
@@ -337,7 +315,7 @@ After deploying a fresh stack (`docker compose up` on empty volumes), walk throu
 
 ### 7. Device assignment and image serving
 - [ ] Assign the dashboard to your device
-- [ ] Fetch the image: `curl -o test.png "http://localhost:8081/image?api_key=<KEY>"`
+- [ ] Fetch the image: `curl -o test.png "http://localhost:8081/image?device_token=<TOKEN>"`
 - [ ] Open `test.png` — it should show your dashboard content at 800x480
 - [ ] Fetch again with `If-None-Match` header from the first response's `ETag` — returns 304
 
