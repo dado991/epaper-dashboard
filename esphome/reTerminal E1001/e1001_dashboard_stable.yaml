@@ -199,9 +199,13 @@ globals:
 # Fonts
 # =============================================================================
 font:
-  - file: "gfonts://Inter@700"
+  # VT323 — a monospaced bitmap font modeled on the DEC VT320 terminal. Its
+  # fixed pixel grid thresholds cleanly to 1-bit e-paper (no anti-alias fuzz),
+  # and being monospaced the battery/temp/humidity/time values line up like a
+  # real LCD readout. Rendered at 18px to fit inside the ~20px status band.
+  - file: "gfonts://VT323"
     id: font_status
-    size: 16      # status bar text — kept small to fit within a ~20px band
+    size: 18
 
 # =============================================================================
 # Buses
@@ -528,16 +532,18 @@ display:
                   "Waiting for dashboard image...");
       }
 
-      // ---- Status bar (bottom-left, <=20px tall) ----
+      // ---- Status bar (top-right, <=20px tall) ----
       // Small white box with a black border + black text, so it stays legible
       // over whatever the dashboard image painted underneath.
       const int bar_h = 20;                 // status band height
-      const int bar_y = 480 - bar_h;        // top edge of the band (460)
+      const int bar_w = 360;                // right-side width only (not full)
+      const int bar_x = 800 - bar_w;        // left edge of the band (440)
+      const int bar_y = 0;                  // top edge of the band
       const int text_y = bar_y + 2;         // small top padding for the text
-      const int bar_w = 360;                // left-side width only (not full)
+      const int text_x = 800 - 4;           // right edge minus small padding
 
-      it.filled_rectangle(0, bar_y, bar_w, bar_h, COLOR_ON);   // white fill
-      it.rectangle(0, bar_y, bar_w, bar_h, COLOR_OFF);         // thin black border
+      it.filled_rectangle(bar_x, bar_y, bar_w, bar_h, COLOR_ON);  // white fill
+      it.rectangle(bar_x, bar_y, bar_w, bar_h, COLOR_OFF);        // thin black border
 
       // Battery
       char batt[24];
@@ -573,10 +579,10 @@ display:
       }
 
       if (id(last_download_failed)) {
-        it.printf(4, text_y, id(font_status), COLOR_OFF, TextAlign::TOP_LEFT,
+        it.printf(text_x, text_y, id(font_status), COLOR_OFF, TextAlign::TOP_RIGHT,
                   "Batt %s  %s  %s  fetch failed", batt, temp, hum);
       } else {
-        it.printf(4, text_y, id(font_status), COLOR_OFF, TextAlign::TOP_LEFT,
+        it.printf(text_x, text_y, id(font_status), COLOR_OFF, TextAlign::TOP_RIGHT,
                   "Batt %s  %s  %s  Upd %s", batt, temp, hum, upd);
       }
 
