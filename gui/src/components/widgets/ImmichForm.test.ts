@@ -51,6 +51,9 @@ describe('ImmichForm', () => {
         apiKey: 'secret-key',
         source: 'memories',
         memoriesMode: 'thisDay',
+        // memories source emits its no-memories fallback, defaulting to 'none'
+        // (localized placeholder) when initialConfig omits it.
+        memoriesFallback: 'none',
         layout: 'grid_2x2',
         fitMode: 'contain',
         objectPosition: 'top',
