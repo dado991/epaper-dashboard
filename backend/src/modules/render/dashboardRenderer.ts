@@ -16,6 +16,7 @@ import { eq } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
+import { recordEvent } from '../events/recorder.js';
 import { getProvider } from '../widgets/providers/index.js';
 import type { ProviderContext } from '../widgets/providers/types.js';
 import { processAndCacheRender } from './pipeline.js';
@@ -103,9 +104,39 @@ export class DashboardRenderer {
       return existing;
     }
 
-    const promise = this.doRender(dashboardId).finally(() => {
-      this.inFlight.delete(dashboardId);
-    });
+    // Record the render outcome exactly once per render call, regardless of
+    // trigger (scheduler tick, manual refresh, or image-endpoint cache-miss
+    // fallback), by attaching to the shared doRender promise. Recording is
+    // fire-and-forget and never alters control flow (Req 12.1–12.6).
+    const promise = this.doRender(dashboardId)
+      .then((result) => {
+        recordEvent(
+          this.db,
+          result
+            ? {
+                type: 'dashboard-render-success',
+                description: `Dashboard rendered: id ${dashboardId}`,
+                dashboardId,
+              }
+            : {
+                type: 'dashboard-render-error',
+                description: `Dashboard render failed: id ${dashboardId}`,
+                dashboardId,
+              },
+        );
+        return result;
+      })
+      .catch((err: unknown) => {
+        recordEvent(this.db, {
+          type: 'dashboard-render-error',
+          description: `Dashboard render failed: ${String(err).slice(0, 300)}`,
+          dashboardId,
+        });
+        throw err;
+      })
+      .finally(() => {
+        this.inFlight.delete(dashboardId);
+      });
 
     this.inFlight.set(dashboardId, promise);
     return promise;
@@ -226,6 +257,13 @@ export class DashboardRenderer {
           lastFetchStatus: 'ok',
         })
         .where(eq(schema.widgets.id, widget.id));
+
+      // Record a light, low-noise success event (no fetched payload — Req 3.2).
+      recordEvent(this.db, {
+        type: 'widget-fetch-success',
+        description: `Widget fetch ok: ${widget.type}`,
+        widgetId: widget.id,
+      });
     } catch (err) {
       // Failure: preserve lastDataJson, record error status (Req 10.2)
       this.logger?.error(
@@ -239,6 +277,13 @@ export class DashboardRenderer {
           lastFetchStatus: 'error',
         })
         .where(eq(schema.widgets.id, widget.id));
+
+      // Record the failure with a bounded failure-reason summary (Req 3.3, 3.4).
+      recordEvent(this.db, {
+        type: 'widget-fetch-error',
+        description: `Widget fetch failed: ${String(err).slice(0, 300)}`,
+        widgetId: widget.id,
+      });
     }
   }
 

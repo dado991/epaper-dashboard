@@ -5,6 +5,7 @@ import { getProvider, getRegisteredTypes } from './providers/index.js';
 import type { ProviderContext } from './providers/types.js';
 import { copyImage, deleteImage, storeImage } from './imageStore.js';
 import { validateImage } from './imageValidation.js';
+import { recordEvent } from '../events/recorder.js';
 import type { Logger } from '../../logger.js';
 import type { RenderFetcher } from '../render/dashboardRenderer.js';
 import { applyConversionToPng, normalizeConversionMode } from '../render/conversion.js';
@@ -424,6 +425,12 @@ export async function createWidget(
 
   const widget = { ...formatWidget(inserted!), previewGeneratedAt: null as string | null };
 
+  recordEvent(db, {
+    type: 'widget-created',
+    description: `Widget created: ${inserted!.name} (${inserted!.type})`,
+    widgetId: inserted!.id,
+  });
+
   // Fire-and-forget: regenerate widget preview (sequential download + preview render)
   // Replaces the old separate triggerBackgroundDownload + triggerPreviewGeneration calls
   if (previewOptions) {
@@ -564,6 +571,12 @@ export async function updateWidget(
   });
   const widget = { ...formatWidget(updated!), previewGeneratedAt: preview?.generatedAt ?? null };
 
+  recordEvent(db, {
+    type: 'widget-updated',
+    description: `Widget updated: ${updated!.name} (${updated!.type})`,
+    widgetId: updated!.id,
+  });
+
   // Fire-and-forget: regenerate widget preview (sequential download + preview render)
   // Replaces the old separate triggerBackgroundDownload + triggerPreviewGeneration calls
   if (previewOptions) {
@@ -596,6 +609,12 @@ export async function deleteWidget(db: DbClient, id: number) {
   }
 
   await db.delete(schema.widgets).where(eq(schema.widgets.id, id));
+
+  recordEvent(db, {
+    type: 'widget-deleted',
+    description: `Widget deleted: ${existing.name} (${existing.type})`,
+    widgetId: id,
+  });
 }
 
 /**
@@ -632,6 +651,12 @@ export async function cloneWidget(
     .returning();
 
   const newId = inserted!.id;
+
+  recordEvent(db, {
+    type: 'widget-created',
+    description: `Widget created: ${inserted!.name} (${inserted!.type})`,
+    widgetId: newId,
+  });
 
   // Copy the stored image file if present (static_image widgets)
   if (typeof config.src === 'string' && config.src.length > 0) {

@@ -59,6 +59,7 @@ export interface SettingsView {
   unitSystem: 'metric' | 'imperial';
   language: 'en' | 'it';
   locale: 'en' | 'it';
+  eventRetentionHours: number;
 }
 
 export function getSettings() {
@@ -445,4 +446,44 @@ export function assignWidgetToSlot(dashboardId: number, slotIndex: number, widge
 
 export function removeWidgetFromSlot(dashboardId: number, slotIndex: number) {
   return request<void>('DELETE', `/api/dashboards/${dashboardId}/widgets/${slotIndex}`);
+}
+
+// --- Events ---
+export interface TraceEvent {
+  id: number;
+  eventType: string;
+  createdAt: string;
+  description: string;
+  deviceId: number | null;
+  dashboardId: number | null;
+  widgetId: number | null;
+}
+
+export interface EventQuery {
+  from?: string;
+  to?: string;
+  deviceId?: number;
+  dashboardId?: number;
+  widgetId?: number;
+  eventType?: string;
+  limit?: number;
+}
+
+export function listEvents(q?: EventQuery) {
+  const params = new URLSearchParams();
+  if (q) {
+    if (q.from !== undefined) params.set('from', q.from);
+    if (q.to !== undefined) params.set('to', q.to);
+    if (q.deviceId !== undefined) params.set('deviceId', String(q.deviceId));
+    if (q.dashboardId !== undefined) params.set('dashboardId', String(q.dashboardId));
+    if (q.widgetId !== undefined) params.set('widgetId', String(q.widgetId));
+    if (q.eventType !== undefined) params.set('eventType', q.eventType);
+    if (q.limit !== undefined) params.set('limit', String(q.limit));
+  }
+  const qs = params.toString();
+  return request<TraceEvent[]>('GET', `/api/events${qs ? `?${qs}` : ''}`);
+}
+
+export function listEventTypes() {
+  return request<{ types: string[] }>('GET', '/api/event-types');
 }

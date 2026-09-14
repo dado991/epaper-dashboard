@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { blob, check, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { blob, check, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 /**
  * Drizzle ORM schema (SQLite via better-sqlite3).
@@ -140,6 +140,43 @@ export const settings = sqliteTable(
     language: text('language').notNull().default('en'),
     // 'en' | 'it' — BCP 47 formatting locale
     locale: text('locale').notNull().default('en'),
+    // Event-trace retention window in hours; constrained to {12, 24, 72, 168}
+    // at the application layer (see modules/events/retention.ts).
+    eventRetentionHours: integer('event_retention_hours').notNull().default(72),
   },
   (table) => [check('settings_single_row', sql`${table.id} = 1`)],
+);
+
+/**
+ * High-level audit/troubleshooting trace events (Event Tracing feature).
+ *
+ * Entity references are plain nullable integer columns — deliberately NOT
+ * foreign keys with cascade — so trace events outlive the device/dashboard/
+ * widget they reference (the audit trail should survive entity deletion, and
+ * a lifecycle *delete* event can reference an id that is about to be removed).
+ */
+export const events = sqliteTable(
+  'events',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    // Event_Type — one of the taxonomy keys (see modules/events/eventTypes.ts).
+    eventType: text('event_type').notNull(),
+    // UTC ISO-8601 timestamp, e.g. '2025-01-01T12:00:00.000Z'
+    createdAt: text('created_at')
+      .notNull()
+      .default(sql`(CURRENT_TIMESTAMP)`),
+    // Short human description, max 500 chars (enforced in the recorder).
+    description: text('description').notNull(),
+    // Optional entity references — null when not associated.
+    deviceId: integer('device_id'),
+    dashboardId: integer('dashboard_id'),
+    widgetId: integer('widget_id'),
+  },
+  (table) => [
+    index('events_created_at_idx').on(table.createdAt),
+    index('events_device_id_idx').on(table.deviceId),
+    index('events_dashboard_id_idx').on(table.dashboardId),
+    index('events_widget_id_idx').on(table.widgetId),
+    index('events_event_type_idx').on(table.eventType),
+  ],
 );

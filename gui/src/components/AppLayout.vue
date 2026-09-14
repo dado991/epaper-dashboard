@@ -18,6 +18,7 @@ const activeSection = computed(() => {
   const path = route.path;
   if (path.startsWith('/widgets')) return 'widgets';
   if (path.startsWith('/dashboards')) return 'dashboards';
+  if (path.startsWith('/events')) return 'events';
   if (path.startsWith('/settings')) return 'settings';
   return 'devices';
 });
@@ -26,6 +27,7 @@ const navItems = [
   { key: 'devices', label: 'Devices', path: '/' },
   { key: 'widgets', label: 'Widgets', path: '/widgets' },
   { key: 'dashboards', label: 'Dashboards', path: '/dashboards' },
+  { key: 'events', label: 'Events', path: '/events' },
   { key: 'settings', label: 'Settings', path: '/settings' },
 ];
 

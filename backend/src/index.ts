@@ -5,6 +5,8 @@ import { runMigrations } from './db/migrate.js';
 import { getOrCreateSessionSecret } from './db/sessionSecret.js';
 import { createRootLogger, VALID_LOG_LEVELS, type LogLevel } from './logger.js';
 import { DashboardRenderer, type RenderFetcher } from './modules/render/dashboardRenderer.js';
+import { setEventRecorderLogger } from './modules/events/recorder.js';
+import { EventPruneJob } from './modules/events/pruneJob.js';
 import { DashboardScheduler } from './modules/scheduler/dashboardScheduler.js';
 import { setImageDownloadLogger } from './modules/widgets/service.js';
 
@@ -70,6 +72,10 @@ async function main(): Promise<void> {
   const imageDownloadChildLogger = rootLogger.child({ module: 'image-download' });
   setImageDownloadLogger(imageDownloadChildLogger);
 
+  // Wire the event-recorder logger so trace events mirror to a tagged child
+  // logger `{ module: 'event-trace' }` (Requirement 6.2, 14.x)
+  setEventRecorderLogger(rootLogger.child({ module: 'event-recorder' }));
+
   // Create per-listener child loggers (Requirement 3.1)
   const adminLogger = rootLogger.child({ listener: 'admin' });
   const imageLogger = rootLogger.child({ listener: 'image' });
@@ -122,9 +128,15 @@ async function main(): Promise<void> {
   });
   scheduler.start();
 
+  // Start the periodic trace-event prune job (Requirement 8.3)
+  const eventPruneLogger = rootLogger.child({ module: 'event-prune' });
+  const eventPruneJob = new EventPruneJob({ db, logger: eventPruneLogger });
+  eventPruneJob.start();
+
   const shutdown = async (): Promise<void> => {
     rootLogger.info('Graceful shutdown initiated');
     scheduler.stop();
+    eventPruneJob.stop();
     await Promise.all([adminApp.close(), imageApp.close(), internalApp.close()]);
     process.exit(0);
   };

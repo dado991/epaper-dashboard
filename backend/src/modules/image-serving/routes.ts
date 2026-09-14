@@ -15,6 +15,7 @@ import { eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { findDeviceByToken } from '../devices/service.js';
+import { recordEvent } from '../events/recorder.js';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
 import { resolveDashboardForDevice } from '../scheduler/scheduleResolution.js';
 
@@ -38,10 +39,33 @@ export function registerImageServingRoutes(app: FastifyInstance, options: ImageS
   const { db, renderer, renderTimeoutMs = 30_000 } = options;
 
   app.get<{ Querystring: { device_token?: string } }>('/image', async (request, reply) => {
+    /**
+     * Records one `image-download` trace event per terminal response
+     * (Req 2.1–2.5). The HTTP status is the first integer in the description
+     * (formatted `HTTP <code> ...`) so the recorder's log-mirror gate can parse
+     * it and mirror only error statuses (401/404/503). `deviceId`/`dashboardId`
+     * are passed as resolved at the call site (null before resolution).
+     * Fire-and-forget: recording never blocks or breaks the response.
+     */
+    const traceImageDownload = (
+      statusCode: number,
+      summary: string,
+      deviceId: number | null,
+      dashboardId: number | null,
+    ): void => {
+      recordEvent(db, {
+        type: 'image-download',
+        description: `HTTP ${statusCode} ${summary}`,
+        deviceId,
+        dashboardId,
+      });
+    };
+
     const deviceToken = request.query.device_token;
 
     // Missing or empty device_token → uniform 401 (Req 1.4)
     if (!deviceToken) {
+      traceImageDownload(401, 'unauthorized', null, null);
       return reply.status(401).send(UNAUTHORIZED_RESPONSE);
     }
 
@@ -50,6 +74,7 @@ export function registerImageServingRoutes(app: FastifyInstance, options: ImageS
 
     if (!device) {
       // Invalid/unknown token → same uniform 401 (Req 1.4, property 2)
+      traceImageDownload(401, 'unauthorized', null, null);
       return reply.status(401).send(UNAUTHORIZED_RESPONSE);
     }
 
@@ -70,6 +95,7 @@ export function registerImageServingRoutes(app: FastifyInstance, options: ImageS
 
     if (!dashboardId) {
       // Device has no assigned dashboard — nothing to serve
+      traceImageDownload(404, 'no dashboard', device.id, null);
       return reply.status(404).send({ error: 'No dashboard assigned to this device' });
     }
 
@@ -101,6 +127,7 @@ export function registerImageServingRoutes(app: FastifyInstance, options: ImageS
     }
 
     if (!cacheRow) {
+      traceImageDownload(503, 'image not available', device.id, dashboardId);
       return reply.status(503).send({ error: 'Image not yet available' });
     }
 
@@ -111,6 +138,7 @@ export function registerImageServingRoutes(app: FastifyInstance, options: ImageS
     // Check conditional request headers (Req 6.4)
     const ifNoneMatch = request.headers['if-none-match'];
     if (ifNoneMatch && ifNoneMatch === etag) {
+      traceImageDownload(304, 'not modified', device.id, dashboardId);
       return reply.status(304).send();
     }
 
@@ -119,11 +147,13 @@ export function registerImageServingRoutes(app: FastifyInstance, options: ImageS
       const clientDate = new Date(ifModifiedSince).getTime();
       const serverDate = new Date(cacheRow.generatedAt).getTime();
       if (!isNaN(clientDate) && !isNaN(serverDate) && clientDate >= serverDate) {
+        traceImageDownload(304, 'not modified', device.id, dashboardId);
         return reply.status(304).send();
       }
     }
 
     // Serve the image (Req 6.1)
+    traceImageDownload(200, 'image served', device.id, dashboardId);
     return reply
       .status(200)
       .header('Content-Type', 'image/png')

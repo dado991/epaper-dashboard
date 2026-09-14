@@ -15,11 +15,18 @@ import {
   type DashboardWidget,
   type Widget,
   type LayoutTemplate,
+  type EventQuery,
 } from '../api';
+import { useEventLog } from '../composables/useEventLog';
+import EventLog from '../components/EventLog.vue';
 
 const route = useRoute();
 const router = useRouter();
 const dashboardId = Number(route.params.id);
+
+// Entity-scoped event log for this dashboard
+const eventQuery = ref<EventQuery>({ dashboardId });
+const { events, loading: eventsLoading, reload: reloadEvents } = useEventLog(eventQuery);
 
 const dashboard = ref<Dashboard | null>(null);
 const templates = ref<Record<string, LayoutTemplate>>({});
@@ -368,6 +375,21 @@ onMounted(loadAll);
           <span v-else class="meta-muted">No preview available</span>
         </div>
       </div>
+
+      <hr style="margin: 1.5rem 0" />
+
+      <!-- Recent events for this dashboard -->
+      <div class="events-section">
+        <h2 style="font-size: 1.1rem; margin-bottom: 0.25rem">Recent events</h2>
+        <p class="events-help">Trace events scoped to this dashboard.</p>
+        <EventLog
+          :events="events"
+          :loading="eventsLoading"
+          show-refresh
+          empty-text="No events for this dashboard."
+          @refresh="reloadEvents"
+        />
+      </div>
     </template>
   </div>
 </template>
@@ -472,5 +494,11 @@ onMounted(loadAll);
   color: #999;
   font-size: 0.9rem;
   padding: 1rem;
+}
+
+.events-help {
+  font-size: 0.9rem;
+  color: #666;
+  margin-bottom: 0.75rem;
 }
 </style>

@@ -22,6 +22,7 @@ export interface SettingsView {
   unitSystem: UnitSystem;
   language: Language;
   locale: Locale;
+  eventRetentionHours: number;
 }
 
 /** A partial update to the settings row; only present keys are written. */
@@ -30,6 +31,7 @@ export interface SettingsUpdate {
   unitSystem?: UnitSystem;
   language?: Language;
   locale?: Locale;
+  eventRetentionHours?: number;
 }
 
 export interface SetupInput {
@@ -161,6 +163,7 @@ function toSettingsView(row: typeof schema.settings.$inferSelect): SettingsView 
     unitSystem: row.unitSystem as UnitSystem,
     language: row.language as Language,
     locale: row.locale as Locale,
+    eventRetentionHours: row.eventRetentionHours,
   };
 }
 
@@ -196,6 +199,9 @@ export async function updateSettings(
   }
   if (update.locale !== undefined) {
     patch.locale = update.locale;
+  }
+  if (update.eventRetentionHours !== undefined) {
+    patch.eventRetentionHours = update.eventRetentionHours;
   }
 
   if (Object.keys(patch).length > 0) {
