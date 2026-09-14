@@ -9,12 +9,14 @@ const props = withDefaults(
     emptyText?: string;
     showRefresh?: boolean;
     title?: string;
+    subtitle?: string;
   }>(),
   {
     loading: false,
     emptyText: 'No events.',
     showRefresh: false,
     title: undefined,
+    subtitle: undefined,
   },
 );
 
@@ -27,17 +29,24 @@ defineEmits<{
   <div
     v-if="props.showRefresh"
     class="event-log-header"
-    :class="{ 'event-log-header-no-title': !props.title }"
+    :class="{ 'event-log-header-no-title': !props.title && !props.subtitle }"
   >
-    <span v-if="props.title" class="event-log-title">{{ props.title }}</span>
+    <div v-if="props.title || props.subtitle" class="event-log-header-text">
+      <span v-if="props.title" class="event-log-title">{{ props.title }}</span>
+      <span v-if="props.subtitle" class="event-log-subtitle">{{ props.subtitle }}</span>
+    </div>
     <button
       type="button"
       class="btn btn-secondary event-log-refresh"
       data-testid="event-log-refresh"
       :disabled="props.loading"
+      :aria-label="props.loading ? 'Refreshing' : 'Refresh'"
+      title="Refresh"
       @click="$emit('refresh')"
     >
-      {{ props.loading ? 'Refreshing…' : 'Refresh' }}
+      <span class="event-log-refresh-icon" :class="{ spinning: props.loading }" aria-hidden="true"
+        >↻</span
+      >
     </button>
   </div>
   <div class="event-log" data-testid="event-log">
@@ -70,14 +79,43 @@ defineEmits<{
   justify-content: flex-end;
 }
 
+.event-log-header-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
 .event-log-title {
   font-size: 0.9rem;
   font-weight: 600;
 }
 
-.event-log-refresh {
+.event-log-subtitle {
   font-size: 0.75rem;
-  padding: 0.25rem 0.6rem;
+  color: #6a6a6a;
+}
+
+.event-log-refresh {
+  padding: 0.2rem 0.45rem;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.event-log-refresh-icon {
+  display: inline-block;
+}
+
+.event-log-refresh-icon.spinning {
+  animation: event-log-refresh-spin 0.9s linear infinite;
+}
+
+@keyframes event-log-refresh-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .event-log {

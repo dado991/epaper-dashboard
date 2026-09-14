@@ -105,15 +105,38 @@ describe('EventLog', () => {
     expect(sfcSource).toMatch(/font-size:\s*0\.75rem/);
   });
 
-  it('renders the refresh button and emits "refresh" on click when showRefresh is true', async () => {
+  it('renders the icon-only refresh button and emits "refresh" on click when showRefresh is true', async () => {
     const wrapper = mount(EventLog, { props: { events: [], showRefresh: true } });
 
     const button = get(wrapper, 'event-log-refresh');
     expect(button.exists()).toBe(true);
+    // Icon-only: the button is discoverable via aria-label/title rather than
+    // a visible "Refresh" text label, and shows the circular-arrow glyph.
+    expect(button.attributes('aria-label')).toBe('Refresh');
+    expect(button.attributes('title')).toBe('Refresh');
+    expect(button.text()).toContain('↻');
 
     await button.trigger('click');
     expect(wrapper.emitted('refresh')).toBeTruthy();
     expect(wrapper.emitted('refresh')).toHaveLength(1);
+  });
+
+  it('renders the title and subtitle in the header when provided with showRefresh', () => {
+    const wrapper = mount(EventLog, {
+      props: {
+        events: [],
+        showRefresh: true,
+        title: 'Recent events',
+        subtitle: 'Trace events scoped to this device.',
+      },
+    });
+
+    const header = wrapper.find('.event-log-header');
+    expect(header.exists()).toBe(true);
+    expect(header.find('.event-log-title').text()).toBe('Recent events');
+    expect(header.find('.event-log-subtitle').text()).toBe('Trace events scoped to this device.');
+    // The refresh button still lives in the same header row.
+    expect(header.find('[data-testid="event-log-refresh"]').exists()).toBe(true);
   });
 
   it('does not render the refresh button when showRefresh is omitted (default)', () => {
@@ -127,5 +150,7 @@ describe('EventLog', () => {
     });
     const button = get(wrapper, 'event-log-refresh');
     expect(button.attributes('disabled')).toBeDefined();
+    // While loading the accessible label reflects the in-flight state.
+    expect(button.attributes('aria-label')).toBe('Refreshing');
   });
 });

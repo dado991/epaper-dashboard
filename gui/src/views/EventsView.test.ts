@@ -95,4 +95,20 @@ describe('EventsView', () => {
     expect(empty.exists()).toBe(true);
     expect(wrapper.findAll('.event-log-line')).toHaveLength(0);
   });
+
+  it('renders a page-level refresh button in the filters row that reloads on click', async () => {
+    const wrapper = mount(EventsView);
+    await settle();
+
+    // The refresh button lives on the filters row (not EventLog's header,
+    // which is no longer rendered on this page).
+    const refresh = get(wrapper, 'events-refresh');
+    expect(refresh.exists()).toBe(true);
+    expect(wrapper.find('[data-testid="event-log-refresh"]').exists()).toBe(false);
+
+    const callsBefore = listEventsMock.mock.calls.length;
+    await refresh.trigger('click');
+    await settle();
+    expect(listEventsMock.mock.calls.length).toBeGreaterThan(callsBefore);
+  });
 });

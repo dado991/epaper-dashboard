@@ -380,12 +380,12 @@ onMounted(loadAll);
 
       <!-- Recent events for this dashboard -->
       <div class="events-section">
-        <h2 style="font-size: 1.1rem; margin-bottom: 0.25rem">Recent events</h2>
-        <p class="events-help">Trace events scoped to this dashboard.</p>
         <EventLog
           :events="events"
           :loading="eventsLoading"
           show-refresh
+          title="Recent events"
+          subtitle="Trace events scoped to this dashboard."
           empty-text="No events for this dashboard."
           @refresh="reloadEvents"
         />

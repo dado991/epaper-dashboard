@@ -159,12 +159,12 @@ async function handleGeneratePreview() {
       </div>
 
       <div class="events-section" style="margin-top: 1.5rem">
-        <h2 class="events-title">Recent events</h2>
-        <p class="events-help">Trace events scoped to this widget.</p>
         <EventLog
           :events="events"
           :loading="eventsLoading"
           show-refresh
+          title="Recent events"
+          subtitle="Trace events scoped to this widget."
           empty-text="No events for this widget."
           @refresh="reloadEvents"
         />

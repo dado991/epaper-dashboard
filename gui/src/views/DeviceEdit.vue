@@ -354,12 +354,12 @@ function fallbackCopy(text: string) {
 
       <!-- Recent events for this device -->
       <div class="section">
-        <h2 class="section-title">Recent events</h2>
-        <p class="section-help">Trace events scoped to this device.</p>
         <EventLog
           :events="events"
           :loading="eventsLoading"
           show-refresh
+          title="Recent events"
+          subtitle="Trace events scoped to this device."
           empty-text="No events for this device."
           @refresh="reloadEvents"
         />

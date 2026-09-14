@@ -152,14 +152,26 @@ function applyFilters() {
           />
         </div>
       </div>
+
+      <div class="form-group events-refresh-group">
+        <button
+          type="button"
+          class="btn btn-secondary events-refresh"
+          data-testid="events-refresh"
+          :disabled="loading"
+          aria-label="Refresh"
+          title="Refresh"
+          @click="reload"
+        >
+          <span aria-hidden="true">↻</span>
+        </button>
+      </div>
     </section>
 
     <EventLog
       :events="events"
       :loading="loading"
-      show-refresh
       empty-text="No events match the current filters."
-      @refresh="reload"
     />
   </div>
 </template>
@@ -174,5 +186,18 @@ function applyFilters() {
 
 .filters .form-group {
   margin-bottom: 0;
+}
+
+/* Bottom-align the refresh button with the inputs (not the labels) so it lines
+   up on the same row as the filter controls. */
+.events-refresh-group {
+  display: flex;
+  align-items: flex-end;
+}
+
+.events-refresh {
+  padding: 0.2rem 0.45rem;
+  font-size: 0.9rem;
+  line-height: 1;
 }
 </style>
