@@ -271,9 +271,6 @@ async function handleSaveCredentials() {
         <div v-if="saveError" class="error-msg" data-testid="settings-save-error">
           {{ saveError }}
         </div>
-        <div v-if="saveSuccess" class="success-msg" data-testid="settings-save-success">
-          Settings saved successfully.
-        </div>
 
         <form @submit.prevent="handleSaveSettings">
           <div class="form-group">
@@ -345,6 +342,9 @@ async function handleSaveCredentials() {
             >
               {{ saving ? 'Saving...' : 'Save Changes' }}
             </button>
+            <span v-if="saveSuccess" class="success-msg" data-testid="settings-save-success">
+              Settings saved successfully.
+            </span>
           </div>
         </form>
       </section>
@@ -359,9 +359,6 @@ async function handleSaveCredentials() {
 
       <div v-if="credError" class="error-msg" data-testid="credentials-error">
         {{ credError }}
-      </div>
-      <div v-if="credSuccess" class="success-msg" data-testid="credentials-success">
-        Credentials updated successfully.
       </div>
 
       <form @submit.prevent="handleSaveCredentials">
@@ -403,6 +400,9 @@ async function handleSaveCredentials() {
           <button type="submit" class="btn" :disabled="credSaving" data-testid="credentials-save">
             {{ credSaving ? 'Saving...' : 'Update Credentials' }}
           </button>
+          <span v-if="credSuccess" class="success-msg" data-testid="credentials-success">
+            Credentials updated successfully.
+          </span>
         </div>
       </form>
     </section>
@@ -437,9 +437,14 @@ async function handleSaveCredentials() {
   margin-bottom: 0;
 }
 
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
 .success-msg {
   color: #27ae60;
-  margin-bottom: 0.5rem;
   font-size: 0.9rem;
 }
 </style>

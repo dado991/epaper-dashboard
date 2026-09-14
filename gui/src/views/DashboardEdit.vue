@@ -223,7 +223,6 @@ onMounted(loadAll);
 
     <template v-else>
       <div v-if="error" class="error-msg">{{ error }}</div>
-      <div v-if="saved" class="success-msg" data-testid="dashboard-saved">Properties saved.</div>
 
       <!-- Dashboard properties form -->
       <form @submit.prevent="handleSaveDetails" class="details-form">
@@ -312,6 +311,7 @@ onMounted(loadAll);
             {{ saving ? 'Saving...' : 'Save Properties' }}
           </button>
           <button type="button" class="btn btn-secondary" @click="router.push('/dashboards')">Cancel</button>
+          <span v-if="saved" class="success-msg" data-testid="dashboard-saved">Properties saved.</span>
         </div>
       </form>
 
@@ -400,13 +400,15 @@ onMounted(loadAll);
 }
 
 .success-msg {
+  display: inline-block;
   color: #1a7f37;
   background: #eaf6ec;
   border: 1px solid #b7ddc0;
   border-radius: 4px;
-  padding: 0.5rem 0.75rem;
-  margin-bottom: 0.75rem;
+  padding: 0.4rem 0.75rem;
+  margin-left: 0.5rem;
   font-size: 0.9rem;
+  vertical-align: middle;
 }
 
 .form-row {

@@ -297,7 +297,6 @@ function formatTime(time: string | null): string {
           The fallback dashboard shown when no schedule entry covers the current time.
         </p>
         <div v-if="defaultSaveError" class="error-msg">{{ defaultSaveError }}</div>
-        <div v-if="defaultSaveSuccess" class="success-msg">Default dashboard saved.</div>
         <div v-if="compatibleDashboards.length === 0" class="meta-muted">
           No compatible dashboards found. Create a dashboard with matching resolution, orientation, and color mode.
         </div>
@@ -317,6 +316,7 @@ function formatTime(time: string | null): string {
           >
             {{ savingDefault ? 'Saving...' : 'Save' }}
           </button>
+          <span v-if="defaultSaveSuccess" class="success-msg">Default dashboard saved.</span>
         </div>
       </div>
 
@@ -464,7 +464,6 @@ function formatTime(time: string | null): string {
 
 .success-msg {
   color: #27ae60;
-  margin-bottom: 0.5rem;
   font-size: 0.9rem;
 }
 

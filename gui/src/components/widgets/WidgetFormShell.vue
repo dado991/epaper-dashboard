@@ -102,7 +102,6 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
 <template>
   <form @submit.prevent="handleSubmit">
     <div v-if="error" class="error-msg" data-testid="shell-error">{{ error }}</div>
-    <div v-if="saved" class="success-msg" data-testid="shell-saved">Changes saved.</div>
 
     <div class="form-group">
       <label for="widget-name">Name</label>
@@ -159,6 +158,7 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
         {{ submitting ? 'Saving...' : 'Save Changes' }}
       </button>
       <button type="button" class="btn btn-secondary" @click="router.push('/widgets')">Cancel</button>
+      <span v-if="saved" class="success-msg" data-testid="shell-saved">Changes saved.</span>
     </div>
   </form>
 </template>
@@ -175,12 +175,14 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
   margin: 0.25rem 0 0.5rem;
 }
 .success-msg {
+  display: inline-block;
   color: #1a7f37;
   background: #eaf6ec;
   border: 1px solid #b7ddc0;
   border-radius: 4px;
-  padding: 0.5rem 0.75rem;
-  margin-bottom: 0.75rem;
+  padding: 0.4rem 0.75rem;
+  margin-left: 0.5rem;
   font-size: 0.9rem;
+  vertical-align: middle;
 }
 </style>

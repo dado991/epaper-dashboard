@@ -204,7 +204,6 @@ function fallbackCopy(text: string) {
           <h2 class="section-title">Dashboard</h2>
           <p class="section-help">Select which dashboard to display on this device.</p>
           <div v-if="assignError" class="error-msg">{{ assignError }}</div>
-          <div v-if="assignSuccess" class="success-msg">Dashboard assigned successfully.</div>
           <div v-if="compatibleDashboards.length === 0" class="meta-muted">
             No compatible dashboards found. Create a dashboard with matching resolution, orientation, and color mode.
           </div>
@@ -224,6 +223,7 @@ function fallbackCopy(text: string) {
             >
               Assign
             </button>
+            <span v-if="assignSuccess" class="success-msg">Dashboard assigned successfully.</span>
           </div>
           <!-- Preview of selected dashboard -->
           <div v-if="selectedDashboardId" class="dashboard-preview">
@@ -430,7 +430,6 @@ function fallbackCopy(text: string) {
 
 .success-msg {
   color: #27ae60;
-  margin-bottom: 0.5rem;
   font-size: 0.9rem;
 }
 
