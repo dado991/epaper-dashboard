@@ -336,7 +336,7 @@ import Fastify from 'fastify';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { registerSettingsRoutes } from './routes.js';
-import type { Language, Locale, UnitSystem } from './service.js';
+import type { Language, Locale, Theme, UnitSystem } from './service.js';
 
 /**
  * Seeds the single settings row (id = 1) with the given non-secret values,
