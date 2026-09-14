@@ -128,19 +128,23 @@ describe('immich provider', () => {
       expect(['asset-1', 'asset-2', 'asset-3']).toContain(result.images[0]!.assetId);
     });
 
-    it('throws when no memories are available', async () => {
+    it('returns an empty-message placeholder (no throw) when no memories are available', async () => {
       const mockClient = createMockClient({
         getJson: vi.fn().mockResolvedValue([]),
       });
 
       const provider = createImmichProvider(mockClient);
 
-      await expect(provider.fetch(memoriesConfig, ctx)).rejects.toThrow(
-        'no suitable image found (source: memories)',
-      );
+      // Default fallback is 'none': the empty day is a normal outcome that
+      // renders a localized placeholder rather than failing the fetch.
+      const result = await provider.fetch(memoriesConfig, ctx);
+      expect(result.images).toHaveLength(0);
+      expect(result.emptyMessage).toBe('No memories on this day');
+      // No asset download should be attempted for an empty day.
+      expect(mockClient.getBinary).not.toHaveBeenCalled();
     });
 
-    it('throws when memories have no image assets', async () => {
+    it('returns an empty-message placeholder when memories have no image assets', async () => {
       const mockClient = createMockClient({
         getJson: vi.fn().mockResolvedValue([
           {
@@ -152,9 +156,9 @@ describe('immich provider', () => {
 
       const provider = createImmichProvider(mockClient);
 
-      await expect(provider.fetch(memoriesConfig, ctx)).rejects.toThrow(
-        'no suitable image found',
-      );
+      const result = await provider.fetch(memoriesConfig, ctx);
+      expect(result.images).toHaveLength(0);
+      expect(result.emptyMessage).toBe('No memories on this day');
     });
 
     it('handles download errors gracefully', async () => {
@@ -233,6 +237,179 @@ describe('immich provider', () => {
         'http://immich.local:2283/api/memories?for=2024-09-14',
         { 'x-api-key': 'test-api-key-123' },
       );
+    });
+  });
+
+  describe('memories fallback (empty day)', () => {
+    const baseMemoriesConfig: ImmichConfig = {
+      serverUrl: 'http://immich.local:2283',
+      apiKey: 'test-api-key-123',
+      source: 'memories',
+    };
+
+    // Fixed clock so the primary `for` date and the randomDay fallback date are
+    // deterministic. now = 2025-03-15; random()=0.5 -> 182 days back -> 09-14.
+    const deps = { random: () => 0.5, now: () => new Date('2025-03-15T12:00:00Z') };
+
+    it('none (default): empty images + localized placeholder, no fallback query', async () => {
+      const getJson = vi.fn().mockResolvedValue([]);
+      const postJson = vi.fn().mockResolvedValue({ assets: { items: [] } });
+      const mockClient = createMockClient({ getJson, postJson });
+
+      const provider = createImmichProvider(mockClient, deps);
+      const result = await provider.fetch(
+        { ...baseMemoriesConfig, memoriesFallback: 'none' },
+        ctx,
+      );
+
+      expect(result.images).toHaveLength(0);
+      expect(result.emptyMessage).toBe('No memories on this day');
+      // Only the primary memories query — no favorites/album fallback request.
+      expect(getJson).toHaveBeenCalledTimes(1);
+      expect(postJson).not.toHaveBeenCalled();
+    });
+
+    it('none: placeholder text follows the configured language (it)', async () => {
+      const mockClient = createMockClient({ getJson: vi.fn().mockResolvedValue([]) });
+      const provider = createImmichProvider(mockClient, deps);
+
+      const result = await provider.fetch(
+        { ...baseMemoriesConfig, memoriesFallback: 'none' },
+        { ...ctx, language: 'it', locale: 'it' },
+      );
+
+      expect(result.emptyMessage).toBe('Nessun ricordo per questo giorno');
+    });
+
+    it('randomDay: retries memories for a random past day when today is empty', async () => {
+      // First call (today, 2025-03-15) empty; second call (random day) populated.
+      const getJson = vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          { id: 'memory-r', assets: [{ id: 'asset-random-day', type: 'IMAGE' }] },
+        ]);
+      const mockClient = createMockClient({ getJson });
+
+      const provider = createImmichProvider(mockClient, deps);
+      const result = await provider.fetch(
+        { ...baseMemoriesConfig, memoriesFallback: 'randomDay' },
+        ctx,
+      );
+
+      expect(getJson).toHaveBeenNthCalledWith(
+        1,
+        'http://immich.local:2283/api/memories?for=2025-03-15',
+        { 'x-api-key': 'test-api-key-123' },
+      );
+      expect(getJson).toHaveBeenNthCalledWith(
+        2,
+        'http://immich.local:2283/api/memories?for=2024-09-14',
+        { 'x-api-key': 'test-api-key-123' },
+      );
+      expect(result.images).toHaveLength(1);
+      expect(result.images[0]!.assetId).toBe('asset-random-day');
+      expect(result.emptyMessage).toBeUndefined();
+    });
+
+    it('favorites: draws a favorite photo when today is empty', async () => {
+      const getJson = vi.fn().mockResolvedValue([]); // no memories today
+      const postJson = vi.fn().mockResolvedValue({
+        assets: { items: [{ id: 'fav-asset', type: 'IMAGE' }] },
+      });
+      const mockClient = createMockClient({ getJson, postJson });
+
+      const provider = createImmichProvider(mockClient, deps);
+      const result = await provider.fetch(
+        { ...baseMemoriesConfig, memoriesFallback: 'favorites' },
+        ctx,
+      );
+
+      // The favorites fallback hits the metadata search with isFavorite: true.
+      expect(postJson).toHaveBeenCalledWith(
+        'http://immich.local:2283/api/search/metadata',
+        { 'x-api-key': 'test-api-key-123' },
+        expect.objectContaining({ type: 'IMAGE', isFavorite: true }),
+      );
+      expect(result.images).toHaveLength(1);
+      expect(result.images[0]!.assetId).toBe('fav-asset');
+      expect(result.emptyMessage).toBeUndefined();
+    });
+
+    it('album: draws from memoriesFallbackAlbumId when today is empty', async () => {
+      // First getJson = empty memories; second getJson = the fallback album.
+      const getJson = vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce({
+          id: 'fallback-album',
+          assets: [{ id: 'album-asset', type: 'IMAGE' }],
+        });
+      const mockClient = createMockClient({ getJson });
+
+      const provider = createImmichProvider(mockClient, deps);
+      const result = await provider.fetch(
+        {
+          ...baseMemoriesConfig,
+          memoriesFallback: 'album',
+          memoriesFallbackAlbumId: 'fallback-album',
+        },
+        ctx,
+      );
+
+      expect(getJson).toHaveBeenNthCalledWith(
+        2,
+        'http://immich.local:2283/api/albums/fallback-album',
+        { 'x-api-key': 'test-api-key-123' },
+      );
+      expect(result.images).toHaveLength(1);
+      expect(result.images[0]!.assetId).toBe('album-asset');
+      expect(result.emptyMessage).toBeUndefined();
+    });
+
+    it('album: falls back to placeholder when no fallback album is configured', async () => {
+      const getJson = vi.fn().mockResolvedValue([]);
+      const mockClient = createMockClient({ getJson });
+
+      const provider = createImmichProvider(mockClient, deps);
+      const result = await provider.fetch(
+        { ...baseMemoriesConfig, memoriesFallback: 'album' },
+        ctx,
+      );
+
+      // No album id -> nothing to draw from -> placeholder, and no album query.
+      expect(getJson).toHaveBeenCalledTimes(1);
+      expect(result.images).toHaveLength(0);
+      expect(result.emptyMessage).toBe('No memories on this day');
+    });
+
+    it('degrades to placeholder when the fallback source is also empty', async () => {
+      const getJson = vi.fn().mockResolvedValue([]); // memories empty
+      const postJson = vi.fn().mockResolvedValue({ assets: { items: [] } }); // favorites empty
+      const mockClient = createMockClient({ getJson, postJson });
+
+      const provider = createImmichProvider(mockClient, deps);
+      const result = await provider.fetch(
+        { ...baseMemoriesConfig, memoriesFallback: 'favorites' },
+        ctx,
+      );
+
+      expect(result.images).toHaveLength(0);
+      expect(result.emptyMessage).toBe('No memories on this day');
+    });
+
+    it('render shows the localized placeholder text when images are empty', async () => {
+      const mockClient = createMockClient({ getJson: vi.fn().mockResolvedValue([]) });
+      const provider = createImmichProvider(mockClient, deps);
+
+      const data = await provider.fetch(
+        { ...baseMemoriesConfig, memoriesFallback: 'none' },
+        ctx,
+      );
+      const html = provider.render(data, baseMemoriesConfig);
+
+      expect(html).toContain('No memories on this day');
+      expect(html).not.toContain('<img');
     });
   });
 

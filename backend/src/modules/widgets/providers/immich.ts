@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
 import dayjs from './dayjsSetup.js';
 import { typographyToCss, type TypographyConfig } from './typography.js';
+import { strings, type Language } from './i18n.js';
 
 // ---------------------------------------------------------------------------
 // Config & Data shapes
@@ -16,6 +17,16 @@ export type ImmichSource = 'memories' | 'favorites' | 'album';
  * - `randomDay`: a single randomly chosen past calendar day.
  */
 export type MemoriesMode = 'thisDay' | 'randomDay';
+/**
+ * What the `memories` source does when the selected day has no memories:
+ * - `none` (default): render a localized "no memories" placeholder instead of
+ *   any photo (and never throw for the empty-day case).
+ * - `randomDay`: retry memories for a random past calendar day.
+ * - `favorites`: pull a random favorited photo (same as the `favorites` source).
+ * - `album`: pull a random photo from `memoriesFallbackAlbumId` (same as the
+ *   `album` source).
+ */
+export type MemoriesFallback = 'none' | 'randomDay' | 'favorites' | 'album';
 export type GridLayout = 'single' | 'two_vertical' | 'two_horizontal' | 'grid_2x2';
 export type FitMode = 'cover' | 'contain' | 'fill';
 
@@ -47,6 +58,18 @@ export interface ImmichConfig {
    * meaningful when `source === 'memories'`.
    */
   memoriesMode?: MemoriesMode;
+  /**
+   * What to do when the `memories` source finds no memories for the selected
+   * day. Default `none` (render a localized placeholder). Only meaningful when
+   * `source === 'memories'`.
+   */
+  memoriesFallback?: MemoriesFallback;
+  /**
+   * Album to draw from when `memoriesFallback === 'album'`. Kept separate from
+   * the primary `albumId` (which is the album *source* selection) so a memories
+   * widget can point its fallback at a different album.
+   */
+  memoriesFallbackAlbumId?: string;
   /** Required when source === 'album'. */
   albumId?: string;
 
@@ -109,6 +132,14 @@ export interface ImmichData {
   overlayBackgroundOpacity: number;
   /** Resolved overlay content toggles (defaults: date+location on). */
   overlayContent: Required<OverlayContentToggles>;
+
+  /**
+   * Localized placeholder text to render when `images` is empty. Set only for
+   * the `memories` source with `memoriesFallback === 'none'` when the selected
+   * day (and, defensively, any fallback) yielded no photos. When present,
+   * `render` shows this text centered in the widget box instead of an image.
+   */
+  emptyMessage?: string;
 }
 
 /**
@@ -415,6 +446,20 @@ async function selectFromMemories(
 ): Promise<ImmichAssetRef[]> {
   const mode: MemoriesMode = config.memoriesMode ?? 'thisDay';
   const forDate = resolveMemoriesForDate(mode, now, timezone, random);
+  return fetchMemoriesForDate(connection, client, forDate);
+}
+
+/**
+ * Issues `GET /api/memories?for=<date>` for a specific calendar day and
+ * flattens `assets[]` across all returned memories (Req 2.2). Returns an empty
+ * array when the day has no memories. Shared by the primary memories selection
+ * and the `randomDay` fallback so both hit the endpoint the same way.
+ */
+async function fetchMemoriesForDate(
+  connection: ImmichConnection,
+  client: ImmichHttpClient,
+  forDate: string,
+): Promise<ImmichAssetRef[]> {
   const url = `${connection.baseUrl}/api/memories?for=${forDate}`;
   const headers = { 'x-api-key': connection.apiKey };
 
@@ -542,6 +587,74 @@ async function selectFromFavorites(
 }
 
 /**
+ * Applies the shared candidate filters to a raw asset list: the image-only
+ * filter (Req 2.6) and, when `config.photosOnly` is enabled, the
+ * camera-provenance Photos_Only_Filter (Req 6.2–6.4). Returns the (possibly
+ * empty) filtered pool without throwing — the empty-set decision is made by
+ * the caller so the memories fallback can branch on an empty result.
+ */
+function filterCandidates(raw: ImmichAssetRef[], config: ImmichConfig): ImmichAssetRef[] {
+  const images = raw.filter(isImageAsset);
+  return config.photosOnly ? images.filter(isLikelyPhoto) : images;
+}
+
+/**
+ * Resolves the candidate pool for the `memories` source, honoring the
+ * configured Memories_Fallback when the selected day has no (filtered) photos.
+ *
+ * The primary attempt uses the normal memories selection (`selectFromMemories`,
+ * scoped by `memoriesMode`). When that yields an empty filtered pool, the
+ * fallback (`memoriesFallback`, default `none`) decides what happens next:
+ * - `none`: return an empty pool. The caller renders a localized placeholder
+ *   rather than throwing, so the empty day is a normal, non-error outcome.
+ * - `randomDay`: retry memories for a single random past calendar day.
+ * - `favorites`: draw from the user's favorites (same path as the favorites
+ *   source).
+ * - `album`: draw from `memoriesFallbackAlbumId` (same path as the album
+ *   source), when configured.
+ *
+ * A fallback that also comes up empty degrades to an empty pool (placeholder)
+ * rather than throwing, so a memories widget never freezes on a hard error for
+ * an ordinary "nothing to show" situation.
+ */
+async function selectMemoriesWithFallback(
+  connection: ImmichConnection,
+  config: ImmichConfig,
+  client: ImmichHttpClient,
+  deps: { now: Date; timezone: string; random: () => number },
+): Promise<ImmichAssetRef[]> {
+  const primary = filterCandidates(
+    await selectFromMemories(connection, config, client, deps.now, deps.timezone, deps.random),
+    config,
+  );
+  if (primary.length > 0) {
+    return primary;
+  }
+
+  const fallback: MemoriesFallback = config.memoriesFallback ?? 'none';
+  switch (fallback) {
+    case 'randomDay': {
+      const forDate = resolveMemoriesForDate('randomDay', deps.now, deps.timezone, deps.random);
+      return filterCandidates(await fetchMemoriesForDate(connection, client, forDate), config);
+    }
+    case 'favorites':
+      return filterCandidates(await selectFromFavorites(connection, config, client), config);
+    case 'album': {
+      if (!config.memoriesFallbackAlbumId) {
+        // No fallback album configured — nothing to draw from; render the
+        // placeholder rather than throwing.
+        return [];
+      }
+      const albumConfig: ImmichConfig = { ...config, albumId: config.memoriesFallbackAlbumId };
+      return filterCandidates(await selectFromAlbum(connection, albumConfig, client), config);
+    }
+    case 'none':
+    default:
+      return [];
+  }
+}
+
+/**
  * Selects candidate assets for the configured Image_Source and normalizes them
  * to image-only `ImmichAssetRef[]` (Req 2.1, 2.6). The per-source helpers only
  * gather raw assets; this dispatch applies the image-only filter and the
@@ -560,19 +673,18 @@ export async function selectCandidates(
     random: Math.random,
   },
 ): Promise<ImmichAssetRef[]> {
+  // The memories source resolves its own candidate pool (including the
+  // Memories_Fallback and filtering) so an empty day can degrade to a
+  // placeholder instead of the hard "no suitable image found" error. It may
+  // legitimately return an empty pool (fallback `none`); fetch() turns that
+  // into a localized placeholder rather than throwing.
+  if (config.source === 'memories') {
+    return selectMemoriesWithFallback(connection, config, client, memoriesDeps);
+  }
+
   let raw: ImmichAssetRef[];
 
   switch (config.source) {
-    case 'memories':
-      raw = await selectFromMemories(
-        connection,
-        config,
-        client,
-        memoriesDeps.now,
-        memoriesDeps.timezone,
-        memoriesDeps.random,
-      );
-      break;
     case 'album':
       raw = await selectFromAlbum(connection, config, client);
       break;
@@ -583,16 +695,9 @@ export async function selectCandidates(
       throw new Error(`Immich provider: unknown source "${config.source}"`);
   }
 
-  // Image-only filter, applied centrally so all sources benefit (Req 2.6).
-  const images = raw.filter(isImageAsset);
-
-  // Photos_Only_Filter (Req 6.2, 6.3, 6.4): when enabled, drop non-camera
-  // assets (e.g. screenshots) from the candidate pool. Applied after the
-  // image-only filter and before the empty-check so an emptied pool falls
-  // through to the existing "no suitable image found" error (Req 6.5). When
-  // disabled or unset, all image-type candidates are considered as before
-  // (Req 6.3, 6.4 default off).
-  const photos = config.photosOnly ? images.filter(isLikelyPhoto) : images;
+  // Image-only + optional Photos_Only filtering, shared across sources (Req
+  // 2.6, 6.2–6.4).
+  const photos = filterCandidates(raw, config);
 
   if (photos.length === 0) {
     throw new Error(
@@ -883,6 +988,33 @@ async function backfillExif(
 // ---------------------------------------------------------------------------
 
 /**
+ * Builds the resolved, image-independent fields of `ImmichData` from config and
+ * the ProviderContext (layout/fit/overlay defaults, locale, overlay styling and
+ * content toggles). Both the normal path and the empty-placeholder path spread
+ * this so the two returns stay in sync; callers add `images` (and, for the
+ * placeholder, `emptyMessage`).
+ */
+function buildBaseData(
+  config: ImmichConfig,
+  ctx: ProviderContext,
+): Omit<ImmichData, 'images'> {
+  return {
+    layout: config.layout ?? 'single',
+    fitMode: config.fitMode ?? 'cover',
+    objectPosition: config.objectPosition ?? 'center',
+    showOverlay: config.showOverlay ?? false,
+    locale: ctx.locale ?? 'en',
+    overlayTypography: config.overlayTypography,
+    overlayBackgroundColor: config.overlayBackgroundColor ?? '#000000',
+    overlayBackgroundOpacity: config.overlayBackgroundOpacity ?? 0.6,
+    overlayContent: {
+      date: config.overlayContent?.date ?? true,
+      location: config.overlayContent?.location ?? true,
+    },
+  };
+}
+
+/**
  * Creates the Immich provider with a given HTTP client.
  * Separated for testability — tests inject a mock client.
  */
@@ -911,6 +1043,20 @@ export function createImmichProvider(
         timezone: _ctx.timezone ?? 'UTC',
         random,
       });
+
+      // Empty candidate pool: only the memories source reaches here (other
+      // sources throw "no suitable image found" inside selectCandidates). It
+      // means the selected day had no memories and the Memories_Fallback did
+      // not (or chose not to) supply photos. Instead of failing the fetch —
+      // which would freeze the widget on stale data — return an image-less
+      // ImmichData carrying a localized placeholder that render() displays.
+      if (candidates.length === 0) {
+        return {
+          ...buildBaseData(config, _ctx),
+          images: [],
+          emptyMessage: strings(_ctx.language as Language | undefined).immichNoMemories,
+        };
+      }
 
       // Resolve the layout once and derive the slot count from it, so both the
       // number of selected images and the returned data.layout agree (Req 4.2).
@@ -972,23 +1118,20 @@ export function createImmichProvider(
       }));
 
       return {
+        ...buildBaseData(config, _ctx),
         images,
-        layout,
-        fitMode: config.fitMode ?? 'cover',
-        objectPosition: config.objectPosition ?? 'center',
-        showOverlay,
-        locale: _ctx.locale ?? 'en',
-        overlayTypography: config.overlayTypography,
-        overlayBackgroundColor: config.overlayBackgroundColor ?? '#000000',
-        overlayBackgroundOpacity: config.overlayBackgroundOpacity ?? 0.6,
-        overlayContent: {
-          date: config.overlayContent?.date ?? true,
-          location: config.overlayContent?.location ?? true,
-        },
       };
     },
 
     render(data: ImmichData, _config: ImmichConfig): HtmlFragment {
+      // Empty-day placeholder: the memories source with the `none` fallback
+      // returns no images and a localized `emptyMessage`. Render a centered
+      // text placeholder in the widget box instead of an (absent) image so the
+      // display shows a friendly note rather than a blank region.
+      if (data.images.length === 0 && data.emptyMessage) {
+        return renderEmptyPlaceholder(data.emptyMessage);
+      }
+
       // Pure, deterministic arrangement of the already-selected images
       // (Property 3). fetch() picked exactly SLOT_COUNT[layout] images; render
       // lays them out in the layout-specific grid (Req 4.5, 5.3–5.5).
@@ -1026,6 +1169,21 @@ export function createImmichProvider(
  * Default Immich provider instance using the real HTTP client.
  */
 export const immichProvider = createImmichProvider();
+
+/**
+ * Renders the empty-day placeholder: the localized "no memories" message
+ * centered in the full widget box. Used when the memories source (fallback
+ * `none`) finds no photos for the day. The text is HTML-escaped.
+ */
+function renderEmptyPlaceholder(message: string): HtmlFragment {
+  const containerStyle =
+    'width:100%;height:100%;display:flex;align-items:center;justify-content:center;' +
+    'text-align:center;padding:8px;box-sizing:border-box';
+  const textStyle = 'font-size:18px;color:#000;opacity:0.7';
+  return `<div style="${escapeAttr(containerStyle)}"><span style="${escapeAttr(
+    textStyle,
+  )}">${escapeHtml(message)}</span></div>`;
+}
 
 /**
  * Returns the container CSS for a Grid_Layout. `single` is one full-box image

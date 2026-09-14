@@ -11,6 +11,7 @@ import TypographyControls, {
 
 type ImmichSource = 'memories' | 'favorites' | 'album';
 type MemoriesMode = 'thisDay' | 'randomDay';
+type MemoriesFallback = 'none' | 'randomDay' | 'favorites' | 'album';
 type GridLayout = 'single' | 'two_vertical' | 'two_horizontal' | 'grid_2x2';
 type FitMode = 'cover' | 'contain' | 'fill';
 type SelectionOrder = 'random' | 'newest' | 'oldest';
@@ -27,6 +28,14 @@ const immichSource = ref<ImmichSource>(
 );
 const immichMemoriesMode = ref<MemoriesMode>(
   (props.initialConfig.memoriesMode as MemoriesMode) || 'thisDay',
+);
+// What the memories source does when a day has no memories. Default 'none'
+// (render a localized placeholder). 'album' also needs a fallback album id.
+const immichMemoriesFallback = ref<MemoriesFallback>(
+  (props.initialConfig.memoriesFallback as MemoriesFallback) || 'none',
+);
+const immichMemoriesFallbackAlbumId = ref(
+  (props.initialConfig.memoriesFallbackAlbumId as string) || '',
 );
 const immichAlbumId = ref((props.initialConfig.albumId as string) || '');
 
@@ -213,6 +222,12 @@ function buildConfig(): Record<string, unknown> {
   // memories source; other sources ignore it.
   if (immichSource.value === 'memories') {
     cfg.memoriesMode = immichMemoriesMode.value;
+    // Fallback for days with no memories. The album id is only relevant when
+    // the fallback draws from an album.
+    cfg.memoriesFallback = immichMemoriesFallback.value;
+    if (immichMemoriesFallback.value === 'album' && immichMemoriesFallbackAlbumId.value) {
+      cfg.memoriesFallbackAlbumId = immichMemoriesFallbackAlbumId.value;
+    }
   }
   // Only pass the date range through for sources that support it; the memories
   // source ignores it (Req 3.4, 3.5).
@@ -306,6 +321,70 @@ defineExpose({ buildConfig });
         "This day" shows memories from today's date in past years. "Random day"
         picks memories from a random past day.
       </p>
+    </div>
+
+    <div v-if="immichSource === 'memories'" class="form-group">
+      <label for="cfg-immich-memories-fallback">When no memories for the day</label>
+      <select
+        id="cfg-immich-memories-fallback"
+        v-model="immichMemoriesFallback"
+        data-testid="widget-cfg-immich-memories-fallback"
+      >
+        <option value="none">Show "No memories" message</option>
+        <option value="randomDay">Show memories from a random past day</option>
+        <option value="favorites">Show a random favorite photo</option>
+        <option value="album">Show a random photo from an album</option>
+      </select>
+      <p class="help-text">
+        Chooses what to display when the selected day has no memories. "No
+        memories" shows a localized placeholder in your dashboard language.
+      </p>
+
+      <div v-if="immichMemoriesFallback === 'album'" class="album-manual">
+        <label for="cfg-immich-memories-fallback-album">Fallback album</label>
+        <button
+          type="button"
+          class="btn btn-secondary"
+          :disabled="albumsLoading || !canLoadAlbums"
+          data-testid="widget-immich-fallback-load-albums-btn"
+          @click="loadAlbums"
+        >
+          {{
+            albumsLoading
+              ? 'Loading...'
+              : albums.length
+                ? 'Refresh albums'
+                : 'Load albums'
+          }}
+        </button>
+        <span v-if="!canLoadAlbums" class="help-text album-load-hint">
+          Fill in the server URL and API key to load albums.
+        </span>
+
+        <select
+          v-if="albums.length"
+          id="cfg-immich-memories-fallback-album-select"
+          v-model="immichMemoriesFallbackAlbumId"
+          class="album-select"
+          data-testid="widget-cfg-immich-memories-fallback-album-select"
+        >
+          <option value="">Select an album…</option>
+          <option v-for="album in albums" :key="album.id" :value="album.id">
+            {{ album.albumName }} ({{ album.assetCount }})
+          </option>
+        </select>
+
+        <input
+          id="cfg-immich-memories-fallback-album"
+          v-model="immichMemoriesFallbackAlbumId"
+          type="text"
+          placeholder="Album ID"
+          data-testid="widget-cfg-immich-memories-fallback-album"
+        />
+        <p class="help-text">
+          Load albums to pick by name, or enter an album ID directly.
+        </p>
+      </div>
     </div>
 
     <div v-if="immichSource === 'album'" class="form-group">

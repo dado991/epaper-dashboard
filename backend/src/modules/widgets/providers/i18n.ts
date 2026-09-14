@@ -17,6 +17,7 @@ export interface Strings {
   countdownEventPassed: string;
   calendarAllDay: string;
   calendarNoEvents: string;
+  immichNoMemories: string;
 }
 
 const STRINGS: Record<Language, Strings> = {
@@ -27,6 +28,7 @@ const STRINGS: Record<Language, Strings> = {
     countdownEventPassed: 'Event passed',
     calendarAllDay: 'All day',
     calendarNoEvents: 'No upcoming events',
+    immichNoMemories: 'No memories on this day',
   },
   it: {
     weatherFeelsLike: 'Percepita',
@@ -35,6 +37,7 @@ const STRINGS: Record<Language, Strings> = {
     countdownEventPassed: 'Evento passato',
     calendarAllDay: 'Tutto il giorno',
     calendarNoEvents: 'Nessun evento in programma',
+    immichNoMemories: 'Nessun ricordo per questo giorno',
   },
 };
 
