@@ -49,6 +49,17 @@ substitutions:
   # recovers quickly without waiting a full interval).
   retry_sleep_minutes: "15"
 
+  # OTA grace window: before entering scheduled sleep, stay awake this long to
+  # give a queued OTA push a chance to connect and start. The device is only
+  # reachable while awake, so without this window the device almost always
+  # sleeps before an OTA handshake can begin. Kept short so the battery cost
+  # per wake is negligible; once an OTA actually starts, deep_sleep.prevent
+  # (wired to ota.on_begin) holds the device awake for the whole transfer
+  # regardless of this value. OTA is non-urgent and simply rides the normal
+  # wake schedule — press KEY0 (or wait for a timer wake), push the firmware,
+  # and it installs during that wake's grace window.
+  ota_grace_seconds: "8s"
+
 esphome:
   name: ${device_name}
   friendly_name: ${friendly_name}
@@ -171,6 +182,13 @@ globals:
     type: bool
     restore_value: no
     initial_value: "false"
+  # True from the moment an OTA update begins until it ends/errors. While set,
+  # the device must not enter deep sleep (deep_sleep.prevent handles the actual
+  # hold; this flag lets the sleep path detect and wait out an in-flight OTA).
+  - id: ota_in_progress
+    type: bool
+    restore_value: no
+    initial_value: "false"
   # "Last refresh" time, captured from the RTC when the download completed.
   - id: last_refresh_valid
     type: bool
@@ -277,6 +295,21 @@ image:
         - lambda: 'id(last_download_failed) = true;'
         - component.update: epaper_display
         - lambda: 'id(refresh_done) = true;'
+        # Wi-Fi is up here, so an OTA push could still be queued even though the
+        # image fetch failed. Give it the same grace window before sleeping.
+        - logger.log: "Grace window: waiting briefly for a possible OTA push..."
+        - wait_until:
+            condition:
+              lambda: 'return id(ota_in_progress);'
+            timeout: ${ota_grace_seconds}
+        - if:
+            condition:
+              lambda: 'return id(ota_in_progress);'
+            then:
+              - logger.log: "OTA in progress — deferring sleep until it finishes."
+              - wait_until:
+                  condition:
+                    lambda: 'return !id(ota_in_progress);'
         # Short retry sleep so a transient backend outage recovers quickly.
         - deep_sleep.enter:
             id: deep_sleep_1
@@ -418,10 +451,47 @@ api:
     key: !secret reterminal_e1001__encryption_key
 
 # OTA firmware updates.
+#
+# Deep sleep vs OTA: this device spends almost all its time asleep and only
+# wakes briefly to refresh the display, so a naive build sleeps before an OTA
+# upload can finish (or even start). Two things keep OTA working without
+# touching the wake schedule:
+#   1. on_begin fires the moment an upload starts and calls deep_sleep.prevent,
+#      so an in-flight transfer is never interrupted by a scheduled sleep. The
+#      device reboots into the new firmware on on_end.
+#   2. A short grace window in enter_scheduled_sleep (ota_grace_seconds) keeps
+#      the device awake and reachable just long enough for a queued push to
+#      connect. If nothing connects, it sleeps as usual.
+# OTA is treated as non-urgent: push the firmware and it installs on the next
+# (or a manual KEY0) wake, during that wake's grace window.
 ota:
   - platform: esphome
     id: ota_esphome_1
     password: !secret reterminal_e1001__ota_password
+    on_begin:
+      then:
+        - logger.log: "OTA update started — preventing deep sleep until it completes."
+        - lambda: 'id(ota_in_progress) = true;'
+        - deep_sleep.prevent: deep_sleep_1
+    on_progress:
+      then:
+        - logger.log:
+            format: "OTA progress %0.1f%%"
+            args: ["x"]
+    on_end:
+      then:
+        - logger.log: "OTA update complete — device will reboot into new firmware."
+        - lambda: 'id(ota_in_progress) = false;'
+    on_error:
+      then:
+        - logger.log:
+            format: "OTA update failed (error %d) — allowing scheduled sleep."
+            args: ["x"]
+        - lambda: 'id(ota_in_progress) = false;'
+        # Re-allow sleep and drop back onto the normal schedule; the update can
+        # be retried on a later wake.
+        - deep_sleep.allow: deep_sleep_1
+        - script.execute: enter_scheduled_sleep
 
 # Wi-Fi.
 wifi:
@@ -565,6 +635,27 @@ script:
   - id: enter_scheduled_sleep
     mode: single
     then:
+      # OTA grace window: give a queued OTA push a brief chance to connect and
+      # start before we sleep. The device is only reachable while awake, so
+      # without this the device almost always sleeps before an upload can begin.
+      # We wait up to ota_grace_seconds for an OTA to start; if one does,
+      # on_begin has already called deep_sleep.prevent, and we then wait out the
+      # whole transfer (a successful OTA reboots the device, so this wait simply
+      # ends when the update does). If no OTA starts within the window, we fall
+      # through and sleep as normal.
+      - logger.log: "Grace window: waiting briefly for a possible OTA push..."
+      - wait_until:
+          condition:
+            lambda: 'return id(ota_in_progress);'
+          timeout: ${ota_grace_seconds}
+      - if:
+          condition:
+            lambda: 'return id(ota_in_progress);'
+          then:
+            - logger.log: "OTA in progress — deferring sleep until it finishes."
+            - wait_until:
+                condition:
+                  lambda: 'return !id(ota_in_progress);'
       # One-time RTC recovery: if the RTC is still invalid (first boot, or the
       # CR1220 backup cell died), give Home Assistant a bounded window to sync
       # time over the API before we sleep. HA is the only reachable time source
