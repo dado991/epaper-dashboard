@@ -69,46 +69,48 @@ onMounted(fetchData);
     <div v-if="error" class="error-msg">{{ error }}</div>
     <div v-if="loading">Loading devices...</div>
 
-    <table v-else-if="devices.length > 0" data-testid="device-table">
-      <thead>
-        <tr>
-          <th>Name</th>
-          <th>Dashboard</th>
-          <th>Resolution</th>
-          <th>Orientation</th>
-          <th>Color Mode</th>
-          <th>Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="device in devices" :key="device.id" :data-testid="`device-row-${device.id}`">
-          <td>{{ device.name }}</td>
-          <td>
-            <span v-if="dashboardName(device)">{{ dashboardName(device) }}</span>
-            <span v-else class="meta-muted">None</span>
-          </td>
-          <td>{{ device.resolutionWidth }}x{{ device.resolutionHeight }}</td>
-          <td>{{ device.orientation }}</td>
-          <td>{{ device.colorMode }}</td>
-          <td class="actions">
-            <button
-              class="btn btn-secondary"
-              @click="router.push(`/devices/${device.id}/edit`)"
-              data-testid="edit-device-btn"
-            >
-              Edit
-            </button>
-            <button
-              class="btn btn-danger"
-              @click="handleDelete(device)"
-              data-testid="delete-device-btn"
-            >
-              Delete
-            </button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <div v-else-if="devices.length > 0" class="table-wrap">
+      <table data-testid="device-table">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Dashboard</th>
+            <th>Resolution</th>
+            <th>Orientation</th>
+            <th>Color Mode</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="device in devices" :key="device.id" :data-testid="`device-row-${device.id}`">
+            <td>{{ device.name }}</td>
+            <td>
+              <span v-if="dashboardName(device)">{{ dashboardName(device) }}</span>
+              <span v-else class="meta-muted">None</span>
+            </td>
+            <td>{{ device.resolutionWidth }}x{{ device.resolutionHeight }}</td>
+            <td>{{ device.orientation }}</td>
+            <td>{{ device.colorMode }}</td>
+            <td class="actions">
+              <button
+                class="btn btn-secondary"
+                @click="router.push(`/devices/${device.id}/edit`)"
+                data-testid="edit-device-btn"
+              >
+                Edit
+              </button>
+              <button
+                class="btn btn-danger"
+                @click="handleDelete(device)"
+                data-testid="delete-device-btn"
+              >
+                Delete
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
 
     <p v-else style="color: #666; margin-top: 1rem">
       No devices yet. Create one to get started.

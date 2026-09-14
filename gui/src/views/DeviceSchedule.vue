@@ -342,39 +342,41 @@ function formatTime(time: string | null): string {
       <!-- Schedule entries table -->
       <div class="section">
         <h2 class="section-title">Schedule Entries</h2>
-        <table v-if="schedules.length > 0" data-testid="schedule-table">
-          <thead>
-            <tr>
-              <th>Start Time</th>
-              <th>End Time</th>
-              <th>Dashboard</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="entry in schedules" :key="entry.id" :data-testid="`schedule-row-${entry.id}`">
-              <td>{{ formatTime(entry.startTime) }}</td>
-              <td>{{ formatTime(entry.endTime) }}</td>
-              <td>{{ dashboardName(entry.dashboardId) }}</td>
-              <td class="actions">
-                <button
-                  class="btn btn-secondary btn-sm"
-                  @click="handleTableEdit(entry)"
-                  data-testid="edit-schedule-btn"
-                >
-                  Edit
-                </button>
-                <button
-                  class="btn btn-danger btn-sm"
-                  @click="handleDeleteSchedule(entry)"
-                  data-testid="delete-schedule-btn"
-                >
-                  Delete
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <div v-if="schedules.length > 0" class="table-wrap">
+          <table data-testid="schedule-table">
+            <thead>
+              <tr>
+                <th>Start Time</th>
+                <th>End Time</th>
+                <th>Dashboard</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="entry in schedules" :key="entry.id" :data-testid="`schedule-row-${entry.id}`">
+                <td>{{ formatTime(entry.startTime) }}</td>
+                <td>{{ formatTime(entry.endTime) }}</td>
+                <td>{{ dashboardName(entry.dashboardId) }}</td>
+                <td class="actions">
+                  <button
+                    class="btn btn-secondary btn-sm"
+                    @click="handleTableEdit(entry)"
+                    data-testid="edit-schedule-btn"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    class="btn btn-danger btn-sm"
+                    @click="handleDeleteSchedule(entry)"
+                    data-testid="delete-schedule-btn"
+                  >
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
         <p v-else class="meta-muted">
           No schedule entries yet. Click on the timeline above to add time-based dashboard assignments.
         </p>

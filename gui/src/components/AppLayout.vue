@@ -148,6 +148,7 @@ onUnmounted(() => {
 .app-layout {
   display: flex;
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 /* --- Sidebar --- */
@@ -158,6 +159,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   position: fixed;
   top: 0;
   left: 0;
@@ -316,7 +318,11 @@ onUnmounted(() => {
   flex: 1;
   overflow-y: auto;
   height: 100vh;
+  height: 100dvh;
   padding-top: 56px;
+  /* Avoid content hiding under the iOS home-indicator / notch. */
+  padding-bottom: env(safe-area-inset-bottom);
+  min-width: 0;
 }
 
 /* --- Desktop (≥768px) --- */

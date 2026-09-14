@@ -203,7 +203,16 @@ async function handleSubmit() {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 100vh;
+  /*
+   * The page itself must own the scroll: `body` has `overflow: hidden`, so this
+   * container is the only scrollable ancestor. Use `height` (not `min-height`)
+   * with `overflow-y: auto` so it scrolls when the form is taller than the
+   * viewport instead of growing off-screen and hiding the submit button.
+   * `100dvh` tracks the *visible* viewport, accounting for mobile browser
+   * chrome (address/toolbar), with a `100vh` fallback for older browsers.
+   */
+  height: 100vh;
+  height: 100dvh;
   padding: 1rem;
   background: #fafafa;
   overflow-y: auto;

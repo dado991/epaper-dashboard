@@ -87,6 +87,26 @@ body {
   padding: 2rem 1rem;
 }
 
+@media (max-width: 640px) {
+  .container {
+    padding: 1rem 0.75rem;
+  }
+}
+
+/*
+ * Wrap wide tables in `.table-wrap` so they scroll horizontally on narrow
+ * screens instead of overflowing the viewport and pushing the layout sideways.
+ */
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.table-wrap table {
+  min-width: 480px;
+}
+
 h1 {
   margin-bottom: 1.5rem;
   font-size: 1.5rem;

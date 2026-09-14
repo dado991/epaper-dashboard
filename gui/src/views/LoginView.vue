@@ -86,9 +86,24 @@ async function handleSubmit() {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 100vh;
+  /*
+   * Own the scroll here: `body` has `overflow: hidden`, so this is the only
+   * scrollable ancestor. `height` + `overflow-y: auto` lets the form scroll on
+   * short viewports instead of overflowing off-screen. `100dvh` accounts for
+   * mobile browser chrome, with a `100vh` fallback.
+   */
+  height: 100vh;
+  height: 100dvh;
   padding: 1rem;
   background: #fafafa;
+  overflow-y: auto;
+}
+
+/* On short viewports, top-align so a tall card stays fully reachable. */
+@media (max-height: 640px) {
+  .login-page {
+    align-items: flex-start;
+  }
 }
 
 .login-card {
