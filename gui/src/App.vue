@@ -26,7 +26,10 @@ onMounted(async () => {
     try {
       await getMe();
       // Authenticated - if on setup or login, redirect to device list
-      if (router.currentRoute.value.path === '/setup' || router.currentRoute.value.path === '/login') {
+      if (
+        router.currentRoute.value.path === '/setup' ||
+        router.currentRoute.value.path === '/login'
+      ) {
         await router.replace('/');
       }
     } catch (err) {
@@ -62,7 +65,10 @@ onMounted(async () => {
 }
 
 body {
-  font-family: system-ui, -apple-system, sans-serif;
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
   background: #fafafa;
   color: #1a1a1a;
   overflow: hidden;

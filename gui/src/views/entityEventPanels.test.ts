@@ -124,7 +124,10 @@ const mockedListEvents = vi.mocked(listEvents);
 // Stub the heavy WidgetFormShell child so WidgetEdit mounts without pulling in
 // its full form machinery; EventLog is intentionally NOT stubbed.
 const widgetStubs = {
-  WidgetFormShell: { template: '<div><slot :set-type-form-ref="() => {}" :on-update-show-refresh-interval="() => {}" /></div>' },
+  WidgetFormShell: {
+    template:
+      '<div><slot :set-type-form-ref="() => {}" :on-update-show-refresh-interval="() => {}" /></div>',
+  },
 };
 
 beforeEach(() => {

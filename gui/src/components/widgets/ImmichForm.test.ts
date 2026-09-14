@@ -22,11 +22,7 @@ function mountForm(initialConfig: Record<string, unknown> = {}) {
   });
 }
 
-async function setValue(
-  wrapper: VueWrapper,
-  testId: string,
-  value: string | boolean,
-) {
+async function setValue(wrapper: VueWrapper, testId: string, value: string | boolean) {
   const el = wrapper.get(`[data-testid="${testId}"]`);
   await el.setValue(value);
 }
@@ -95,9 +91,7 @@ describe('ImmichForm', () => {
       const wrapper = mountForm({});
 
       // memories -> no albumId
-      expect((wrapper.vm as unknown as ImmichFormVm).buildConfig()).not.toHaveProperty(
-        'albumId',
-      );
+      expect((wrapper.vm as unknown as ImmichFormVm).buildConfig()).not.toHaveProperty('albumId');
 
       await setValue(wrapper, 'widget-cfg-immich-source', 'album');
       await setValue(wrapper, 'widget-cfg-immich-album', 'album-123');
@@ -242,8 +236,7 @@ describe('ImmichForm', () => {
     it('disables the overlay toggle when layout is not single (Req 6.3)', async () => {
       const wrapper = mountForm({});
       const overlay = () =>
-        wrapper.get('[data-testid="widget-cfg-immich-overlay"]')
-          .element as HTMLInputElement;
+        wrapper.get('[data-testid="widget-cfg-immich-overlay"]').element as HTMLInputElement;
 
       // single (default): enabled
       expect(overlay().disabled).toBe(false);
@@ -281,15 +274,11 @@ describe('ImmichForm', () => {
       // valid ordered range
       await setValue(wrapper, 'widget-cfg-immich-date-from', '2023-01-01');
       await setValue(wrapper, 'widget-cfg-immich-date-to', '2023-12-31');
-      expect(() =>
-        (wrapper.vm as unknown as ImmichFormVm).buildConfig(),
-      ).not.toThrow();
+      expect(() => (wrapper.vm as unknown as ImmichFormVm).buildConfig()).not.toThrow();
 
       // open-ended (only from set)
       await setValue(wrapper, 'widget-cfg-immich-date-to', '');
-      expect(() =>
-        (wrapper.vm as unknown as ImmichFormVm).buildConfig(),
-      ).not.toThrow();
+      expect(() => (wrapper.vm as unknown as ImmichFormVm).buildConfig()).not.toThrow();
     });
 
     it('ignores an inverted range when the source is memories (range not applicable)', async () => {
@@ -301,9 +290,7 @@ describe('ImmichForm', () => {
       await setValue(wrapper, 'widget-cfg-immich-date-to', '2023-01-01');
       await setValue(wrapper, 'widget-cfg-immich-source', 'memories');
 
-      expect(() =>
-        (wrapper.vm as unknown as ImmichFormVm).buildConfig(),
-      ).not.toThrow();
+      expect(() => (wrapper.vm as unknown as ImmichFormVm).buildConfig()).not.toThrow();
     });
   });
 });

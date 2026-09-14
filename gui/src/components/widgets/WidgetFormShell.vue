@@ -120,7 +120,9 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
       />
     </div>
     <div v-else class="form-group">
-      <p class="info-text">Static widgets don't need periodic refreshes. The content is updated only when you save.</p>
+      <p class="info-text">
+        Static widgets don't need periodic refreshes. The content is updated only when you save.
+      </p>
     </div>
 
     <div class="form-group">
@@ -128,16 +130,27 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
       <p class="help-text">Choose how colors and grays are converted for the display.</p>
       <select id="widget-conversion" v-model="conversionMode" data-testid="widget-conversion-mode">
         <option value="none">None — no quantization, keep the original grayscale/color</option>
-        <option value="dither">Dither — simulates shades of gray using a dot pattern (Floyd-Steinberg)</option>
-        <option value="threshold">Threshold — pixels above a brightness cutoff become white, the rest become black</option>
-        <option value="grayscale4">4-level grayscale — snaps each pixel to one of 4 gray shades (sharper, may band)</option>
-        <option value="dither4">4-level dither — Floyd-Steinberg across 4 gray shades (best for photos/gradients)</option>
+        <option value="dither">
+          Dither — simulates shades of gray using a dot pattern (Floyd-Steinberg)
+        </option>
+        <option value="threshold">
+          Threshold — pixels above a brightness cutoff become white, the rest become black
+        </option>
+        <option value="grayscale4">
+          4-level grayscale — snaps each pixel to one of 4 gray shades (sharper, may band)
+        </option>
+        <option value="dither4">
+          4-level dither — Floyd-Steinberg across 4 gray shades (best for photos/gradients)
+        </option>
       </select>
     </div>
 
     <div v-if="conversionMode === 'threshold'" class="form-group">
       <label for="widget-threshold">Brightness Cutoff (0–255)</label>
-      <p class="help-text">Pixels brighter than this value turn white; darker ones turn black. Default 128 is a balanced midpoint.</p>
+      <p class="help-text">
+        Pixels brighter than this value turn white; darker ones turn black. Default 128 is a
+        balanced midpoint.
+      </p>
       <input
         id="widget-threshold"
         v-model.number="thresholdValue"
@@ -157,7 +170,9 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
       <button type="submit" class="btn" :disabled="submitting" data-testid="widget-save">
         {{ submitting ? 'Saving...' : 'Save Changes' }}
       </button>
-      <button type="button" class="btn btn-secondary" @click="router.push('/widgets')">Cancel</button>
+      <button type="button" class="btn btn-secondary" @click="router.push('/widgets')">
+        Cancel
+      </button>
       <span v-if="saved" class="success-msg" data-testid="shell-saved">Changes saved.</span>
     </div>
   </form>

@@ -433,7 +433,10 @@ export function cloneDashboard(id: number) {
 }
 
 export function refreshDashboard(id: number) {
-  return request<{ id: number; name: string; renderedAt: string }>('POST', `/api/dashboards/${id}/refresh`);
+  return request<{ id: number; name: string; renderedAt: string }>(
+    'POST',
+    `/api/dashboards/${id}/refresh`,
+  );
 }
 
 export function getDashboardWidgets(dashboardId: number) {

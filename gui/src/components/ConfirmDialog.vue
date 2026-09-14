@@ -17,8 +17,18 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown));
 <template>
   <Teleport to="body">
     <Transition name="confirm-fade">
-      <div v-if="visible" class="confirm-overlay" @click.self="handleCancel" data-testid="confirm-dialog">
-        <div class="confirm-card" role="alertdialog" aria-modal="true" :aria-label="options.title || 'Confirm'">
+      <div
+        v-if="visible"
+        class="confirm-overlay"
+        @click.self="handleCancel"
+        data-testid="confirm-dialog"
+      >
+        <div
+          class="confirm-card"
+          role="alertdialog"
+          aria-modal="true"
+          :aria-label="options.title || 'Confirm'"
+        >
           <h3 v-if="options.title" class="confirm-title">{{ options.title }}</h3>
           <p class="confirm-message">{{ options.message }}</p>
           <div class="confirm-actions">

@@ -188,7 +188,11 @@ function handleTableEdit(entry: Schedule) {
   showPopover.value = true;
 }
 
-async function handlePopoverSave(data: { dashboardId: number; startTime: string; endTime: string }) {
+async function handlePopoverSave(data: {
+  dashboardId: number;
+  startTime: string;
+  endTime: string;
+}) {
   try {
     if (popoverMode.value === 'create') {
       await createDeviceSchedule(deviceId, data);
@@ -277,7 +281,9 @@ function formatTime(time: string | null): string {
             class="preview-img"
             @error="currentImageHidden = true"
           />
-          <span v-else class="meta-muted">No image available. Assign a dashboard and wait for a render.</span>
+          <span v-else class="meta-muted"
+            >No image available. Assign a dashboard and wait for a render.</span
+          >
         </div>
         <button
           type="button"
@@ -298,7 +304,8 @@ function formatTime(time: string | null): string {
         </p>
         <div v-if="defaultSaveError" class="error-msg">{{ defaultSaveError }}</div>
         <div v-if="compatibleDashboards.length === 0" class="meta-muted">
-          No compatible dashboards found. Create a dashboard with matching resolution, orientation, and color mode.
+          No compatible dashboards found. Create a dashboard with matching resolution, orientation,
+          and color mode.
         </div>
         <div v-else class="default-row">
           <select v-model="selectedDefaultId" data-testid="default-dashboard-select">
@@ -310,7 +317,11 @@ function formatTime(time: string | null): string {
           <button
             type="button"
             class="btn"
-            :disabled="savingDefault || selectedDefaultId === '' || selectedDefaultId === device?.activeDashboardId"
+            :disabled="
+              savingDefault ||
+              selectedDefaultId === '' ||
+              selectedDefaultId === device?.activeDashboardId
+            "
             @click="handleSaveDefault"
             data-testid="save-default-btn"
           >
@@ -324,8 +335,8 @@ function formatTime(time: string | null): string {
       <div class="section">
         <h2 class="section-title">Daily Timeline</h2>
         <div v-if="compatibleDashboards.length === 0" class="no-dashboards-msg">
-          No compatible dashboards found. Create a dashboard with matching resolution,
-          orientation, and color mode before setting up a schedule.
+          No compatible dashboards found. Create a dashboard with matching resolution, orientation,
+          and color mode before setting up a schedule.
         </div>
         <ScheduleTimeline
           v-else
@@ -353,7 +364,11 @@ function formatTime(time: string | null): string {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="entry in schedules" :key="entry.id" :data-testid="`schedule-row-${entry.id}`">
+              <tr
+                v-for="entry in schedules"
+                :key="entry.id"
+                :data-testid="`schedule-row-${entry.id}`"
+              >
                 <td>{{ formatTime(entry.startTime) }}</td>
                 <td>{{ formatTime(entry.endTime) }}</td>
                 <td>{{ dashboardName(entry.dashboardId) }}</td>
@@ -378,7 +393,8 @@ function formatTime(time: string | null): string {
           </table>
         </div>
         <p v-else class="meta-muted">
-          No schedule entries yet. Click on the timeline above to add time-based dashboard assignments.
+          No schedule entries yet. Click on the timeline above to add time-based dashboard
+          assignments.
         </p>
       </div>
 
@@ -386,15 +402,18 @@ function formatTime(time: string | null): string {
       <div class="guide-box">
         <strong>How scheduling works</strong>
         <p>
-          The <em>Currently Served Image</em> at the top shows exactly what this device
-          would receive if it fetched right now. Use <em>Refresh Preview</em> after
-          making changes to verify the result.
+          The <em>Currently Served Image</em> at the top shows exactly what this device would
+          receive if it fetched right now. Use <em>Refresh Preview</em> after making changes to
+          verify the result.
         </p>
         <p>
-          The <em>default dashboard</em> is the fallback shown when no schedule entry
-          covers the current time. Schedule entries override it during their time windows.
+          The <em>default dashboard</em> is the fallback shown when no schedule entry covers the
+          current time. Schedule entries override it during their time windows.
         </p>
-        <p>Click on the timeline to add a new entry, or use the table to edit and delete existing ones.</p>
+        <p>
+          Click on the timeline to add a new entry, or use the table to edit and delete existing
+          ones.
+        </p>
       </div>
 
       <!-- Schedule block popover -->

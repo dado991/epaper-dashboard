@@ -58,7 +58,9 @@ async function handleSubmit() {
         <button type="submit" class="btn" :disabled="submitting" data-testid="widget-submit">
           {{ submitting ? 'Creating...' : 'Create Widget' }}
         </button>
-        <button type="button" class="btn btn-secondary" @click="router.push('/widgets')">Cancel</button>
+        <button type="button" class="btn btn-secondary" @click="router.push('/widgets')">
+          Cancel
+        </button>
       </div>
     </form>
   </div>

@@ -73,7 +73,12 @@ async function handleSubmit() {
           />
         </div>
 
-        <button type="submit" class="btn login-btn" :disabled="submitting" data-testid="login-submit">
+        <button
+          type="submit"
+          class="btn login-btn"
+          :disabled="submitting"
+          data-testid="login-submit"
+        >
           {{ submitting ? 'Logging in...' : 'Log In' }}
         </button>
       </form>

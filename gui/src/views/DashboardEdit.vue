@@ -229,7 +229,13 @@ onMounted(loadAll);
         <div class="form-row">
           <div class="form-group">
             <label for="dash-name">Name</label>
-            <input id="dash-name" v-model="name" type="text" required data-testid="dashboard-name" />
+            <input
+              id="dash-name"
+              v-model="name"
+              type="text"
+              required
+              data-testid="dashboard-name"
+            />
           </div>
           <div class="form-group">
             <label for="dash-layout">Layout</label>
@@ -244,11 +250,23 @@ onMounted(loadAll);
         <div class="form-row">
           <div class="form-group">
             <label for="dash-width">Width</label>
-            <input id="dash-width" v-model.number="resolutionWidth" type="number" min="1" data-testid="dashboard-width" />
+            <input
+              id="dash-width"
+              v-model.number="resolutionWidth"
+              type="number"
+              min="1"
+              data-testid="dashboard-width"
+            />
           </div>
           <div class="form-group">
             <label for="dash-height">Height</label>
-            <input id="dash-height" v-model.number="resolutionHeight" type="number" min="1" data-testid="dashboard-height" />
+            <input
+              id="dash-height"
+              v-model.number="resolutionHeight"
+              type="number"
+              min="1"
+              data-testid="dashboard-height"
+            />
           </div>
           <div class="form-group">
             <label for="dash-orient">Orientation</label>
@@ -269,7 +287,14 @@ onMounted(loadAll);
         <div class="form-row">
           <div class="form-group">
             <label for="dash-refresh">Refresh Interval (minutes)</label>
-            <input id="dash-refresh" v-model.number="refreshIntervalMinutes" type="number" min="15" max="1440" data-testid="dashboard-refresh-interval" />
+            <input
+              id="dash-refresh"
+              v-model.number="refreshIntervalMinutes"
+              type="number"
+              min="15"
+              max="1440"
+              data-testid="dashboard-refresh-interval"
+            />
           </div>
         </div>
 
@@ -279,7 +304,11 @@ onMounted(loadAll);
         <div class="form-row">
           <div class="form-group">
             <label for="dash-border-style">Border Style</label>
-            <select id="dash-border-style" v-model="boxBorderStyle" data-testid="dashboard-border-style">
+            <select
+              id="dash-border-style"
+              v-model="boxBorderStyle"
+              data-testid="dashboard-border-style"
+            >
               <option value="none">None</option>
               <option value="solid">Solid</option>
               <option value="dashed">Dashed</option>
@@ -288,18 +317,45 @@ onMounted(loadAll);
           </div>
           <div class="form-group">
             <label for="dash-border-width">Border Width (px)</label>
-            <input id="dash-border-width" v-model.number="boxBorderWidth" type="number" min="0" max="20" data-testid="dashboard-border-width" />
+            <input
+              id="dash-border-width"
+              v-model.number="boxBorderWidth"
+              type="number"
+              min="0"
+              max="20"
+              data-testid="dashboard-border-width"
+            />
           </div>
           <div class="form-group">
             <label for="dash-border-color">Border Color</label>
-            <input id="dash-border-color" v-model="boxBorderColor" type="color" data-testid="dashboard-border-color" />
+            <input
+              id="dash-border-color"
+              v-model="boxBorderColor"
+              type="color"
+              data-testid="dashboard-border-color"
+            />
           </div>
           <div class="form-group">
             <label for="dash-background">Background</label>
             <div style="display: flex; align-items: center; gap: 0.5rem">
-              <input id="dash-background" v-model="boxBackground" type="color" :disabled="boxBackground === 'transparent'" data-testid="dashboard-background" />
+              <input
+                id="dash-background"
+                v-model="boxBackground"
+                type="color"
+                :disabled="boxBackground === 'transparent'"
+                data-testid="dashboard-background"
+              />
               <label style="font-size: 0.85rem; display: flex; align-items: center; gap: 0.25rem">
-                <input type="checkbox" :checked="boxBackground === 'transparent'" @change="boxBackground = ($event.target as HTMLInputElement).checked ? 'transparent' : '#ffffff'" data-testid="dashboard-background-transparent" />
+                <input
+                  type="checkbox"
+                  :checked="boxBackground === 'transparent'"
+                  @change="
+                    boxBackground = ($event.target as HTMLInputElement).checked
+                      ? 'transparent'
+                      : '#ffffff'
+                  "
+                  data-testid="dashboard-background-transparent"
+                />
                 Transparent
               </label>
             </div>
@@ -310,8 +366,12 @@ onMounted(loadAll);
           <button type="submit" class="btn" :disabled="saving" data-testid="dashboard-save">
             {{ saving ? 'Saving...' : 'Save Properties' }}
           </button>
-          <button type="button" class="btn btn-secondary" @click="router.push('/dashboards')">Cancel</button>
-          <span v-if="saved" class="success-msg" data-testid="dashboard-saved">Properties saved.</span>
+          <button type="button" class="btn btn-secondary" @click="router.push('/dashboards')">
+            Cancel
+          </button>
+          <span v-if="saved" class="success-msg" data-testid="dashboard-saved"
+            >Properties saved.</span
+          >
         </div>
       </form>
 
@@ -321,12 +381,7 @@ onMounted(loadAll);
       <h2 style="font-size: 1.1rem; margin-bottom: 0.75rem">Widget Slots</h2>
 
       <div class="slot-grid" data-testid="slot-grid">
-        <div
-          v-for="i in slotCount"
-          :key="i - 1"
-          class="slot-card"
-          :data-testid="`slot-${i - 1}`"
-        >
+        <div v-for="i in slotCount" :key="i - 1" class="slot-card" :data-testid="`slot-${i - 1}`">
           <div class="slot-header">Slot {{ i }}</div>
           <div v-if="slots[i - 1]" class="slot-assigned">
             <span class="slot-widget-name">{{ getWidgetLabel(slots[i - 1]!) }}</span>
@@ -342,11 +397,13 @@ onMounted(loadAll);
           <div v-else class="slot-empty">
             <select
               :data-testid="`slot-${i - 1}-select`"
-              @change="(e) => {
-                const val = Number((e.target as HTMLSelectElement).value);
-                if (val > 0) handleAssignWidget(i - 1, val);
-                (e.target as HTMLSelectElement).value = '';
-              }"
+              @change="
+                (e) => {
+                  const val = Number((e.target as HTMLSelectElement).value);
+                  if (val > 0) handleAssignWidget(i - 1, val);
+                  (e.target as HTMLSelectElement).value = '';
+                }
+              "
             >
               <option value="">Assign widget...</option>
               <option v-for="w in allWidgets" :key="w.id" :value="w.id">
@@ -361,7 +418,12 @@ onMounted(loadAll);
 
       <!-- Preview -->
       <div class="preview-section">
-        <button class="btn" @click="handlePreview" :disabled="previewLoading" data-testid="dashboard-preview-btn">
+        <button
+          class="btn"
+          @click="handlePreview"
+          :disabled="previewLoading"
+          data-testid="dashboard-preview-btn"
+        >
           {{ previewLoading ? 'Rendering...' : 'Refresh Preview' }}
         </button>
         <div class="preview-image" data-testid="dashboard-preview">

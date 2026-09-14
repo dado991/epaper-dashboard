@@ -69,7 +69,11 @@ onMounted(fetchDashboards);
     <div style="display: flex; justify-content: space-between; align-items: center">
       <h1>Dashboards</h1>
       <div class="actions">
-        <button class="btn" @click="router.push('/dashboards/new')" data-testid="create-dashboard-btn">
+        <button
+          class="btn"
+          @click="router.push('/dashboards/new')"
+          data-testid="create-dashboard-btn"
+        >
           + New Dashboard
         </button>
       </div>
@@ -105,7 +109,9 @@ onMounted(fetchDashboards);
 
         <div class="card-meta">
           <span class="meta-item">{{ dashboard.layoutTemplate }}</span>
-          <span class="meta-item">{{ dashboard.resolutionWidth }}x{{ dashboard.resolutionHeight }}</span>
+          <span class="meta-item"
+            >{{ dashboard.resolutionWidth }}x{{ dashboard.resolutionHeight }}</span
+          >
         </div>
 
         <div class="card-actions">

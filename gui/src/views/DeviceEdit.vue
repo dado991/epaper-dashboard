@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { ref, onMounted, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getDevice, updateDevice, regenerateDeviceToken, listDashboards, assignDashboardToDevice, resolveImageBaseUrl, ApiError, type Dashboard, type EventQuery } from '../api';
+import {
+  getDevice,
+  updateDevice,
+  regenerateDeviceToken,
+  listDashboards,
+  assignDashboardToDevice,
+  resolveImageBaseUrl,
+  ApiError,
+  type Dashboard,
+  type EventQuery,
+} from '../api';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { useEventLog } from '../composables/useEventLog';
 import EventLog from '../components/EventLog.vue';
@@ -205,7 +215,8 @@ function fallbackCopy(text: string) {
           <p class="section-help">Select which dashboard to display on this device.</p>
           <div v-if="assignError" class="error-msg">{{ assignError }}</div>
           <div v-if="compatibleDashboards.length === 0" class="meta-muted">
-            No compatible dashboards found. Create a dashboard with matching resolution, orientation, and color mode.
+            No compatible dashboards found. Create a dashboard with matching resolution,
+            orientation, and color mode.
           </div>
           <div v-else class="assign-row">
             <select v-model="selectedDashboardId" data-testid="assign-dashboard-select">
@@ -252,11 +263,7 @@ function fallbackCopy(text: string) {
 
         <!-- Hardware settings — collapsible, rarely changed -->
         <div class="section">
-          <button
-            type="button"
-            class="section-toggle"
-            @click="showHardware = !showHardware"
-          >
+          <button type="button" class="section-toggle" @click="showHardware = !showHardware">
             <span class="toggle-icon">{{ showHardware ? '▾' : '▸' }}</span>
             Hardware Settings
             <span class="section-help-inline">Resolution, orientation, color mode</span>
@@ -319,11 +326,20 @@ function fallbackCopy(text: string) {
         <p class="section-help">
           Regenerate the device token. The current token will be invalidated immediately.
         </p>
-        <button class="btn btn-danger" @click="handleRegenerateKey" data-testid="regenerate-key-btn">
+        <button
+          class="btn btn-danger"
+          @click="handleRegenerateKey"
+          data-testid="regenerate-key-btn"
+        >
           Regenerate Device Token
         </button>
 
-        <div v-if="newDeviceToken" ref="tokenBoxRef" class="api-key-box" data-testid="regenerated-key-display">
+        <div
+          v-if="newDeviceToken"
+          ref="tokenBoxRef"
+          class="api-key-box"
+          data-testid="regenerated-key-display"
+        >
           <h3 style="color: #c0392b; margin-bottom: 0.5rem">New Device Token</h3>
           <p style="margin-bottom: 0.75rem; font-size: 0.9rem">
             Copy this token now. It will <strong>not be shown again</strong>.
@@ -341,7 +357,9 @@ function fallbackCopy(text: string) {
               Use this URL on the device to fetch its rendered dashboard image:
             </p>
             <div class="key-row">
-              <code data-testid="image-url-value" style="word-break: break-all">{{ imageUrl }}</code>
+              <code data-testid="image-url-value" style="word-break: break-all">{{
+                imageUrl
+              }}</code>
               <button class="btn" @click="copyUrl" data-testid="copy-url-btn">
                 {{ urlCopied ? 'Copied!' : 'Copy' }}
               </button>

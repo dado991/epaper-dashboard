@@ -92,11 +92,7 @@ onUnmounted(() => {
     </div>
 
     <!-- Backdrop (mobile only) -->
-    <div
-      v-if="sidebarOpen"
-      class="sidebar-backdrop"
-      @click="closeSidebar"
-    ></div>
+    <div v-if="sidebarOpen" class="sidebar-backdrop" @click="closeSidebar"></div>
 
     <!-- Sidebar -->
     <aside class="sidebar" :class="{ open: sidebarOpen }">
@@ -133,9 +129,7 @@ onUnmounted(() => {
 
       <div class="sidebar-user">
         <span class="sidebar-username">{{ username }}</span>
-        <button class="btn btn-secondary btn-logout" @click="handleLogout">
-          Logout
-        </button>
+        <button class="btn btn-secondary btn-logout" @click="handleLogout">Logout</button>
       </div>
     </aside>
 

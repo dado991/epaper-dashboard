@@ -112,9 +112,7 @@ onMounted(fetchData);
       </table>
     </div>
 
-    <p v-else style="color: #666; margin-top: 1rem">
-      No devices yet. Create one to get started.
-    </p>
+    <p v-else style="color: #666; margin-top: 1rem">No devices yet. Create one to get started.</p>
   </div>
 </template>
 

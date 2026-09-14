@@ -153,9 +153,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <p v-else style="color: #666; margin-top: 1rem">
-      No widgets yet. Create one to get started.
-    </p>
+    <p v-else style="color: #666; margin-top: 1rem">No widgets yet. Create one to get started.</p>
   </div>
 </template>
 

@@ -283,11 +283,7 @@ async function copyUrl() {
           >
             {{ assigning ? 'Assigning...' : 'Assign & Continue' }}
           </button>
-          <button
-            class="btn btn-secondary"
-            data-testid="assign-skip-btn"
-            @click="skipAssign"
-          >
+          <button class="btn btn-secondary" data-testid="assign-skip-btn" @click="skipAssign">
             Skip
           </button>
         </div>
@@ -298,13 +294,7 @@ async function copyUrl() {
           No compatible dashboards found. Create a dashboard with matching resolution, orientation,
           and color mode.
         </p>
-        <button
-          class="btn"
-          data-testid="assign-skip-btn"
-          @click="skipAssign"
-        >
-          Continue
-        </button>
+        <button class="btn" data-testid="assign-skip-btn" @click="skipAssign">Continue</button>
       </template>
     </div>
 

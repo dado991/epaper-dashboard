@@ -122,12 +122,9 @@ async function handleGeneratePreview() {
           />
         </fieldset>
 
-        <p
-          v-if="showMonochromeAdvisory"
-          class="advisory-text"
-          data-testid="monochrome-advisory"
-        >
-          &#x2139;&#xFE0F; Dashboards render in monochrome. Text color will be converted to black or white based on the conversion mode above.
+        <p v-if="showMonochromeAdvisory" class="advisory-text" data-testid="monochrome-advisory">
+          &#x2139;&#xFE0F; Dashboards render in monochrome. Text color will be converted to black or
+          white based on the conversion mode above.
         </p>
       </WidgetFormShell>
 

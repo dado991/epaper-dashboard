@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import {
-  checkImmichConnection,
-  listImmichAlbums,
-  type ImmichAlbumSummary,
-} from '../../api';
-import TypographyControls, {
-  type TypographyConfig,
-} from '../TypographyControls.vue';
+import { checkImmichConnection, listImmichAlbums, type ImmichAlbumSummary } from '../../api';
+import TypographyControls, { type TypographyConfig } from '../TypographyControls.vue';
 
 type ImmichSource = 'memories' | 'favorites' | 'album';
 type MemoriesMode = 'thisDay' | 'randomDay';
@@ -23,9 +17,7 @@ const props = defineProps<{
 
 const immichServerUrl = ref((props.initialConfig.serverUrl as string) || '');
 const immichApiKey = ref((props.initialConfig.apiKey as string) || '');
-const immichSource = ref<ImmichSource>(
-  (props.initialConfig.source as ImmichSource) || 'memories',
-);
+const immichSource = ref<ImmichSource>((props.initialConfig.source as ImmichSource) || 'memories');
 const immichMemoriesMode = ref<MemoriesMode>(
   (props.initialConfig.memoriesMode as MemoriesMode) || 'thisDay',
 );
@@ -45,14 +37,10 @@ const immichDateTo = ref((props.initialConfig.dateTo as string) || '');
 // Selection order (Req 5.1, 5.5) and photos-only filter (Req 6.1, 6.4) apply to
 // every source. Both pre-populate from initialConfig and fall back to the
 // behavior-preserving defaults (`random`, off) when unset.
-const immichOrder = ref<SelectionOrder>(
-  (props.initialConfig.order as SelectionOrder) || 'random',
-);
+const immichOrder = ref<SelectionOrder>((props.initialConfig.order as SelectionOrder) || 'random');
 const immichPhotosOnly = ref((props.initialConfig.photosOnly as boolean) || false);
 
-const immichLayout = ref<GridLayout>(
-  (props.initialConfig.layout as GridLayout) || 'single',
-);
+const immichLayout = ref<GridLayout>((props.initialConfig.layout as GridLayout) || 'single');
 const immichFitMode = ref<FitMode>((props.initialConfig.fitMode as FitMode) || 'cover');
 const immichObjectPosition = ref((props.initialConfig.objectPosition as string) || 'center');
 const immichShowOverlay = ref((props.initialConfig.showOverlay as boolean) || false);
@@ -75,9 +63,7 @@ const overlayBackgroundOpacity = ref<number>(
 );
 
 const initialOverlayContent =
-  (props.initialConfig.overlayContent as
-    | { date?: boolean; location?: boolean }
-    | undefined) || {};
+  (props.initialConfig.overlayContent as { date?: boolean; location?: boolean } | undefined) || {};
 const overlayContentDate = ref(initialOverlayContent.date ?? true);
 const overlayContentLocation = ref(initialOverlayContent.location ?? true);
 
@@ -94,9 +80,7 @@ const overlayDisabled = computed(() => immichLayout.value !== 'single');
 // enabled — i.e. the toggle is on AND the layout supports it (single). This
 // mirrors the overlayDisabled gating so the controls appear exactly when the
 // overlay would render (Req 1.6, 7.6).
-const overlayControlsVisible = computed(
-  () => immichShowOverlay.value && !overlayDisabled.value,
-);
+const overlayControlsVisible = computed(() => immichShowOverlay.value && !overlayDisabled.value);
 
 // Client-side validation: when both dates are set and the start is after the
 // end, surface a message and block save (Req 3.6). Only meaningful while the
@@ -120,10 +104,7 @@ async function testConnection() {
   connectionTesting.value = true;
   connectionResult.value = null;
   try {
-    connectionResult.value = await checkImmichConnection(
-      immichServerUrl.value,
-      immichApiKey.value,
-    );
+    connectionResult.value = await checkImmichConnection(immichServerUrl.value, immichApiKey.value);
   } catch (err) {
     connectionResult.value = {
       ok: false,
@@ -145,15 +126,11 @@ const albumsError = ref('');
 
 // The Load-albums affordance requires the connection fields (Req 2.1). Sending
 // happens server-side via the proxy, so the key never leaves the backend.
-const canLoadAlbums = computed(
-  () => !!immichServerUrl.value && !!immichApiKey.value,
-);
+const canLoadAlbums = computed(() => !!immichServerUrl.value && !!immichApiKey.value);
 
 // The currently selected album's summary, when it's present in the loaded list
 // — used to surface its asset count and warn on an empty album (Req 3.2, 3.3).
-const selectedAlbum = computed(() =>
-  albums.value.find((a) => a.id === immichAlbumId.value),
-);
+const selectedAlbum = computed(() => albums.value.find((a) => a.id === immichAlbumId.value));
 
 const selectedAlbumEmpty = computed(
   () => !!selectedAlbum.value && selectedAlbum.value.assetCount === 0,
@@ -178,8 +155,7 @@ async function loadAlbums() {
     }
   } catch (err) {
     albums.value = [];
-    albumsError.value =
-      err instanceof Error ? err.message : 'Failed to load albums';
+    albumsError.value = err instanceof Error ? err.message : 'Failed to load albums';
   } finally {
     albumsLoading.value = false;
   }
@@ -283,11 +259,7 @@ defineExpose({ buildConfig });
           >
             &#x2713; Connected
           </span>
-          <span
-            v-else
-            class="test-error"
-            data-testid="widget-immich-connection-error"
-          >
+          <span v-else class="test-error" data-testid="widget-immich-connection-error">
             &#x2717; {{ connectionResult.error || 'Connection failed' }}
           </span>
         </div>
@@ -296,11 +268,7 @@ defineExpose({ buildConfig });
 
     <div class="form-group">
       <label for="cfg-immich-source">Source</label>
-      <select
-        id="cfg-immich-source"
-        v-model="immichSource"
-        data-testid="widget-cfg-immich-source"
-      >
+      <select id="cfg-immich-source" v-model="immichSource" data-testid="widget-cfg-immich-source">
         <option value="memories">Memories</option>
         <option value="favorites">Favorites</option>
         <option value="album">Album</option>
@@ -318,8 +286,8 @@ defineExpose({ buildConfig });
         <option value="randomDay">Random day</option>
       </select>
       <p class="help-text">
-        "This day" shows memories from today's date in past years. "Random day"
-        picks memories from a random past day.
+        "This day" shows memories from today's date in past years. "Random day" picks memories from
+        a random past day.
       </p>
     </div>
 
@@ -336,8 +304,8 @@ defineExpose({ buildConfig });
         <option value="album">Show a random photo from an album</option>
       </select>
       <p class="help-text">
-        Chooses what to display when the selected day has no memories. "No
-        memories" shows a localized placeholder in your dashboard language.
+        Chooses what to display when the selected day has no memories. "No memories" shows a
+        localized placeholder in your dashboard language.
       </p>
 
       <div v-if="immichMemoriesFallback === 'album'" class="album-manual">
@@ -349,13 +317,7 @@ defineExpose({ buildConfig });
           data-testid="widget-immich-fallback-load-albums-btn"
           @click="loadAlbums"
         >
-          {{
-            albumsLoading
-              ? 'Loading...'
-              : albums.length
-                ? 'Refresh albums'
-                : 'Load albums'
-          }}
+          {{ albumsLoading ? 'Loading...' : albums.length ? 'Refresh albums' : 'Load albums' }}
         </button>
         <span v-if="!canLoadAlbums" class="help-text album-load-hint">
           Fill in the server URL and API key to load albums.
@@ -381,9 +343,7 @@ defineExpose({ buildConfig });
           placeholder="Album ID"
           data-testid="widget-cfg-immich-memories-fallback-album"
         />
-        <p class="help-text">
-          Load albums to pick by name, or enter an album ID directly.
-        </p>
+        <p class="help-text">Load albums to pick by name, or enter an album ID directly.</p>
       </div>
     </div>
 
@@ -397,13 +357,7 @@ defineExpose({ buildConfig });
           data-testid="widget-immich-load-albums-btn"
           @click="loadAlbums"
         >
-          {{
-            albumsLoading
-              ? 'Loading...'
-              : albums.length
-                ? 'Refresh albums'
-                : 'Load albums'
-          }}
+          {{ albumsLoading ? 'Loading...' : albums.length ? 'Refresh albums' : 'Load albums' }}
         </button>
         <span v-if="!canLoadAlbums" class="help-text album-load-hint">
           Fill in the server URL and API key to load albums.
@@ -431,11 +385,7 @@ defineExpose({ buildConfig });
         This album is empty — it has no photos to display.
       </p>
 
-      <p
-        v-if="albumsError"
-        class="album-error"
-        data-testid="widget-immich-albums-error"
-      >
+      <p v-if="albumsError" class="album-error" data-testid="widget-immich-albums-error">
         {{ albumsError }}
       </p>
 
@@ -447,17 +397,15 @@ defineExpose({ buildConfig });
           type="text"
           data-testid="widget-cfg-immich-album"
         />
-        <p class="help-text">
-          Load albums to pick by name, or enter an album ID directly.
-        </p>
+        <p class="help-text">Load albums to pick by name, or enter an album ID directly.</p>
       </div>
     </div>
 
     <div v-if="showDateRange" class="form-group">
       <label>Date Range (optional)</label>
       <p class="help-text">
-        Limit photos to those captured within this range. Leave either side empty
-        for an open-ended range.
+        Limit photos to those captured within this range. Leave either side empty for an open-ended
+        range.
       </p>
       <div class="date-range">
         <div class="date-range-field">
@@ -479,22 +427,14 @@ defineExpose({ buildConfig });
           />
         </div>
       </div>
-      <p
-        v-if="dateRangeError"
-        class="date-range-error"
-        data-testid="widget-cfg-immich-date-error"
-      >
+      <p v-if="dateRangeError" class="date-range-error" data-testid="widget-cfg-immich-date-error">
         {{ dateRangeError }}
       </p>
     </div>
 
     <div class="form-group">
       <label for="cfg-immich-order">Selection order</label>
-      <select
-        id="cfg-immich-order"
-        v-model="immichOrder"
-        data-testid="widget-cfg-immich-order"
-      >
+      <select id="cfg-immich-order" v-model="immichOrder" data-testid="widget-cfg-immich-order">
         <option value="random">Random</option>
         <option value="newest">Newest</option>
         <option value="oldest">Oldest</option>
@@ -511,18 +451,14 @@ defineExpose({ buildConfig });
         Photos only
       </label>
       <p class="help-text" data-testid="widget-cfg-immich-photos-only-help">
-        Excludes screenshots and other non-camera images, keeping only genuine
-        photos taken with a camera.
+        Excludes screenshots and other non-camera images, keeping only genuine photos taken with a
+        camera.
       </p>
     </div>
 
     <div class="form-group">
       <label for="cfg-immich-layout">Layout</label>
-      <select
-        id="cfg-immich-layout"
-        v-model="immichLayout"
-        data-testid="widget-cfg-immich-layout"
-      >
+      <select id="cfg-immich-layout" v-model="immichLayout" data-testid="widget-cfg-immich-layout">
         <option value="single">Single</option>
         <option value="two_vertical">2 Vertical (stacked)</option>
         <option value="two_horizontal">2 Horizontal (side by side)</option>
@@ -532,11 +468,7 @@ defineExpose({ buildConfig });
 
     <div class="form-group">
       <label for="cfg-immich-fit">Fit Mode</label>
-      <select
-        id="cfg-immich-fit"
-        v-model="immichFitMode"
-        data-testid="widget-cfg-immich-fit"
-      >
+      <select id="cfg-immich-fit" v-model="immichFitMode" data-testid="widget-cfg-immich-fit">
         <option value="cover">Cover</option>
         <option value="contain">Contain</option>
         <option value="fill">Fill</option>
@@ -610,8 +542,7 @@ defineExpose({ buildConfig });
           </div>
         </div>
         <p class="help-text">
-          The band drawn behind the overlay text. Opacity ranges from 0
-          (transparent) to 1 (opaque).
+          The band drawn behind the overlay text. Opacity ranges from 0 (transparent) to 1 (opaque).
         </p>
       </div>
 
@@ -634,8 +565,8 @@ defineExpose({ buildConfig });
           Location
         </label>
         <p class="help-text">
-          Choose which details appear in the overlay. A detail is shown only
-          when its metadata is available.
+          Choose which details appear in the overlay. A detail is shown only when its metadata is
+          available.
         </p>
       </div>
     </div>

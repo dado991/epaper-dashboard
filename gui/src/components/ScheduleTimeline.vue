@@ -242,8 +242,14 @@ function clampToFreeSpace(
   }
 
   // Clamp to day bounds
-  if (start < 0) { start = 0; end = Math.max(start + MIN_BLOCK_CELLS, end); }
-  if (end > CELLS) { end = CELLS; start = Math.min(end - MIN_BLOCK_CELLS, start); }
+  if (start < 0) {
+    start = 0;
+    end = Math.max(start + MIN_BLOCK_CELLS, end);
+  }
+  if (end > CELLS) {
+    end = CELLS;
+    start = Math.min(end - MIN_BLOCK_CELLS, start);
+  }
 
   // Check overlaps and clamp
   for (const other of others) {
@@ -385,8 +391,7 @@ function handleBlockPointerUp(event: PointerEvent) {
 
   const d = drag.value;
   const changed =
-    d.currentStartCell !== d.originalStartCell ||
-    d.currentEndCell !== d.originalEndCell;
+    d.currentStartCell !== d.originalStartCell || d.currentEndCell !== d.originalEndCell;
 
   if (changed && isDragging.value) {
     const startTime = cellToTime(d.currentStartCell);
@@ -498,12 +503,12 @@ function handleBlockKeydown(blockId: number, event: KeyboardEvent) {
 // ─── Block label visibility ─────────────────────────────────────────────────
 
 function isBlockWide(block: PositionedBlock): boolean {
-  return (block.endCell - block.startCell) >= 4;
+  return block.endCell - block.startCell >= 4;
 }
 
 /** A block is narrow when it spans fewer than 3 cells (< 45 min). */
 function isBlockNarrow(block: PositionedBlock): boolean {
-  return (block.endCell - block.startCell) <= 2;
+  return block.endCell - block.startCell <= 2;
 }
 
 function blockTimeLabel(block: PositionedBlock): string {
@@ -541,11 +546,7 @@ function blockCursorClass(block: PositionedBlock): string {
 </script>
 
 <template>
-  <div
-    class="schedule-timeline"
-    role="region"
-    aria-label="Dashboard schedule timeline"
-  >
+  <div class="schedule-timeline" role="region" aria-label="Dashboard schedule timeline">
     <!-- Hour labels row -->
     <div class="timeline-scroll-wrapper">
       <div class="timeline-inner">
@@ -561,11 +562,7 @@ function blockCursorClass(block: PositionedBlock): string {
         </div>
 
         <!-- Main track -->
-        <div
-          ref="trackRef"
-          class="timeline-track"
-          @click="handleTrackClick"
-        >
+        <div ref="trackRef" class="timeline-track" @click="handleTrackClick">
           <!-- Grid lines (every 2 hours) -->
           <div
             v-for="label in hourLabels"
@@ -631,9 +628,7 @@ function blockCursorClass(block: PositionedBlock): string {
         <span class="default-label">
           Gaps show: <strong>{{ defaultDashboardName() }}</strong>
         </span>
-        <span v-if="nowPosition" class="now-label">
-          <span class="now-dot" /> Now
-        </span>
+        <span v-if="nowPosition" class="now-label"> <span class="now-dot" /> Now </span>
       </div>
       <!-- Color legend -->
       <div v-if="legendItems.length > 0" class="color-legend">

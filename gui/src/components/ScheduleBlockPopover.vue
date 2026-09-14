@@ -44,12 +44,12 @@ const timeOptions = computed(() => {
 
 const startTime = ref(
   props.mode === 'edit' && props.scheduleEntry
-    ? props.scheduleEntry.startTime ?? '00:00'
+    ? (props.scheduleEntry.startTime ?? '00:00')
     : props.initialStartTime,
 );
 const endTime = ref(
   props.mode === 'edit' && props.scheduleEntry
-    ? props.scheduleEntry.endTime ?? '24:00'
+    ? (props.scheduleEntry.endTime ?? '24:00')
     : props.initialEndTime,
 );
 const dashboardId = ref<number | ''>(
@@ -224,11 +224,7 @@ watch(startTime, (newStart) => {
         {{ submitting ? 'Saving...' : mode === 'create' ? 'Add' : 'Save' }}
       </button>
       <button class="btn btn-secondary" @click="handleClose">Cancel</button>
-      <button
-        v-if="mode === 'edit'"
-        class="btn btn-danger popover-delete"
-        @click="handleDelete"
-      >
+      <button v-if="mode === 'edit'" class="btn btn-danger popover-delete" @click="handleDelete">
         Delete
       </button>
     </div>

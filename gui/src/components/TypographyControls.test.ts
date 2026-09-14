@@ -1,9 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { defineComponent, h, ref } from 'vue';
-import TypographyControls, {
-  type TypographyConfig,
-} from './TypographyControls.vue';
+import TypographyControls, { type TypographyConfig } from './TypographyControls.vue';
 
 /**
  * Component tests for the shared TypographyControls editor.
@@ -49,21 +47,13 @@ describe('TypographyControls', () => {
     it('renders defaults when modelValue is empty', () => {
       const { wrapper } = mountControl({});
 
-      expect(
-        (get(wrapper, 'typo-font-family').element as HTMLSelectElement).value,
-      ).toBe('System Default');
-      expect(
-        (get(wrapper, 'typo-font-size').element as HTMLInputElement).value,
-      ).toBe('16');
-      expect(
-        (get(wrapper, 'typo-font-weight').element as HTMLSelectElement).value,
-      ).toBe('normal');
-      expect(
-        (get(wrapper, 'typo-text-align').element as HTMLSelectElement).value,
-      ).toBe('left');
-      expect(
-        (get(wrapper, 'typo-text-color').element as HTMLInputElement).value,
-      ).toBe('#000000');
+      expect((get(wrapper, 'typo-font-family').element as HTMLSelectElement).value).toBe(
+        'System Default',
+      );
+      expect((get(wrapper, 'typo-font-size').element as HTMLInputElement).value).toBe('16');
+      expect((get(wrapper, 'typo-font-weight').element as HTMLSelectElement).value).toBe('normal');
+      expect((get(wrapper, 'typo-text-align').element as HTMLSelectElement).value).toBe('left');
+      expect((get(wrapper, 'typo-text-color').element as HTMLInputElement).value).toBe('#000000');
     });
 
     it('reflects the provided modelValue', () => {
@@ -75,21 +65,13 @@ describe('TypographyControls', () => {
         textColor: '#ff0000',
       });
 
-      expect(
-        (get(wrapper, 'typo-font-family').element as HTMLSelectElement).value,
-      ).toBe('Inter');
-      expect(
-        (get(wrapper, 'typo-font-size').element as HTMLInputElement).value,
-      ).toBe('42');
-      expect(
-        (get(wrapper, 'typo-font-weight').element as HTMLSelectElement).value,
-      ).toBe('bold');
-      expect(
-        (get(wrapper, 'typo-text-align').element as HTMLSelectElement).value,
-      ).toBe('center');
-      expect(
-        (get(wrapper, 'typo-text-color-hex').element as HTMLInputElement).value,
-      ).toBe('#ff0000');
+      expect((get(wrapper, 'typo-font-family').element as HTMLSelectElement).value).toBe('Inter');
+      expect((get(wrapper, 'typo-font-size').element as HTMLInputElement).value).toBe('42');
+      expect((get(wrapper, 'typo-font-weight').element as HTMLSelectElement).value).toBe('bold');
+      expect((get(wrapper, 'typo-text-align').element as HTMLSelectElement).value).toBe('center');
+      expect((get(wrapper, 'typo-text-color-hex').element as HTMLInputElement).value).toBe(
+        '#ff0000',
+      );
     });
   });
 
@@ -148,9 +130,7 @@ describe('TypographyControls', () => {
       await get(wrapper, 'typo-text-color-hex').setValue('#12');
       // model unchanged, but the draft still shows what the user typed
       expect(host.config.textColor).toBe('#000000');
-      expect(
-        (get(wrapper, 'typo-text-color-hex').element as HTMLInputElement).value,
-      ).toBe('#12');
+      expect((get(wrapper, 'typo-text-color-hex').element as HTMLInputElement).value).toBe('#12');
       // and the field is flagged invalid
       expect(get(wrapper, 'typo-text-color-hex').classes()).toContain('invalid');
     });
@@ -160,18 +140,14 @@ describe('TypographyControls', () => {
 
       await get(wrapper, 'typo-text-color-hex').setValue('#abcdef');
       expect(host.config.textColor).toBe('#abcdef');
-      expect(get(wrapper, 'typo-text-color-hex').classes()).not.toContain(
-        'invalid',
-      );
+      expect(get(wrapper, 'typo-text-color-hex').classes()).not.toContain('invalid');
     });
 
     it('keeps the color picker in sync with a valid hex entry', async () => {
       const { wrapper } = mountControl({ textColor: '#000000' });
 
       await get(wrapper, 'typo-text-color-hex').setValue('#ff8800');
-      expect(
-        (get(wrapper, 'typo-text-color').element as HTMLInputElement).value,
-      ).toBe('#ff8800');
+      expect((get(wrapper, 'typo-text-color').element as HTMLInputElement).value).toBe('#ff8800');
     });
 
     it('updates the hex draft when the color picker changes', async () => {
@@ -179,9 +155,9 @@ describe('TypographyControls', () => {
 
       await get(wrapper, 'typo-text-color').setValue('#00ff00');
       expect(host.config.textColor).toBe('#00ff00');
-      expect(
-        (get(wrapper, 'typo-text-color-hex').element as HTMLInputElement).value,
-      ).toBe('#00ff00');
+      expect((get(wrapper, 'typo-text-color-hex').element as HTMLInputElement).value).toBe(
+        '#00ff00',
+      );
     });
   });
 });

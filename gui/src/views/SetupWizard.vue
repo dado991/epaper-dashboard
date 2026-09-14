@@ -22,7 +22,14 @@ const timezoneOptions: { value: string; label: string }[] = (() => {
   try {
     zones = Intl.supportedValuesOf('timeZone');
   } catch {
-    zones = ['UTC', 'Europe/Rome', 'Europe/London', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo'];
+    zones = [
+      'UTC',
+      'Europe/Rome',
+      'Europe/London',
+      'America/New_York',
+      'America/Los_Angeles',
+      'Asia/Tokyo',
+    ];
   }
 
   const now = Date.now();
@@ -141,7 +148,9 @@ async function handleSubmit() {
         <div class="form-group">
           <label for="timezone">Timezone</label>
           <select id="timezone" v-model="timezone" data-testid="setup-timezone">
-            <option v-for="tz in timezoneOptions" :key="tz.value" :value="tz.value">{{ tz.label }}</option>
+            <option v-for="tz in timezoneOptions" :key="tz.value" :value="tz.value">
+              {{ tz.label }}
+            </option>
           </select>
         </div>
 
@@ -184,13 +193,17 @@ async function handleSubmit() {
             <option value="it">Italiano (it)</option>
           </select>
           <p class="field-hint" data-testid="setup-localization-note">
-            Language and locale apply to widget content on rendered dashboards
-            only (labels, dates, and number formatting). They do not change the
-            admin interface language.
+            Language and locale apply to widget content on rendered dashboards only (labels, dates,
+            and number formatting). They do not change the admin interface language.
           </p>
         </div>
 
-        <button type="submit" class="btn setup-btn" :disabled="submitting" data-testid="setup-submit">
+        <button
+          type="submit"
+          class="btn setup-btn"
+          :disabled="submitting"
+          data-testid="setup-submit"
+        >
           {{ submitting ? 'Setting up...' : 'Complete Setup' }}
         </button>
       </form>

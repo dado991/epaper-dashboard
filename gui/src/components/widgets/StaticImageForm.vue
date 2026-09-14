@@ -55,7 +55,10 @@ async function handleUpload() {
   } catch (err) {
     if (err instanceof ApiError) {
       const body = err.body as { error?: string };
-      uploadResult.value = { success: false, error: body?.error ?? `Upload failed (${err.status})` };
+      uploadResult.value = {
+        success: false,
+        error: body?.error ?? `Upload failed (${err.status})`,
+      };
     } else {
       uploadResult.value = { success: false, error: 'Upload failed' };
     }
@@ -69,10 +72,9 @@ async function testImageUrl() {
   urlTesting.value = true;
   urlTestResult.value = null;
   try {
-    const res = await fetch(
-      `/api/widgets/test-url?url=${encodeURIComponent(sourceUrl.value)}`,
-      { credentials: 'include' },
-    );
+    const res = await fetch(`/api/widgets/test-url?url=${encodeURIComponent(sourceUrl.value)}`, {
+      credentials: 'include',
+    });
     urlTestResult.value = await res.json();
   } catch {
     urlTestResult.value = { reachable: false, error: 'Network error' };
@@ -101,12 +103,8 @@ defineExpose({ buildConfig });
     <div class="form-group">
       <label>Image Source</label>
       <div class="radio-group" data-testid="widget-cfg-image-source-mode">
-        <label>
-          <input type="radio" v-model="imageSourceMode" value="upload" /> Upload
-        </label>
-        <label>
-          <input type="radio" v-model="imageSourceMode" value="url" /> URL
-        </label>
+        <label> <input type="radio" v-model="imageSourceMode" value="upload" /> Upload </label>
+        <label> <input type="radio" v-model="imageSourceMode" value="url" /> URL </label>
       </div>
     </div>
 
@@ -131,7 +129,9 @@ defineExpose({ buildConfig });
         </button>
       </div>
       <div v-if="uploadResult" class="upload-result">
-        <span v-if="uploadResult.success" class="test-success">&#x2713; Image uploaded successfully</span>
+        <span v-if="uploadResult.success" class="test-success"
+          >&#x2713; Image uploaded successfully</span
+        >
         <span v-else class="test-error">&#x2717; {{ uploadResult.error }}</span>
       </div>
     </div>

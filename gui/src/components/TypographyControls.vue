@@ -146,7 +146,14 @@ const previewStyle = computed(() => ({
           data-testid="typo-font-family"
           :style="{ fontFamily: resolveFontCss(fontFamily) }"
         >
-          <option v-for="f in FONT_FAMILIES" :key="f" :value="f" :style="{ fontFamily: resolveFontCss(f) }">{{ f }}</option>
+          <option
+            v-for="f in FONT_FAMILIES"
+            :key="f"
+            :value="f"
+            :style="{ fontFamily: resolveFontCss(f) }"
+          >
+            {{ f }}
+          </option>
         </select>
       </div>
 
