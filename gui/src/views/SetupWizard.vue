@@ -2,8 +2,25 @@
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { postSetup, ApiError } from '../api';
+import { AppSegmented, AppCombobox } from '../components/controls';
+import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
 
 const router = useRouter();
+
+const unitSystemOptions: SegmentedOption<string>[] = [
+  { value: 'metric', label: 'Metric' },
+  { value: 'imperial', label: 'Imperial' },
+];
+
+const languageOptions: SegmentedOption<string>[] = [
+  { value: 'en', label: 'English' },
+  { value: 'it', label: 'Italiano' },
+];
+
+const localeOptions: SegmentedOption<string>[] = [
+  { value: 'en', label: 'English (en)' },
+  { value: 'it', label: 'Italiano (it)' },
+];
 
 const username = ref('');
 const password = ref('');
@@ -146,52 +163,43 @@ async function handleSubmit() {
         </div>
 
         <div class="form-group">
-          <label for="timezone">Timezone</label>
-          <select id="timezone" v-model="timezone" data-testid="setup-timezone">
-            <option v-for="tz in timezoneOptions" :key="tz.value" :value="tz.value">
-              {{ tz.label }}
-            </option>
-          </select>
+          <label id="setup-timezone-label">Timezone</label>
+          <AppCombobox
+            v-model="timezone"
+            :options="timezoneOptions"
+            placeholder="Search timezone..."
+            data-testid="setup-timezone"
+          />
         </div>
 
         <div class="form-group">
-          <label>Unit System</label>
-          <div class="unit-options">
-            <label class="unit-option">
-              <input
-                type="radio"
-                v-model="unitSystem"
-                value="metric"
-                data-testid="setup-unit-metric"
-              />
-              Metric
-            </label>
-            <label class="unit-option">
-              <input
-                type="radio"
-                v-model="unitSystem"
-                value="imperial"
-                data-testid="setup-unit-imperial"
-              />
-              Imperial
-            </label>
-          </div>
+          <label id="setup-unit-system-label">Unit System</label>
+          <AppSegmented
+            v-model="unitSystem"
+            :options="unitSystemOptions"
+            aria-label="Unit System"
+            data-testid="setup-unit-system"
+          />
         </div>
 
         <div class="form-group">
-          <label for="language">Widget Language</label>
-          <select id="language" v-model="language" data-testid="setup-language">
-            <option value="en">English</option>
-            <option value="it">Italiano</option>
-          </select>
+          <label id="setup-language-label">Widget Language</label>
+          <AppSegmented
+            v-model="language"
+            :options="languageOptions"
+            aria-label="Widget Language"
+            data-testid="setup-language"
+          />
         </div>
 
         <div class="form-group">
-          <label for="locale">Widget Locale</label>
-          <select id="locale" v-model="locale" data-testid="setup-locale">
-            <option value="en">English (en)</option>
-            <option value="it">Italiano (it)</option>
-          </select>
+          <label id="setup-locale-label">Widget Locale</label>
+          <AppSegmented
+            v-model="locale"
+            :options="localeOptions"
+            aria-label="Widget Locale"
+            data-testid="setup-locale"
+          />
           <p class="field-hint" data-testid="setup-localization-note">
             Language and locale apply to widget content on rendered dashboards only (labels, dates,
             and number formatting). They do not change the admin interface language.
@@ -226,8 +234,8 @@ async function handleSubmit() {
    */
   height: 100vh;
   height: 100dvh;
-  padding: 1rem;
-  background: #fafafa;
+  padding: var(--space-4);
+  background: var(--color-bg);
   overflow-y: auto;
 }
 
@@ -245,10 +253,10 @@ async function handleSubmit() {
 .setup-card {
   width: 100%;
   max-width: 400px;
-  background: #fff;
-  border: 1px solid #e0e0e0;
-  border-radius: 8px;
-  padding: 2rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
 }
 
@@ -266,33 +274,23 @@ async function handleSubmit() {
 }
 
 .setup-title {
-  font-size: 1.25rem;
+  font-size: var(--font-lg);
   font-weight: 600;
-  color: #1a1a1a;
+  color: var(--color-text);
   margin: 0;
 }
 
 .setup-subtitle {
-  margin-top: 0.5rem;
-  font-size: 0.875rem;
-  color: #666;
-}
-
-.unit-options {
-  display: flex;
-  gap: 1rem;
-  margin-top: 0.25rem;
-}
-
-.unit-option {
-  font-weight: normal;
+  margin-top: var(--space-2);
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
 }
 
 .field-hint {
   margin-top: 0.4rem;
-  font-size: 0.75rem;
+  font-size: var(--font-xs);
   line-height: 1.35;
-  color: #888;
+  color: var(--color-text-muted);
 }
 
 .setup-btn {
