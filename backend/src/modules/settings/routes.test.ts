@@ -506,6 +506,7 @@ describe('settings routes: GET/PATCH /api/settings happy paths and edge cases', 
       unitSystem: 'imperial',
       language: 'it',
       locale: 'it',
+      eventRetentionHours: 72,
     });
   });
 
@@ -550,6 +551,7 @@ describe('settings routes: GET/PATCH /api/settings happy paths and edge cases', 
       unitSystem: 'metric',
       language: 'it',
       locale: 'en',
+      eventRetentionHours: 72,
     });
   });
 
@@ -605,6 +607,7 @@ describe('settings routes: GET/PATCH /api/settings happy paths and edge cases', 
       unitSystem: 'imperial',
       language: 'it',
       locale: 'en',
+      eventRetentionHours: 72,
     });
   });
 

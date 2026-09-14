@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
+import { recordEvent } from '../events/recorder.js';
 import { generateDeviceToken, hashDeviceToken, compareDeviceTokenHash } from './deviceToken.js';
 
 export type Orientation = 'landscape' | 'portrait';
@@ -66,6 +67,15 @@ export async function createDevice(
     throw new Error('Failed to insert device');
   }
 
+  // Creation enrolls the device and issues its initial token in one step, so a
+  // single device-created event covers it (no separate enrollment event). The
+  // plaintext token is never included in the description (Req 5.2).
+  recordEvent(db, {
+    type: 'device-created',
+    description: `Device created: id ${inserted.id} (${inserted.name})`,
+    deviceId: inserted.id,
+  });
+
   return {
     id: inserted.id,
     name: inserted.name,
@@ -122,6 +132,14 @@ export async function updateDevice(
     .where(eq(schema.devices.id, id))
     .returning();
 
+  if (updated) {
+    recordEvent(db, {
+      type: 'device-updated',
+      description: `Device updated: id ${updated.id} (${updated.name})`,
+      deviceId: updated.id,
+    });
+  }
+
   return updated ? toDeviceRecord(updated) : null;
 }
 
@@ -130,6 +148,16 @@ export async function updateDevice(
  */
 export async function deleteDevice(db: DbClient, id: number): Promise<boolean> {
   const result = await db.delete(schema.devices).where(eq(schema.devices.id, id)).returning();
+  const [deleted] = result;
+
+  if (deleted) {
+    recordEvent(db, {
+      type: 'device-deleted',
+      description: `Device deleted: id ${deleted.id} (${deleted.name})`,
+      deviceId: deleted.id,
+    });
+  }
+
   return result.length > 0;
 }
 
@@ -154,6 +182,14 @@ export async function regenerateDeviceToken(db: DbClient, id: number): Promise<D
     .returning();
 
   if (!updated) return null;
+
+  // Description references the device by id/name only — never the new or old
+  // token value (Req 5.2).
+  recordEvent(db, {
+    type: 'device-token-refreshed',
+    description: `Device token refreshed: id ${updated.id} (${updated.name})`,
+    deviceId: updated.id,
+  });
 
   return {
     ...toDeviceRecord(updated),

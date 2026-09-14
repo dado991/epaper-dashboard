@@ -14,6 +14,7 @@ const timezone = ref('');
 const unitSystem = ref<SettingsView['unitSystem']>('metric');
 const language = ref<SettingsView['language']>('en');
 const locale = ref<SettingsView['locale']>('en');
+const eventRetentionHours = ref<number>(72);
 
 // Generate timezone options with GMT offset
 const baseTimezoneOptions: { value: string; label: string }[] = (() => {
@@ -21,7 +22,14 @@ const baseTimezoneOptions: { value: string; label: string }[] = (() => {
   try {
     zones = Intl.supportedValuesOf('timeZone');
   } catch {
-    zones = ['UTC', 'Europe/Rome', 'Europe/London', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo'];
+    zones = [
+      'UTC',
+      'Europe/Rome',
+      'Europe/London',
+      'America/New_York',
+      'America/Los_Angeles',
+      'Asia/Tokyo',
+    ];
   }
 
   const now = Date.now();
@@ -78,7 +86,8 @@ const dirty = computed(() => {
     timezone.value.trim() !== snapshot.timezone ||
     unitSystem.value !== snapshot.unitSystem ||
     language.value !== snapshot.language ||
-    locale.value !== snapshot.locale
+    locale.value !== snapshot.locale ||
+    eventRetentionHours.value !== snapshot.eventRetentionHours
   );
 });
 
@@ -88,6 +97,7 @@ function applySnapshot(settings: SettingsView) {
   unitSystem.value = settings.unitSystem;
   language.value = settings.language;
   locale.value = settings.locale;
+  eventRetentionHours.value = settings.eventRetentionHours;
 }
 
 async function loadSettings() {
@@ -123,6 +133,8 @@ async function handleSaveSettings() {
     if (!snapshot || unitSystem.value !== snapshot.unitSystem) patch.unitSystem = unitSystem.value;
     if (!snapshot || language.value !== snapshot.language) patch.language = language.value;
     if (!snapshot || locale.value !== snapshot.locale) patch.locale = locale.value;
+    if (!snapshot || eventRetentionHours.value !== snapshot.eventRetentionHours)
+      patch.eventRetentionHours = eventRetentionHours.value;
 
     const updated = await updateSettings(patch);
     applySnapshot(updated);
@@ -267,13 +279,19 @@ async function handleSaveCredentials() {
           <div class="form-group">
             <label for="settings-timezone">Timezone</label>
             <select id="settings-timezone" v-model="timezone" data-testid="settings-timezone">
-              <option v-for="tz in timezoneOptions" :key="tz.value" :value="tz.value">{{ tz.label }}</option>
+              <option v-for="tz in timezoneOptions" :key="tz.value" :value="tz.value">
+                {{ tz.label }}
+              </option>
             </select>
           </div>
 
           <div class="form-group">
             <label for="settings-unit-system">Unit System</label>
-            <select id="settings-unit-system" v-model="unitSystem" data-testid="settings-unit-system">
+            <select
+              id="settings-unit-system"
+              v-model="unitSystem"
+              data-testid="settings-unit-system"
+            >
               <option value="metric">Metric</option>
               <option value="imperial">Imperial</option>
             </select>
@@ -298,9 +316,24 @@ async function handleSaveCredentials() {
 
             <p class="section-help localization-help" data-testid="localization-help">
               Language and locale apply to widget content on rendered dashboards only — labels,
-              dates, and number formatting. They do not change the language of this admin
-              interface, which stays in English.
+              dates, and number formatting. They do not change the language of this admin interface,
+              which stays in English.
             </p>
+          </div>
+
+          <div class="form-group">
+            <label for="settings-event-retention">Event retention</label>
+            <select
+              id="settings-event-retention"
+              v-model.number="eventRetentionHours"
+              data-testid="settings-event-retention"
+            >
+              <option :value="12">12 hours</option>
+              <option :value="24">24 hours</option>
+              <option :value="72">3 days</option>
+              <option :value="168">7 days</option>
+            </select>
+            <p class="section-help">How long trace events are kept before automatic pruning.</p>
           </div>
 
           <div class="actions">
@@ -315,7 +348,6 @@ async function handleSaveCredentials() {
           </div>
         </form>
       </section>
-
     </template>
 
     <!-- Credentials section (independent of Global Settings) -->
@@ -368,12 +400,7 @@ async function handleSaveCredentials() {
         </div>
 
         <div class="actions">
-          <button
-            type="submit"
-            class="btn"
-            :disabled="credSaving"
-            data-testid="credentials-save"
-          >
+          <button type="submit" class="btn" :disabled="credSaving" data-testid="credentials-save">
             {{ credSaving ? 'Saving...' : 'Update Credentials' }}
           </button>
         </div>

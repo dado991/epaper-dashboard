@@ -1,5 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import type { DbClient } from '../../db/client.js';
+import { recordEvent } from '../events/recorder.js';
+import { isValidRetention } from '../events/retention.js';
+import { pruneEvents } from '../events/service.js';
 import type { CredentialsUpdate, Language, Locale, SettingsUpdate, UnitSystem } from './service.js';
 import {
   completeSetup,
@@ -36,6 +39,7 @@ interface SettingsUpdateBody {
   unitSystem?: unknown;
   language?: unknown;
   locale?: unknown;
+  eventRetentionHours?: unknown;
 }
 
 interface CredentialsUpdateBody {
@@ -135,8 +139,39 @@ export function registerSettingsRoutes(app: FastifyInstance, db: DbClient): void
       }
       patch.locale = body.locale as Locale;
     }
+    if ('eventRetentionHours' in body && body.eventRetentionHours !== undefined) {
+      if (typeof body.eventRetentionHours !== 'number' || !isValidRetention(body.eventRetentionHours)) {
+        return reply
+          .code(400)
+          .send({ error: 'eventRetentionHours must be one of the allowed values (12, 24, 72, 168)' });
+      }
+      patch.eventRetentionHours = body.eventRetentionHours;
+    }
 
     const updated = await updateSettings(db, patch);
+
+    // On a successful retention change, immediately prune events older than the
+    // new window. Fire-and-forget and idempotent, so a prune failure never
+    // breaks the settings save (Requirement 8.1).
+    if (patch.eventRetentionHours !== undefined) {
+      const cutoff = new Date(Date.now() - patch.eventRetentionHours * 3_600_000).toISOString();
+      void pruneEvents(db, cutoff).catch(() => {
+        /* fire-and-forget; idempotent */
+      });
+    }
+
+    // Record one settings-updated event summarizing which keys changed. The
+    // description lists only the changed field names, never their values and
+    // never any admin credential (credentials are handled by a separate route).
+    // Fire-and-forget with no entity reference (Requirements 13.1, 13.2, 13.3).
+    const changedKeys = Object.keys(patch);
+    if (changedKeys.length > 0) {
+      recordEvent(db, {
+        type: 'settings-updated',
+        description: `Settings updated: ${changedKeys.join(', ')}`,
+      });
+    }
+
     return reply.code(200).send(updated);
   });
 

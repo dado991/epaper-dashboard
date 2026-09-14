@@ -222,6 +222,7 @@ describe('DashboardRenderer provider context (DB-backed property)', () => {
            unit_system text NOT NULL,
            language text,
            locale text,
+           event_retention_hours integer NOT NULL DEFAULT 72,
            CONSTRAINT settings_single_row CHECK (id = 1)
          )`,
       )

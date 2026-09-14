@@ -1,6 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
+import { recordEvent } from '../events/recorder.js';
 import { getSlotCount, isValidLayoutTemplate } from './layoutTemplates.js';
 
 // ─── Error classes ──────────────────────────────────────────────────────────
@@ -97,6 +98,12 @@ export async function createDashboard(db: DbClient, input: CreateDashboardInput)
     })
     .returning();
 
+  recordEvent(db, {
+    type: 'dashboard-created',
+    description: `Dashboard created: id ${inserted!.id} (${inserted!.name})`,
+    dashboardId: inserted!.id,
+  });
+
   return formatDashboard(inserted!);
 }
 
@@ -138,6 +145,12 @@ export async function updateDashboard(
     .returning();
 
   if (!updated) throw new DashboardNotFoundError(id);
+
+  recordEvent(db, {
+    type: 'dashboard-updated',
+    description: `Dashboard updated: id ${updated.id} (${updated.name})`,
+    dashboardId: updated.id,
+  });
 
   let removedSlots: number[] = [];
 
@@ -181,7 +194,7 @@ export async function deleteDashboard(
   id: number,
   force = false,
 ): Promise<void> {
-  await getDashboard(db, id);
+  const dashboard = await getDashboard(db, id);
 
   // Check for references
   const referencingDevices = await db.query.devices.findMany({
@@ -220,6 +233,14 @@ export async function deleteDashboard(
   await db.delete(schema.renderCache).where(eq(schema.renderCache.dashboardId, id));
   // Remove the dashboard itself
   await db.delete(schema.dashboards).where(eq(schema.dashboards.id, id));
+
+  // Reference the just-deleted id: the entity ref is a plain nullable int,
+  // not an FK, so historical trace events outlive the entity (design §1).
+  recordEvent(db, {
+    type: 'dashboard-deleted',
+    description: `Dashboard deleted: id ${id} (${dashboard.name})`,
+    dashboardId: id,
+  });
 }
 
 /**
@@ -272,6 +293,12 @@ export async function cloneDashboard(db: DbClient, id: number) {
       })),
     );
   }
+
+  recordEvent(db, {
+    type: 'dashboard-created',
+    description: `Dashboard created: id ${newId} (${inserted!.name})`,
+    dashboardId: newId,
+  });
 
   return formatDashboard(inserted!);
 }

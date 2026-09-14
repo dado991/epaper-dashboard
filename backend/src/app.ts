@@ -9,6 +9,7 @@ import fastifyStatic from '@fastify/static';
 import type { DbClient } from './db/client.js';
 import { registerDashboardRoutes } from './modules/dashboards/routes.js';
 import { registerDeviceRoutes } from './modules/devices/routes.js';
+import { registerEventRoutes } from './modules/events/routes.js';
 import { registerImageServingRoutes } from './modules/image-serving/routes.js';
 import { registerRenderRoutes } from './modules/render/routes.js';
 import type { Logger } from './logger.js';
@@ -157,6 +158,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     registerDashboardRoutes(app, options.db, {
       renderer: options.renderer,
     });
+    registerEventRoutes(app, options.db);
 
     // Expose the configured image base URL so the frontend can show a
     // ready-to-use device image URL (pre-compiled with the API key).

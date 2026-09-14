@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
-import { getWidget, generateWidgetPreview } from '../api';
+import { getWidget, generateWidgetPreview, type EventQuery } from '../api';
 import { WIDGET_TYPE_REGISTRY } from '../components/widgets/index';
 import WidgetFormShell from '../components/widgets/WidgetFormShell.vue';
+import { useEventLog } from '../composables/useEventLog';
+import EventLog from '../components/EventLog.vue';
 
 const route = useRoute();
 const widgetId = Number(route.params.id);
+
+// Entity-scoped event log for this widget
+const eventQuery = ref<EventQuery>({ widgetId });
+const { events, loading: eventsLoading, reload: reloadEvents } = useEventLog(eventQuery);
 
 const widget = ref<{ name: string; type: string; refreshIntervalMinutes: number } | null>(null);
 const parsedConfig = ref<Record<string, unknown>>({});
@@ -151,6 +157,18 @@ async function handleGeneratePreview() {
           <span v-if="!previewImageUrl" class="preview-placeholder">No preview available</span>
         </div>
       </div>
+
+      <div class="events-section" style="margin-top: 1.5rem">
+        <EventLog
+          :events="events"
+          :loading="eventsLoading"
+          show-refresh
+          title="Recent events"
+          subtitle="Trace events scoped to this widget."
+          empty-text="No events for this widget."
+          @refresh="reloadEvents"
+        />
+      </div>
     </template>
   </div>
 </template>
@@ -215,5 +233,16 @@ async function handleGeneratePreview() {
 .preview-placeholder {
   color: #999;
   font-style: italic;
+}
+
+.events-title {
+  font-size: 1.1rem;
+  margin-bottom: 0.25rem;
+}
+
+.events-help {
+  font-size: 0.9rem;
+  color: #666;
+  margin-bottom: 0.75rem;
 }
 </style>

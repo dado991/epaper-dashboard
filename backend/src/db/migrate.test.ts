@@ -67,6 +67,7 @@ describe('runMigrations', () => {
         'dashboard_widgets',
         'dashboards',
         'devices',
+        'events',
         'render_cache',
         'schedules',
         'settings',

@@ -64,6 +64,11 @@ const router = createRouter({
       component: () => import('./views/DashboardEdit.vue'),
     },
     {
+      path: '/events',
+      name: 'events',
+      component: () => import('./views/EventsView.vue'),
+    },
+    {
       path: '/settings',
       name: 'settings',
       component: () => import('./views/SettingsView.vue'),

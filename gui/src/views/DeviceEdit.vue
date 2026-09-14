@@ -1,14 +1,20 @@
 <script setup lang="ts">
 import { ref, onMounted, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getDevice, updateDevice, regenerateDeviceToken, listDashboards, assignDashboardToDevice, resolveImageBaseUrl, ApiError, type Dashboard } from '../api';
+import { getDevice, updateDevice, regenerateDeviceToken, listDashboards, assignDashboardToDevice, resolveImageBaseUrl, ApiError, type Dashboard, type EventQuery } from '../api';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { useEventLog } from '../composables/useEventLog';
+import EventLog from '../components/EventLog.vue';
 
 const route = useRoute();
 const router = useRouter();
 const { confirm: confirmDialog } = useConfirmDialog();
 
 const deviceId = Number(route.params.id);
+
+// Entity-scoped event log for this device
+const eventQuery = ref<EventQuery>({ deviceId });
+const { events, loading: eventsLoading, reload: reloadEvents } = useEventLog(eventQuery);
 
 const name = ref('');
 const resolutionWidth = ref(800);
@@ -342,6 +348,21 @@ function fallbackCopy(text: string) {
             </div>
           </div>
         </div>
+      </div>
+
+      <hr style="margin: 1.5rem 0" />
+
+      <!-- Recent events for this device -->
+      <div class="section">
+        <EventLog
+          :events="events"
+          :loading="eventsLoading"
+          show-refresh
+          title="Recent events"
+          subtitle="Trace events scoped to this device."
+          empty-text="No events for this device."
+          @refresh="reloadEvents"
+        />
       </div>
     </template>
   </div>
