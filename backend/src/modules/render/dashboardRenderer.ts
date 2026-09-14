@@ -109,27 +109,29 @@ export class DashboardRenderer {
     // fallback), by attaching to the shared doRender promise. Recording is
     // fire-and-forget and never alters control flow (Req 12.1–12.6).
     const promise = this.doRender(dashboardId)
-      .then((result) => {
+      .then(async (result) => {
+        const label = await this.describeDashboard(dashboardId);
         recordEvent(
           this.db,
           result
             ? {
                 type: 'dashboard-render-success',
-                description: `Dashboard rendered: id ${dashboardId}`,
+                description: `Dashboard rendered: ${label}`,
                 dashboardId,
               }
             : {
                 type: 'dashboard-render-error',
-                description: `Dashboard render failed: id ${dashboardId}`,
+                description: `Dashboard render failed: ${label}`,
                 dashboardId,
               },
         );
         return result;
       })
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
+        const label = await this.describeDashboard(dashboardId);
         recordEvent(this.db, {
           type: 'dashboard-render-error',
-          description: `Dashboard render failed: ${String(err).slice(0, 300)}`,
+          description: `Dashboard render failed: ${label} — ${String(err).slice(0, 200)}`,
           dashboardId,
         });
         throw err;
@@ -140,6 +142,23 @@ export class DashboardRenderer {
 
     this.inFlight.set(dashboardId, promise);
     return promise;
+  }
+
+  /**
+   * Builds a secret-free label for a dashboard by id, including its name when
+   * available: `id <id> (<name>)`, falling back to `id <id>` when the dashboard
+   * can't be resolved (e.g. already deleted). Used only for trace descriptions.
+   */
+  private async describeDashboard(dashboardId: number): Promise<string> {
+    try {
+      const d = await this.db.query.dashboards.findFirst({
+        where: eq(schema.dashboards.id, dashboardId),
+        columns: { name: true },
+      });
+      return d?.name ? `id ${dashboardId} (${d.name})` : `id ${dashboardId}`;
+    } catch {
+      return `id ${dashboardId}`;
+    }
   }
 
   /** True if a render for this dashboardId is currently in progress. */
@@ -261,7 +280,7 @@ export class DashboardRenderer {
       // Record a light, low-noise success event (no fetched payload — Req 3.2).
       recordEvent(this.db, {
         type: 'widget-fetch-success',
-        description: `Widget fetch ok: ${widget.type}`,
+        description: `Widget fetch ok: id ${widget.id} (${widget.name}) [${widget.type}]`,
         widgetId: widget.id,
       });
     } catch (err) {
@@ -281,7 +300,7 @@ export class DashboardRenderer {
       // Record the failure with a bounded failure-reason summary (Req 3.3, 3.4).
       recordEvent(this.db, {
         type: 'widget-fetch-error',
-        description: `Widget fetch failed: ${String(err).slice(0, 300)}`,
+        description: `Widget fetch failed: id ${widget.id} (${widget.name}) [${widget.type}] — ${String(err).slice(0, 200)}`,
         widgetId: widget.id,
       });
     }

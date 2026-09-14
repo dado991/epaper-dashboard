@@ -100,7 +100,7 @@ export async function createDashboard(db: DbClient, input: CreateDashboardInput)
 
   recordEvent(db, {
     type: 'dashboard-created',
-    description: `Dashboard created: ${inserted!.name}`,
+    description: `Dashboard created: id ${inserted!.id} (${inserted!.name})`,
     dashboardId: inserted!.id,
   });
 
@@ -148,7 +148,7 @@ export async function updateDashboard(
 
   recordEvent(db, {
     type: 'dashboard-updated',
-    description: `Dashboard updated: ${updated.name}`,
+    description: `Dashboard updated: id ${updated.id} (${updated.name})`,
     dashboardId: updated.id,
   });
 
@@ -194,7 +194,7 @@ export async function deleteDashboard(
   id: number,
   force = false,
 ): Promise<void> {
-  await getDashboard(db, id);
+  const dashboard = await getDashboard(db, id);
 
   // Check for references
   const referencingDevices = await db.query.devices.findMany({
@@ -238,7 +238,7 @@ export async function deleteDashboard(
   // not an FK, so historical trace events outlive the entity (design §1).
   recordEvent(db, {
     type: 'dashboard-deleted',
-    description: `Dashboard deleted: id ${id}`,
+    description: `Dashboard deleted: id ${id} (${dashboard.name})`,
     dashboardId: id,
   });
 }
@@ -296,7 +296,7 @@ export async function cloneDashboard(db: DbClient, id: number) {
 
   recordEvent(db, {
     type: 'dashboard-created',
-    description: `Dashboard created: ${inserted!.name}`,
+    description: `Dashboard created: id ${newId} (${inserted!.name})`,
     dashboardId: newId,
   });
 

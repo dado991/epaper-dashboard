@@ -427,7 +427,7 @@ export async function createWidget(
 
   recordEvent(db, {
     type: 'widget-created',
-    description: `Widget created: ${inserted!.name} (${inserted!.type})`,
+    description: `Widget created: id ${inserted!.id} (${inserted!.name}) [${inserted!.type}]`,
     widgetId: inserted!.id,
   });
 
@@ -573,7 +573,7 @@ export async function updateWidget(
 
   recordEvent(db, {
     type: 'widget-updated',
-    description: `Widget updated: ${updated!.name} (${updated!.type})`,
+    description: `Widget updated: id ${updated!.id} (${updated!.name}) [${updated!.type}]`,
     widgetId: updated!.id,
   });
 
@@ -612,7 +612,7 @@ export async function deleteWidget(db: DbClient, id: number) {
 
   recordEvent(db, {
     type: 'widget-deleted',
-    description: `Widget deleted: ${existing.name} (${existing.type})`,
+    description: `Widget deleted: id ${id} (${existing.name}) [${existing.type}]`,
     widgetId: id,
   });
 }
@@ -654,7 +654,7 @@ export async function cloneWidget(
 
   recordEvent(db, {
     type: 'widget-created',
-    description: `Widget created: ${inserted!.name} (${inserted!.type})`,
+    description: `Widget created: id ${newId} (${inserted!.name}) [${inserted!.type}]`,
     widgetId: newId,
   });
 

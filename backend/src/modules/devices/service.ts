@@ -72,7 +72,7 @@ export async function createDevice(
   // plaintext token is never included in the description (Req 5.2).
   recordEvent(db, {
     type: 'device-created',
-    description: `Device created: ${inserted.name}`,
+    description: `Device created: id ${inserted.id} (${inserted.name})`,
     deviceId: inserted.id,
   });
 
@@ -135,7 +135,7 @@ export async function updateDevice(
   if (updated) {
     recordEvent(db, {
       type: 'device-updated',
-      description: `Device updated: ${updated.name}`,
+      description: `Device updated: id ${updated.id} (${updated.name})`,
       deviceId: updated.id,
     });
   }
@@ -153,7 +153,7 @@ export async function deleteDevice(db: DbClient, id: number): Promise<boolean> {
   if (deleted) {
     recordEvent(db, {
       type: 'device-deleted',
-      description: `Device deleted: ${deleted.name}`,
+      description: `Device deleted: id ${deleted.id} (${deleted.name})`,
       deviceId: deleted.id,
     });
   }
@@ -187,7 +187,7 @@ export async function regenerateDeviceToken(db: DbClient, id: number): Promise<D
   // token value (Req 5.2).
   recordEvent(db, {
     type: 'device-token-refreshed',
-    description: `Device token refreshed: ${updated.name}`,
+    description: `Device token refreshed: id ${updated.id} (${updated.name})`,
     deviceId: updated.id,
   });
 
