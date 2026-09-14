@@ -1,0 +1,10 @@
+export { default as IconSun } from './IconSun.vue';
+export { default as IconMoon } from './IconMoon.vue';
+export { default as IconLandscape } from './IconLandscape.vue';
+export { default as IconPortrait } from './IconPortrait.vue';
+export { default as IconChevron } from './IconChevron.vue';
+export { default as IconCheck } from './IconCheck.vue';
+export { default as IconClose } from './IconClose.vue';
+export { default as IconSearch } from './IconSearch.vue';
+export { default as IconPlus } from './IconPlus.vue';
+export { default as IconMinus } from './IconMinus.vue';

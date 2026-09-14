@@ -140,6 +140,8 @@ export const settings = sqliteTable(
     language: text('language').notNull().default('en'),
     // 'en' | 'it' — BCP 47 formatting locale
     locale: text('locale').notNull().default('en'),
+    // 'light' | 'dark' — admin UI theme
+    theme: text('theme').notNull().default('light'),
     // Event-trace retention window in hours; constrained to {12, 24, 72, 168}
     // at the application layer (see modules/events/retention.ts).
     eventRetentionHours: integer('event_retention_hours').notNull().default(72),

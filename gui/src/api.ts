@@ -60,6 +60,7 @@ export interface SettingsView {
   language: 'en' | 'it';
   locale: 'en' | 'it';
   eventRetentionHours: number;
+  theme: 'light' | 'dark';
 }
 
 export function getSettings() {

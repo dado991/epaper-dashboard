@@ -471,6 +471,33 @@ describe('events table migration (0007)', () => {
     expect(found?.eventRetentionHours).toBe(72);
   });
 
+  // _Requirements: 10.1, 10.2_ — migration 0008 adds the theme column.
+  it('adds the settings.theme column defaulting to light, not null', () => {
+    const { sqlite } = open();
+
+    const columns = sqlite.prepare(`PRAGMA table_info('settings')`).all() as TableColumnInfo[];
+    const theme = columns.find((c) => c.name === 'theme');
+
+    expect(theme).toBeDefined();
+    expect(theme!.notnull).toBe(1);
+    // SQLite reports the default with surrounding quotes for a text literal.
+    expect(theme!.dflt_value).toBe("'light'");
+  });
+
+  it('defaults settings.theme to light when a row is inserted without it', async () => {
+    const { db } = open();
+
+    await db.insert(schema.settings).values({
+      adminUsername: 'admin',
+      adminPasswordHash: 'hashed-pw',
+      timezone: 'Europe/Rome',
+      unitSystem: 'metric',
+    });
+
+    const found = await db.query.settings.findFirst();
+    expect(found?.theme).toBe('light');
+  });
+
   it('inserts and reads back an event round-trip', async () => {
     const { db } = open();
 

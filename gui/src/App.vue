@@ -2,12 +2,14 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getSetupStatus, getMe, ApiError } from './api';
+import { useTheme } from './composables/useTheme';
 import AppLayout from './components/AppLayout.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
 
 const route = useRoute();
 const router = useRouter();
 const loading = ref(true);
+const { initFromSettings } = useTheme();
 
 const isBareRoute = computed(() => {
   return route.path.startsWith('/setup') || route.path.startsWith('/login');
@@ -15,6 +17,11 @@ const isBareRoute = computed(() => {
 
 onMounted(async () => {
   try {
+    // Apply the persisted theme before routed content renders (Req 2.4).
+    // initFromSettings catches settings-absent/load-failure internally and
+    // falls back to prefers-color-scheme / light, so it never blocks the app.
+    await initFromSettings();
+
     const { setupComplete } = await getSetupStatus();
     if (!setupComplete) {
       await router.replace('/setup');
@@ -58,6 +65,184 @@ onMounted(async () => {
 </template>
 
 <style>
+/*
+ * Two-tier design-token system (design §1).
+ *
+ * Tier 1 — primitive palette: raw, theme-independent values. Internal only;
+ * components MUST NOT reference these directly, only the Tier-2 semantic tokens.
+ *
+ * Tier 2 — semantic tokens: what components reference. Light values live on
+ * `:root`; dark values override only the semantic tier under
+ * `[data-theme='dark']` on <html>. Theming is driven entirely by the
+ * `data-theme` attribute (set from the persisted Settings value); we do NOT
+ * use `prefers-color-scheme` as a live CSS media query here.
+ */
+:root {
+  /* Tier 1 — primitive palette (Palette A "Slate + Teal", recommended, §2) */
+  --slate-50: #f7f9fb;
+  --slate-100: #eef2f6;
+  --slate-200: #dbe3ea;
+  --slate-600: #475569;
+  --slate-700: #334155;
+  --slate-900: #0f172a;
+  --teal-500: #0d9488;
+  --teal-600: #0f766e;
+  --red-600: #dc2626;
+  --green-600: #16a34a;
+  --amber-500: #d97706;
+
+  /* Tier 2 — semantic tokens (light; dark overrides below) */
+  --color-bg: var(--slate-50);
+  --color-surface: #ffffff;
+  --color-surface-alt: var(--slate-100);
+  --color-text: var(--slate-900);
+  --color-text-muted: var(--slate-600);
+  --color-border: var(--slate-200);
+  --color-primary: var(--teal-600);
+  --color-primary-hover: var(--teal-500);
+  --color-on-primary: #ffffff;
+  --color-danger: var(--red-600);
+  --color-success: var(--green-600);
+  --color-warning: var(--amber-500);
+
+  /* status/badge variants (replace .badge-ok/.badge-error/.badge-pending) */
+  --color-badge-bg: var(--slate-200);
+  --color-badge-text: var(--slate-700);
+  --color-badge-ok-bg: #d4f3df;
+  --color-badge-ok-text: #0f5132;
+  --color-badge-error-bg: #fbdcdc;
+  --color-badge-error-text: #842029;
+  --color-badge-pending-bg: #fdf0cf;
+  --color-badge-pending-text: #7a5b00;
+
+  /* spacing scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+
+  /* radii */
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  /* font sizes */
+  --font-xs: 0.7rem;
+  --font-sm: 0.85rem;
+  --font-md: 1rem;
+  --font-lg: 1.25rem;
+  --font-xl: 1.5rem;
+
+  /* touch */
+  --touch-min: 44px;
+}
+
+[data-theme='dark'] {
+  --color-bg: #0f172a;
+  --color-surface: #1e293b;
+  --color-surface-alt: #273449;
+  --color-text: #e5edf5;
+  --color-text-muted: #a3b1c2;
+  --color-border: #33445c;
+  --color-primary: #2dd4bf;
+  --color-primary-hover: #5eead4;
+  --color-on-primary: #04201c;
+  --color-danger: #f87171;
+  --color-success: #4ade80;
+  --color-warning: #fbbf24;
+  --color-badge-bg: #33445c;
+  --color-badge-text: #cbd5e1;
+  --color-badge-ok-bg: #14532d;
+  --color-badge-ok-text: #bbf7d0;
+  --color-badge-error-bg: #4c1d1d;
+  --color-badge-error-text: #fecaca;
+  --color-badge-pending-bg: #422f06;
+  --color-badge-pending-text: #fde68a;
+}
+
+/*
+ * Palette selection for REVIEW CHECKPOINT (Task 1.2, design §2).
+ *
+ * Palette A ("Slate + Teal", recommended) is active by DEFAULT — its values
+ * live on `:root` / `[data-theme='dark']` above. To compare the alternatives
+ * during review, set `data-palette` on <html>:
+ *
+ *   document.documentElement.setAttribute('data-palette', 'b'); // Neutral + Indigo
+ *   document.documentElement.setAttribute('data-palette', 'c'); // Warm Gray + Amber
+ *   document.documentElement.removeAttribute('data-palette');    // back to Palette A
+ *
+ * These overrides touch ONLY the Tier-2 semantic-token values (design §1); the
+ * Tier-1 primitives and all structural CSS stay stable. Dark variants combine
+ * with `[data-theme='dark']`. Palette A remains the default when no
+ * `data-palette` is set.
+ */
+
+/* Palette B — "Neutral + Indigo" (light) */
+[data-palette='b'] {
+  --color-bg: #f6f7f9;
+  --color-surface: #ffffff;
+  --color-surface-alt: #eef0f3;
+  --color-text: #111827;
+  --color-text-muted: #4b5563;
+  --color-border: #e2e5ea;
+  --color-primary: #4f46e5;
+  --color-primary-hover: #6366f1;
+  --color-on-primary: #ffffff;
+  --color-danger: #dc2626;
+  --color-success: #15803d;
+  --color-warning: #b45309;
+}
+
+/* Palette B — "Neutral + Indigo" (dark) */
+[data-palette='b'][data-theme='dark'] {
+  --color-bg: #111827;
+  --color-surface: #1f2937;
+  --color-surface-alt: #2a3646;
+  --color-text: #e5e7eb;
+  --color-text-muted: #9ca3af;
+  --color-border: #374151;
+  --color-primary: #818cf8;
+  --color-primary-hover: #a5b4fc;
+  --color-on-primary: #111827;
+  --color-danger: #f87171;
+  --color-success: #4ade80;
+  --color-warning: #fbbf24;
+}
+
+/* Palette C — "Warm Gray + Amber" (light) */
+[data-palette='c'] {
+  --color-bg: #faf9f7;
+  --color-surface: #ffffff;
+  --color-surface-alt: #f2efea;
+  --color-text: #1c1917;
+  --color-text-muted: #57534e;
+  --color-border: #e7e2dc;
+  --color-primary: #b45309;
+  --color-primary-hover: #d97706;
+  --color-on-primary: #ffffff;
+  --color-danger: #dc2626;
+  --color-success: #15803d;
+  --color-warning: #a16207;
+}
+
+/* Palette C — "Warm Gray + Amber" (dark) */
+[data-palette='c'][data-theme='dark'] {
+  --color-bg: #1c1917;
+  --color-surface: #292524;
+  --color-surface-alt: #35302b;
+  --color-text: #f5f0ea;
+  --color-text-muted: #a8a29e;
+  --color-border: #44403c;
+  --color-primary: #fbbf24;
+  --color-primary-hover: #fcd34d;
+  --color-on-primary: #231a0a;
+  --color-danger: #f87171;
+  --color-success: #4ade80;
+  --color-warning: #facc15;
+}
+
 * {
   margin: 0;
   padding: 0;
@@ -69,8 +254,8 @@ body {
     system-ui,
     -apple-system,
     sans-serif;
-  background: #fafafa;
-  color: #1a1a1a;
+  background: var(--color-bg);
+  color: var(--color-text);
   overflow: hidden;
 }
 
@@ -132,13 +317,36 @@ h1 {
 .form-group input,
 .form-group select {
   width: 100%;
+  min-height: var(--touch-min);
   padding: 0.5rem;
   border: 1px solid #ccc;
   border-radius: 4px;
   font-size: 1rem;
 }
 
+/*
+ * Responsive form-grid utility (design §7): single column on mobile, two
+ * columns from the tablet breakpoint up. Full-width fields (name, long help
+ * text) span both columns via the `.form-grid__full` modifier.
+ */
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-4);
+}
+
+@media (min-width: 768px) {
+  .form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .form-grid__full {
+    grid-column: 1 / -1;
+  }
+}
+
 .btn {
+  min-height: var(--touch-min);
   padding: 0.5rem 1rem;
   border: 1px solid #333;
   border-radius: 4px;
@@ -263,24 +471,24 @@ th {
   font-size: 0.7rem;
   padding: 0.15rem 0.5rem;
   border-radius: 3px;
-  background: #e0e0e0;
-  color: #333;
+  background: var(--color-badge-bg);
+  color: var(--color-badge-text);
   text-transform: uppercase;
   font-weight: 500;
 }
 
 .badge-ok {
-  background: #d4edda;
-  color: #155724;
+  background: var(--color-badge-ok-bg);
+  color: var(--color-badge-ok-text);
 }
 
 .badge-error {
-  background: #f8d7da;
-  color: #721c24;
+  background: var(--color-badge-error-bg);
+  color: var(--color-badge-error-text);
 }
 
 .badge-pending {
-  background: #fff3cd;
-  color: #856404;
+  background: var(--color-badge-pending-bg);
+  color: var(--color-badge-pending-text);
 }
 </style>

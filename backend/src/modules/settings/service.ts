@@ -11,10 +11,14 @@ export type UnitSystem = 'metric' | 'imperial';
 export type Language = 'en' | 'it';
 export type Locale = 'en' | 'it';
 
+export type Theme = 'light' | 'dark';
+
 /** Supported `language` values, shared between service and route validation. */
 export const SUPPORTED_LANGUAGES = new Set<Language>(['en', 'it']);
 /** Supported `locale` values, shared between service and route validation. */
 export const SUPPORTED_LOCALES = new Set<Locale>(['en', 'it']);
+/** Supported `theme` values, shared between service and route validation. */
+export const SUPPORTED_THEMES = new Set<Theme>(['light', 'dark']);
 
 /** The non-secret projection of the single settings row. */
 export interface SettingsView {
@@ -22,6 +26,7 @@ export interface SettingsView {
   unitSystem: UnitSystem;
   language: Language;
   locale: Locale;
+  theme: Theme;
   eventRetentionHours: number;
 }
 
@@ -31,6 +36,7 @@ export interface SettingsUpdate {
   unitSystem?: UnitSystem;
   language?: Language;
   locale?: Locale;
+  theme?: Theme;
   eventRetentionHours?: number;
 }
 
@@ -163,6 +169,7 @@ function toSettingsView(row: typeof schema.settings.$inferSelect): SettingsView 
     unitSystem: row.unitSystem as UnitSystem,
     language: row.language as Language,
     locale: row.locale as Locale,
+    theme: row.theme as Theme,
     eventRetentionHours: row.eventRetentionHours,
   };
 }
@@ -199,6 +206,9 @@ export async function updateSettings(
   }
   if (update.locale !== undefined) {
     patch.locale = update.locale;
+  }
+  if (update.theme !== undefined) {
+    patch.theme = update.theme;
   }
   if (update.eventRetentionHours !== undefined) {
     patch.eventRetentionHours = update.eventRetentionHours;

@@ -8,6 +8,17 @@ import {
   ApiError,
   type SettingsView,
 } from '../api';
+import AppSegmented from '../components/controls/AppSegmented.vue';
+import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
+import { IconSun, IconMoon } from '../components/icons';
+import { useTheme } from '../composables/useTheme';
+
+const { applyTheme } = useTheme();
+
+const themeOptions: SegmentedOption<SettingsView['theme']>[] = [
+  { value: 'light', label: 'Light', icon: IconSun },
+  { value: 'dark', label: 'Dark', icon: IconMoon },
+];
 
 // --- Global Settings section ---
 const timezone = ref('');
@@ -15,6 +26,7 @@ const unitSystem = ref<SettingsView['unitSystem']>('metric');
 const language = ref<SettingsView['language']>('en');
 const locale = ref<SettingsView['locale']>('en');
 const eventRetentionHours = ref<number>(72);
+const theme = ref<SettingsView['theme']>('light');
 
 // Generate timezone options with GMT offset
 const baseTimezoneOptions: { value: string; label: string }[] = (() => {
@@ -87,7 +99,8 @@ const dirty = computed(() => {
     unitSystem.value !== snapshot.unitSystem ||
     language.value !== snapshot.language ||
     locale.value !== snapshot.locale ||
-    eventRetentionHours.value !== snapshot.eventRetentionHours
+    eventRetentionHours.value !== snapshot.eventRetentionHours ||
+    theme.value !== snapshot.theme
   );
 });
 
@@ -98,6 +111,14 @@ function applySnapshot(settings: SettingsView) {
   language.value = settings.language;
   locale.value = settings.locale;
   eventRetentionHours.value = settings.eventRetentionHours;
+  theme.value = settings.theme;
+}
+
+// Live preview: apply the selected theme immediately on change (Req 2.2), and
+// track it in the dirty snapshot so it persists via updateSettings on save.
+function handleThemeChange(selected: SettingsView['theme']) {
+  theme.value = selected;
+  applyTheme(selected);
 }
 
 async function loadSettings() {
@@ -135,6 +156,7 @@ async function handleSaveSettings() {
     if (!snapshot || locale.value !== snapshot.locale) patch.locale = locale.value;
     if (!snapshot || eventRetentionHours.value !== snapshot.eventRetentionHours)
       patch.eventRetentionHours = eventRetentionHours.value;
+    if (!snapshot || theme.value !== snapshot.theme) patch.theme = theme.value;
 
     const updated = await updateSettings(patch);
     applySnapshot(updated);
@@ -273,6 +295,17 @@ async function handleSaveCredentials() {
         </div>
 
         <form @submit.prevent="handleSaveSettings">
+          <div class="form-group">
+            <label for="settings-theme">Theme</label>
+            <AppSegmented
+              :model-value="theme"
+              :options="themeOptions"
+              aria-label="Theme"
+              data-testid="settings-theme"
+              @update:model-value="handleThemeChange"
+            />
+          </div>
+
           <div class="form-group">
             <label for="settings-timezone">Timezone</label>
             <select id="settings-timezone" v-model="timezone" data-testid="settings-timezone">
