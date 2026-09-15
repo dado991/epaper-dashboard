@@ -9,8 +9,23 @@ import {
   ApiError,
   type Dashboard,
 } from '../api';
+import { AppSegmented } from '../components/controls';
+import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
+import { IconLandscape, IconPortrait, IconSun, IconMoon } from '../components/icons';
 
 const router = useRouter();
+
+// Orientation/color-mode preserve their string-enum value contract; AppSegmented
+// renders labeled (icon) options (design §4 control-mapping).
+const orientationOptions: SegmentedOption<string>[] = [
+  { value: 'landscape', label: 'Landscape', icon: IconLandscape },
+  { value: 'portrait', label: 'Portrait', icon: IconPortrait },
+];
+
+const colorModeOptions: SegmentedOption<string>[] = [
+  { value: 'monochrome', label: 'Monochrome', icon: IconMoon },
+  { value: 'color', label: 'Color', icon: IconSun },
+];
 
 // Step control: 'form' -> 'assign' -> 'token'
 const step = ref<'form' | 'assign' | 'token'>('form');
@@ -192,10 +207,8 @@ async function copyUrl() {
 
     <!-- Step 3: Device Token display -->
     <div v-if="step === 'token'" class="api-key-box" data-testid="api-key-display">
-      <h2 style="color: #c0392b; margin-bottom: 0.5rem">Device Token Generated</h2>
-      <p style="margin-bottom: 0.75rem; font-size: 0.9rem">
-        Copy this token now. It will <strong>not be shown again</strong>.
-      </p>
+      <h2 class="token-heading">Device Token Generated</h2>
+      <p class="token-note">Copy this token now. It will <strong>not be shown again</strong>.</p>
       <div class="key-row">
         <code data-testid="api-key-value">{{ deviceToken }}</code>
         <button class="btn" @click="copyKey" data-testid="copy-key-btn">
@@ -204,25 +217,18 @@ async function copyUrl() {
       </div>
 
       <!-- Pre-compiled image URL -->
-      <div v-if="imageUrl" style="margin-top: 1.25rem" data-testid="image-url-display">
-        <h3 style="margin-bottom: 0.5rem">Device Image URL</h3>
-        <p style="margin-bottom: 0.5rem; font-size: 0.9rem">
-          Use this URL on the device to fetch its rendered dashboard image:
-        </p>
+      <div v-if="imageUrl" class="url-block" data-testid="image-url-display">
+        <h3 class="url-heading">Device Image URL</h3>
+        <p class="url-note">Use this URL on the device to fetch its rendered dashboard image:</p>
         <div class="key-row">
-          <code data-testid="image-url-value" style="word-break: break-all">{{ imageUrl }}</code>
+          <code data-testid="image-url-value" class="url-code">{{ imageUrl }}</code>
           <button class="btn" @click="copyUrl" data-testid="copy-url-btn">
             {{ urlCopied ? 'Copied!' : 'Copy' }}
           </button>
         </div>
       </div>
 
-      <button
-        class="btn"
-        style="margin-top: 1rem"
-        @click="router.push('/')"
-        data-testid="go-to-devices-btn"
-      >
+      <button class="btn go-devices-btn" @click="router.push('/')" data-testid="go-to-devices-btn">
         Go to Device List
       </button>
     </div>
@@ -230,9 +236,7 @@ async function copyUrl() {
     <!-- Step 2: Assign Dashboard -->
     <div v-else-if="step === 'assign'" data-testid="assign-step">
       <h2>Assign Dashboard</h2>
-      <p style="margin-bottom: 1rem; font-size: 0.9rem; color: #555">
-        Select a compatible dashboard for this device, or skip this step.
-      </p>
+      <p class="assign-intro">Select a compatible dashboard for this device, or skip this step.</p>
 
       <div v-if="assignError" class="error-msg">{{ assignError }}</div>
 
@@ -290,7 +294,7 @@ async function copyUrl() {
       </template>
 
       <template v-else>
-        <p style="margin-bottom: 1rem; font-size: 0.9rem; color: #888">
+        <p class="assign-empty">
           No compatible dashboards found. Create a dashboard with matching resolution, orientation,
           and color mode.
         </p>
@@ -302,47 +306,53 @@ async function copyUrl() {
     <form v-else @submit.prevent="handleSubmit">
       <div v-if="error" class="error-msg">{{ error }}</div>
 
-      <div class="form-group">
-        <label for="device-name">Name</label>
-        <input id="device-name" v-model="name" type="text" data-testid="device-name" />
-      </div>
+      <div class="form-grid">
+        <div class="form-group form-grid__full">
+          <label for="device-name">Name</label>
+          <input id="device-name" v-model="name" type="text" data-testid="device-name" />
+        </div>
 
-      <div class="form-group">
-        <label for="device-width">Resolution Width</label>
-        <input
-          id="device-width"
-          v-model.number="resolutionWidth"
-          type="number"
-          min="1"
-          data-testid="device-width"
-        />
-      </div>
+        <div class="form-group">
+          <label for="device-width">Resolution Width</label>
+          <input
+            id="device-width"
+            v-model.number="resolutionWidth"
+            type="number"
+            min="1"
+            data-testid="device-width"
+          />
+        </div>
 
-      <div class="form-group">
-        <label for="device-height">Resolution Height</label>
-        <input
-          id="device-height"
-          v-model.number="resolutionHeight"
-          type="number"
-          min="1"
-          data-testid="device-height"
-        />
-      </div>
+        <div class="form-group">
+          <label for="device-height">Resolution Height</label>
+          <input
+            id="device-height"
+            v-model.number="resolutionHeight"
+            type="number"
+            min="1"
+            data-testid="device-height"
+          />
+        </div>
 
-      <div class="form-group">
-        <label for="device-orientation">Orientation</label>
-        <select id="device-orientation" v-model="orientation" data-testid="device-orientation">
-          <option value="landscape">Landscape</option>
-          <option value="portrait">Portrait</option>
-        </select>
-      </div>
+        <div class="form-group">
+          <label id="device-orientation-label">Orientation</label>
+          <AppSegmented
+            v-model="orientation"
+            :options="orientationOptions"
+            aria-label="Orientation"
+            data-testid="device-orientation"
+          />
+        </div>
 
-      <div class="form-group">
-        <label for="device-color-mode">Color Mode</label>
-        <select id="device-color-mode" v-model="colorMode" data-testid="device-color-mode">
-          <option value="monochrome">Monochrome</option>
-          <option value="color">Color</option>
-        </select>
+        <div class="form-group">
+          <label id="device-color-mode-label">Color Mode</label>
+          <AppSegmented
+            v-model="colorMode"
+            :options="colorModeOptions"
+            aria-label="Color Mode"
+            data-testid="device-color-mode"
+          />
+        </div>
       </div>
 
       <div class="actions">
@@ -357,48 +367,94 @@ async function copyUrl() {
 
 <style scoped>
 .api-key-box {
-  background: #fff3cd;
-  border: 2px solid #ffc107;
-  border-radius: 8px;
-  padding: 1.5rem;
-  margin-bottom: 1.5rem;
+  background: var(--color-badge-pending-bg);
+  border: 2px solid var(--color-warning);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  margin-bottom: var(--space-5);
+}
+
+.token-heading {
+  color: var(--color-danger);
+  margin-bottom: var(--space-2);
+}
+
+.token-note {
+  margin-bottom: var(--space-3);
+  font-size: var(--font-sm);
+  color: var(--color-text);
+}
+
+.url-block {
+  margin-top: var(--space-5);
+}
+
+.url-heading {
+  margin-bottom: var(--space-2);
+}
+
+.url-note {
+  margin-bottom: var(--space-2);
+  font-size: var(--font-sm);
+  color: var(--color-text);
+}
+
+.url-code {
+  word-break: break-all;
+}
+
+.go-devices-btn {
+  margin-top: var(--space-4);
 }
 
 .key-row {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  background: #fff;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  padding: 0.5rem;
+  gap: var(--space-3);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
 }
 
 .key-row code {
   flex: 1;
-  font-size: 0.85rem;
+  min-width: 0;
+  font-size: var(--font-sm);
   word-break: break-all;
+}
+
+.assign-intro {
+  margin-bottom: var(--space-4);
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+}
+
+.assign-empty {
+  margin-bottom: var(--space-4);
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
 }
 
 .dashboard-options {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 0.75rem;
-  margin-bottom: 1.25rem;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
 }
 
 .dashboard-option {
   cursor: pointer;
-  border: 2px solid #e0e0e0;
+  border: 2px solid var(--color-border);
   transition:
     border-color 0.15s ease,
     box-shadow 0.15s ease;
 }
 
 .dashboard-option .card-preview {
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid var(--color-border);
   margin: -1rem -1rem 0.75rem -1rem;
-  border-radius: 6px 6px 0 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
   overflow: hidden;
   background: #f5f5f5;
   min-height: 60px;
@@ -416,16 +472,17 @@ async function copyUrl() {
 }
 
 .dashboard-option:hover {
-  border-color: #999;
+  border-color: var(--color-text-muted);
 }
 
 .dashboard-option--selected {
-  border-color: #333;
-  box-shadow: 0 0 0 1px #333;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
 }
 
 .assign-actions {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--space-2);
+  flex-wrap: wrap;
 }
 </style>

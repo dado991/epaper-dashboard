@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 // v14 exposes VueDatePicker as a named export in its type definitions
 // (there is no default export in the .d.ts), so import it by name.
 import { VueDatePicker } from '@vuepic/vue-datepicker';
@@ -8,6 +8,7 @@ import { enUS, it } from 'date-fns/locale';
 import { getSettings, listDevices, listEventTypes, type Device, type EventQuery } from '../api';
 import { useEventLog } from '../composables/useEventLog';
 import EventLog from '../components/EventLog.vue';
+import { AppSelect } from '../components/controls';
 
 // Reactive query driving the event fetch. Replaced (not mutated) on every
 // filter change so the deep watch in useEventLog fires and re-queries.
@@ -55,6 +56,19 @@ const deviceId = ref('');
 const fromDate = ref<Date | null>(null);
 const toDate = ref<Date | null>(null);
 
+// AppSelect option lists (styled native <select>). A leading "All" entry keeps
+// the previous no-filter behavior; values stay strings so applyFilters' query
+// mapping is unchanged.
+const eventTypeOptions = computed<{ value: string; label: string }[]>(() => [
+  { value: '', label: 'All' },
+  ...eventTypes.value.map((type) => ({ value: type, label: type })),
+]);
+
+const deviceOptions = computed<{ value: string; label: string }[]>(() => [
+  { value: '', label: 'All' },
+  ...devices.value.map((device) => ({ value: String(device.id), label: device.name })),
+]);
+
 /**
  * Converts a picker Date to an ISO string, or undefined when the picker is
  * cleared (null means "no bound").
@@ -92,31 +106,23 @@ function applyFilters() {
 
     <section class="filters" data-testid="events-filters">
       <div class="form-group">
-        <label for="events-filter-type">Event Type</label>
-        <select
-          id="events-filter-type"
+        <label id="events-filter-type-label">Event Type</label>
+        <AppSelect
           v-model="eventType"
+          :options="eventTypeOptions"
           data-testid="events-filter-type"
-          @change="applyFilters"
-        >
-          <option value="">All</option>
-          <option v-for="type in eventTypes" :key="type" :value="type">{{ type }}</option>
-        </select>
+          @update:model-value="applyFilters"
+        />
       </div>
 
       <div class="form-group">
-        <label for="events-filter-device">Device</label>
-        <select
-          id="events-filter-device"
+        <label id="events-filter-device-label">Device</label>
+        <AppSelect
           v-model="deviceId"
+          :options="deviceOptions"
           data-testid="events-filter-device"
-          @change="applyFilters"
-        >
-          <option value="">All</option>
-          <option v-for="device in devices" :key="device.id" :value="String(device.id)">
-            {{ device.name }}
-          </option>
-        </select>
+          @update:model-value="applyFilters"
+        />
       </div>
 
       <div class="form-group">
@@ -180,8 +186,8 @@ function applyFilters() {
 .filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 1rem;
-  margin-bottom: 1rem;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
 }
 
 .filters .form-group {
@@ -196,8 +202,9 @@ function applyFilters() {
 }
 
 .events-refresh {
-  padding: 0.2rem 0.45rem;
-  font-size: 0.9rem;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
+  font-size: var(--font-md);
   line-height: 1;
 }
 </style>

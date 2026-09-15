@@ -9,6 +9,7 @@ import {
   listWidgets,
   previewWidgetData,
   updateWidget,
+  WidgetInUseError,
   WidgetNotFoundError,
   WidgetTypeNotFoundError,
   type WidgetPreviewRendererOptions,
@@ -421,6 +422,13 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
       await deleteWidget(db, id);
       return reply.code(204).send();
     } catch (error) {
+      if (error instanceof WidgetInUseError) {
+        return reply.code(409).send({
+          error:
+            'This widget is in use by one or more dashboards and cannot be deleted. Remove it from those dashboards first.',
+          dashboardIds: error.dashboardIds,
+        });
+      }
       if (error instanceof WidgetNotFoundError) {
         return reply.code(404).send({ error: error.message });
       }

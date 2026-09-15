@@ -1,17 +1,27 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { useRoute } from 'vue-router';
-import { getWidget, generateWidgetPreview, type EventQuery } from '../api';
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import {
+  getWidget,
+  generateWidgetPreview,
+  cloneWidget,
+  deleteWidget,
+  ApiError,
+  type EventQuery,
+} from '../api';
 import { WIDGET_TYPE_REGISTRY } from '../components/widgets/index';
 import WidgetFormShell from '../components/widgets/WidgetFormShell.vue';
 import { useEventLog } from '../composables/useEventLog';
+import { useConfirmDialog } from '../composables/useConfirmDialog';
 import EventLog from '../components/EventLog.vue';
 
 const route = useRoute();
-const widgetId = Number(route.params.id);
+const router = useRouter();
+const { confirm } = useConfirmDialog();
+const widgetId = computed(() => Number(route.params.id));
 
 // Entity-scoped event log for this widget
-const eventQuery = ref<EventQuery>({ widgetId });
+const eventQuery = computed<EventQuery>(() => ({ widgetId: widgetId.value }));
 const { events, loading: eventsLoading, reload: reloadEvents } = useEventLog(eventQuery);
 
 const widget = ref<{ name: string; type: string; refreshIntervalMinutes: number } | null>(null);
@@ -46,21 +56,31 @@ const showMonochromeAdvisory = computed(() => {
   return ['static_text', 'datetime', 'countdown'].includes(widget.value.type);
 });
 
-onMounted(async () => {
+async function loadWidget() {
+  loading.value = true;
+  error.value = '';
   try {
-    const w = await getWidget(widgetId);
+    const w = await getWidget(widgetId.value);
     widget.value = { name: w.name, type: w.type, refreshIntervalMinutes: w.refreshIntervalMinutes };
     const cfg = typeof w.config === 'string' ? JSON.parse(w.config) : w.config;
     parsedConfig.value = cfg || {};
 
     // Show the persisted preview by default (with cache-busting)
     const bust = w.previewGeneratedAt ? '?t=' + encodeURIComponent(w.previewGeneratedAt) : '';
-    previewImageUrl.value = `/api/widgets/${widgetId}/preview.png${bust}`;
+    previewImageUrl.value = `/api/widgets/${widgetId.value}/preview.png${bust}`;
   } catch {
     error.value = 'Failed to load widget';
   } finally {
     loading.value = false;
   }
+}
+
+onMounted(loadWidget);
+
+// The router reuses this component when navigating between widget edit pages
+// (e.g. after a clone), so reload when the id changes.
+watch(widgetId, () => {
+  loadWidget();
 });
 
 onUnmounted(() => {
@@ -76,7 +96,7 @@ async function handleGeneratePreview() {
   error.value = '';
   try {
     const config = shellRef.value.buildFullConfig();
-    const blob = await generateWidgetPreview(widgetId, config);
+    const blob = await generateWidgetPreview(widgetId.value, config);
 
     // Revoke the previous blob URL if any
     if (currentBlobUrl) {
@@ -88,6 +108,51 @@ async function handleGeneratePreview() {
     error.value = 'Failed to generate preview';
   } finally {
     previewing.value = false;
+  }
+}
+
+async function handleClone() {
+  error.value = '';
+  try {
+    const cloned = await cloneWidget(widgetId.value);
+    await router.push(`/widgets/${cloned.id}/edit`);
+    window.scrollTo({ top: 0 });
+  } catch {
+    error.value = 'Failed to clone widget';
+  }
+}
+
+async function handleDelete() {
+  const name = widget.value?.name ?? 'this widget';
+  const ok = await confirm({
+    title: 'Delete Widget',
+    message: `Delete widget "${name}"?`,
+    confirmLabel: 'Delete',
+    variant: 'danger',
+  });
+  if (!ok) return;
+  try {
+    await deleteWidget(widgetId.value);
+    router.push('/widgets');
+  } catch (err) {
+    // Default to the generic "could not delete" copy. Only trust the backend's
+    // `error` message for client errors (4xx, e.g. the 409 in-use case) — for a
+    // genuine 500 the raw "Internal Server Error" text must never reach the
+    // modal, so fall back to a friendly generic message.
+    let message = 'Could not delete — please try again.';
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      if (err.status < 500 && body?.error) {
+        message = body.error;
+      }
+    }
+    await confirm({
+      title: 'Cannot delete widget',
+      message,
+      variant: 'warning',
+      acknowledgeOnly: true,
+      confirmLabel: 'OK',
+    });
   }
 }
 </script>
@@ -103,6 +168,7 @@ async function handleGeneratePreview() {
     <template v-else-if="widget">
       <WidgetFormShell
         ref="shellRef"
+        :key="widgetId"
         v-slot="{ setTypeFormRef, onUpdateShowRefreshInterval }"
         :widget-id="widgetId"
         :widget-type="widget.type"
@@ -110,6 +176,8 @@ async function handleGeneratePreview() {
         :initial-refresh-interval-minutes="widget.refreshIntervalMinutes"
         :initial-conversion-mode="(parsedConfig.conversionMode as string) || 'dither'"
         :initial-threshold-value="(parsedConfig.thresholdValue as number) || 128"
+        @clone="handleClone"
+        @delete="handleDelete"
       >
         <fieldset class="config-section">
           <legend>{{ WIDGET_TYPE_REGISTRY[widget.type]?.label }} Configuration</legend>
@@ -128,9 +196,9 @@ async function handleGeneratePreview() {
         </p>
       </WidgetFormShell>
 
-      <div v-if="error" class="error-msg" style="margin-top: 0.5rem">{{ error }}</div>
+      <div v-if="error" class="error-msg error-spaced">{{ error }}</div>
 
-      <div class="preview-section" style="margin-top: 1rem">
+      <div class="preview-section">
         <div class="preview-header">
           <span class="preview-title">Preview</span>
           <button
@@ -155,7 +223,7 @@ async function handleGeneratePreview() {
         </div>
       </div>
 
-      <div class="events-section" style="margin-top: 1.5rem">
+      <div class="events-section">
         <EventLog
           :events="events"
           :loading="eventsLoading"
@@ -172,31 +240,45 @@ async function handleGeneratePreview() {
 
 <style scoped>
 .config-section {
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  padding: 1rem;
-  margin-top: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  margin-top: var(--space-4);
 }
 
 .config-section legend {
   font-weight: 600;
-  padding: 0 0.5rem;
+  padding: 0 var(--space-2);
 }
 
 .advisory-text {
-  color: #666;
-  font-size: 0.85rem;
-  margin-top: 0.5rem;
-  padding: 0.5rem;
-  background: #f9f9f9;
-  border-radius: 4px;
-  border-left: 3px solid #ccc;
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  background: var(--color-surface-alt);
+  border-radius: var(--radius-md);
+  border-left: 3px solid var(--color-border);
 }
 
+.error-spaced {
+  margin-top: var(--space-2);
+}
+
+.events-section {
+  margin-top: var(--space-5);
+}
+
+/*
+ * Preview surfaces (Req 2.6, design §3): the widget preview is a monochrome
+ * rendered-output surface and stays fixed — it does NOT adopt theme tokens.
+ * Only the surrounding section border/layout follows the theme.
+ */
 .preview-section {
-  border: 1px solid #ddd;
-  border-radius: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   overflow: hidden;
+  margin-top: var(--space-4);
 }
 
 .preview-header {
@@ -205,6 +287,7 @@ async function handleGeneratePreview() {
   align-items: center;
   padding: 0.5rem;
   background: #f5f5f5;
+  color: #1a1a1a;
 }
 
 .preview-title {
@@ -230,16 +313,5 @@ async function handleGeneratePreview() {
 .preview-placeholder {
   color: #999;
   font-style: italic;
-}
-
-.events-title {
-  font-size: 1.1rem;
-  margin-bottom: 0.25rem;
-}
-
-.events-help {
-  font-size: 0.9rem;
-  color: #666;
-  margin-bottom: 0.75rem;
 }
 </style>

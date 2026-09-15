@@ -3,7 +3,14 @@ import type { DbClient } from '../../db/client.js';
 import { recordEvent } from '../events/recorder.js';
 import { isValidRetention } from '../events/retention.js';
 import { pruneEvents } from '../events/service.js';
-import type { CredentialsUpdate, Language, Locale, SettingsUpdate, UnitSystem } from './service.js';
+import type {
+  CredentialsUpdate,
+  Language,
+  Locale,
+  SettingsUpdate,
+  Theme,
+  UnitSystem,
+} from './service.js';
 import {
   completeSetup,
   getSettings,
@@ -13,6 +20,7 @@ import {
   SetupAlreadyCompleteError,
   SUPPORTED_LANGUAGES,
   SUPPORTED_LOCALES,
+  SUPPORTED_THEMES,
   updateCredentials,
   updateSettings,
   verifyCredentials,
@@ -39,6 +47,7 @@ interface SettingsUpdateBody {
   unitSystem?: unknown;
   language?: unknown;
   locale?: unknown;
+  theme?: unknown;
   eventRetentionHours?: unknown;
 }
 
@@ -138,6 +147,12 @@ export function registerSettingsRoutes(app: FastifyInstance, db: DbClient): void
         return reply.code(400).send({ error: "locale must be 'en' or 'it'" });
       }
       patch.locale = body.locale as Locale;
+    }
+    if ('theme' in body && body.theme !== undefined) {
+      if (typeof body.theme !== 'string' || !SUPPORTED_THEMES.has(body.theme as Theme)) {
+        return reply.code(400).send({ error: "theme must be 'light' or 'dark'" });
+      }
+      patch.theme = body.theme as Theme;
     }
     if ('eventRetentionHours' in body && body.eventRetentionHours !== undefined) {
       if (typeof body.eventRetentionHours !== 'number' || !isValidRetention(body.eventRetentionHours)) {

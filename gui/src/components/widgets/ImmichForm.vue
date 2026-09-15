@@ -2,6 +2,8 @@
 import { computed, ref } from 'vue';
 import { checkImmichConnection, listImmichAlbums, type ImmichAlbumSummary } from '../../api';
 import TypographyControls, { type TypographyConfig } from '../TypographyControls.vue';
+import { AppSegmented, AppSelect, AppCombobox, AppSwitch } from '../controls';
+import type { SegmentedOption } from '../controls/AppSegmented.vue';
 
 type ImmichSource = 'memories' | 'favorites' | 'album';
 type MemoriesMode = 'thisDay' | 'randomDay';
@@ -45,6 +47,55 @@ const immichFitMode = ref<FitMode>((props.initialConfig.fitMode as FitMode) || '
 const immichObjectPosition = ref((props.initialConfig.objectPosition as string) || 'center');
 const immichShowOverlay = ref((props.initialConfig.showOverlay as boolean) || false);
 
+// Control option sets (design §4). Every option preserves the existing string
+// enum value so the emitted config stays contract-valid.
+const sourceOptions: SegmentedOption<ImmichSource>[] = [
+  { value: 'memories', label: 'Memories' },
+  { value: 'favorites', label: 'Favorites' },
+  { value: 'album', label: 'Album' },
+];
+
+// Memories mode/fallback carry descriptive labels, so they use AppSelect
+// (styled native select) which keeps the full descriptive text visible.
+const memoriesModeOptions: { value: MemoriesMode; label: string }[] = [
+  { value: 'thisDay', label: 'This day (on this day in past years)' },
+  { value: 'randomDay', label: 'Random day' },
+];
+
+const memoriesFallbackOptions: { value: MemoriesFallback; label: string }[] = [
+  { value: 'none', label: 'Show "No memories" message' },
+  { value: 'randomDay', label: 'Show memories from a random past day' },
+  { value: 'favorites', label: 'Show a random favorite photo' },
+  { value: 'album', label: 'Show a random photo from an album' },
+];
+
+const orderOptions: SegmentedOption<SelectionOrder>[] = [
+  { value: 'random', label: 'Random' },
+  { value: 'newest', label: 'Newest' },
+  { value: 'oldest', label: 'Oldest' },
+];
+
+const layoutOptions: SegmentedOption<GridLayout>[] = [
+  { value: 'single', label: 'Single' },
+  { value: 'two_vertical', label: '2 Vertical' },
+  { value: 'two_horizontal', label: '2 Horizontal' },
+  { value: 'grid_2x2', label: '2 × 2 Grid' },
+];
+
+const fitOptions: SegmentedOption<FitMode>[] = [
+  { value: 'cover', label: 'Cover' },
+  { value: 'contain', label: 'Contain' },
+  { value: 'fill', label: 'Fill' },
+];
+
+const objectPositionOptions: { value: string; label: string }[] = [
+  { value: 'center', label: 'Center' },
+  { value: 'top', label: 'Top' },
+  { value: 'bottom', label: 'Bottom' },
+  { value: 'left', label: 'Left' },
+  { value: 'right', label: 'Right' },
+];
+
 // Overlay styling + content controls (Req 1.1-1.3, 1.6, 1.7, 7.1, 7.6). Every
 // control pre-populates from initialConfig and falls back to the
 // behavior-preserving defaults so existing widgets round-trip unchanged
@@ -81,6 +132,15 @@ const overlayDisabled = computed(() => immichLayout.value !== 'single');
 // mirrors the overlayDisabled gating so the controls appear exactly when the
 // overlay would render (Req 1.6, 7.6).
 const overlayControlsVisible = computed(() => immichShowOverlay.value && !overlayDisabled.value);
+
+// Album picker options for AppCombobox (searchable, since an instance can have
+// many albums). The value stays the album id string so the config is
+// contract-valid. A leading empty entry preserves the "Select an album…"
+// placeholder that the previous <select> exposed.
+const albumComboOptions = computed<{ value: string; label: string }[]>(() => [
+  { value: '', label: 'Select an album…' },
+  ...albums.value.map((a) => ({ value: a.id, label: `${a.albumName} (${a.assetCount})` })),
+]);
 
 // Client-side validation: when both dates are set and the start is after the
 // end, surface a message and block save (Req 3.6). Only meaningful while the
@@ -267,24 +327,22 @@ defineExpose({ buildConfig });
     </div>
 
     <div class="form-group">
-      <label for="cfg-immich-source">Source</label>
-      <select id="cfg-immich-source" v-model="immichSource" data-testid="widget-cfg-immich-source">
-        <option value="memories">Memories</option>
-        <option value="favorites">Favorites</option>
-        <option value="album">Album</option>
-      </select>
+      <label id="cfg-immich-source-label">Source</label>
+      <AppSegmented
+        v-model="immichSource"
+        :options="sourceOptions"
+        aria-label="Source"
+        data-testid="widget-cfg-immich-source"
+      />
     </div>
 
     <div v-if="immichSource === 'memories'" class="form-group">
-      <label for="cfg-immich-memories-mode">Memories</label>
-      <select
-        id="cfg-immich-memories-mode"
+      <label id="cfg-immich-memories-mode-label">Memories</label>
+      <AppSelect
         v-model="immichMemoriesMode"
+        :options="memoriesModeOptions"
         data-testid="widget-cfg-immich-memories-mode"
-      >
-        <option value="thisDay">This day (on this day in past years)</option>
-        <option value="randomDay">Random day</option>
-      </select>
+      />
       <p class="help-text">
         "This day" shows memories from today's date in past years. "Random day" picks memories from
         a random past day.
@@ -292,17 +350,12 @@ defineExpose({ buildConfig });
     </div>
 
     <div v-if="immichSource === 'memories'" class="form-group">
-      <label for="cfg-immich-memories-fallback">When no memories for the day</label>
-      <select
-        id="cfg-immich-memories-fallback"
+      <label id="cfg-immich-memories-fallback-label">When no memories for the day</label>
+      <AppSelect
         v-model="immichMemoriesFallback"
+        :options="memoriesFallbackOptions"
         data-testid="widget-cfg-immich-memories-fallback"
-      >
-        <option value="none">Show "No memories" message</option>
-        <option value="randomDay">Show memories from a random past day</option>
-        <option value="favorites">Show a random favorite photo</option>
-        <option value="album">Show a random photo from an album</option>
-      </select>
+      />
       <p class="help-text">
         Chooses what to display when the selected day has no memories. "No memories" shows a
         localized placeholder in your dashboard language.
@@ -323,18 +376,14 @@ defineExpose({ buildConfig });
           Fill in the server URL and API key to load albums.
         </span>
 
-        <select
+        <AppCombobox
           v-if="albums.length"
-          id="cfg-immich-memories-fallback-album-select"
           v-model="immichMemoriesFallbackAlbumId"
+          :options="albumComboOptions"
+          placeholder="Search albums…"
           class="album-select"
           data-testid="widget-cfg-immich-memories-fallback-album-select"
-        >
-          <option value="">Select an album…</option>
-          <option v-for="album in albums" :key="album.id" :value="album.id">
-            {{ album.albumName }} ({{ album.assetCount }})
-          </option>
-        </select>
+        />
 
         <input
           id="cfg-immich-memories-fallback-album"
@@ -348,7 +397,7 @@ defineExpose({ buildConfig });
     </div>
 
     <div v-if="immichSource === 'album'" class="form-group">
-      <label for="cfg-immich-album">Album</label>
+      <label id="cfg-immich-album-label">Album</label>
       <div class="album-load">
         <button
           type="button"
@@ -364,18 +413,14 @@ defineExpose({ buildConfig });
         </span>
       </div>
 
-      <select
+      <AppCombobox
         v-if="albums.length"
-        id="cfg-immich-album-select"
         v-model="immichAlbumId"
+        :options="albumComboOptions"
+        placeholder="Search albums…"
         class="album-select"
         data-testid="widget-cfg-immich-album-select"
-      >
-        <option value="">Select an album…</option>
-        <option v-for="album in albums" :key="album.id" :value="album.id">
-          {{ album.albumName }} ({{ album.assetCount }})
-        </option>
-      </select>
+      />
 
       <p
         v-if="selectedAlbumEmpty"
@@ -433,76 +478,80 @@ defineExpose({ buildConfig });
     </div>
 
     <div class="form-group">
-      <label for="cfg-immich-order">Selection order</label>
-      <select id="cfg-immich-order" v-model="immichOrder" data-testid="widget-cfg-immich-order">
-        <option value="random">Random</option>
-        <option value="newest">Newest</option>
-        <option value="oldest">Oldest</option>
-      </select>
+      <label id="cfg-immich-order-label">Selection order</label>
+      <AppSegmented
+        v-model="immichOrder"
+        :options="orderOptions"
+        aria-label="Selection order"
+        data-testid="widget-cfg-immich-order"
+      />
     </div>
 
-    <div class="form-group">
-      <label class="checkbox-label">
-        <input
+    <!--
+      Display setting group (design §7): layout / fit / object-position are
+      short controls that sit two-per-row on widescreen and stack below 768px.
+      Every value keeps its existing string-enum contract.
+    -->
+    <div class="form-grid">
+      <div class="form-group">
+        <label id="cfg-immich-layout-label">Layout</label>
+        <AppSegmented
+          v-model="immichLayout"
+          :options="layoutOptions"
+          aria-label="Layout"
+          data-testid="widget-cfg-immich-layout"
+        />
+      </div>
+
+      <div class="form-group">
+        <label id="cfg-immich-fit-label">Fit Mode</label>
+        <AppSegmented
+          v-model="immichFitMode"
+          :options="fitOptions"
+          aria-label="Fit Mode"
+          data-testid="widget-cfg-immich-fit"
+        />
+      </div>
+
+      <div class="form-group">
+        <label id="cfg-immich-position-label">Object Position</label>
+        <AppSelect
+          v-model="immichObjectPosition"
+          :options="objectPositionOptions"
+          data-testid="widget-cfg-immich-position"
+        />
+      </div>
+    </div>
+
+    <!--
+      Toggle group (design §7): the photos-only and capture-overlay switches
+      pair two-per-row on widescreen and stack below 768px. Their help text
+      stays with each switch. Booleans are emitted unchanged.
+    -->
+    <div class="form-grid">
+      <div class="form-group">
+        <AppSwitch
           v-model="immichPhotosOnly"
-          type="checkbox"
+          label="Photos only"
           data-testid="widget-cfg-immich-photos-only"
         />
-        Photos only
-      </label>
-      <p class="help-text" data-testid="widget-cfg-immich-photos-only-help">
-        Excludes screenshots and other non-camera images, keeping only genuine photos taken with a
-        camera.
-      </p>
-    </div>
+        <p class="help-text" data-testid="widget-cfg-immich-photos-only-help">
+          Excludes screenshots and other non-camera images, keeping only genuine photos taken with a
+          camera.
+        </p>
+      </div>
 
-    <div class="form-group">
-      <label for="cfg-immich-layout">Layout</label>
-      <select id="cfg-immich-layout" v-model="immichLayout" data-testid="widget-cfg-immich-layout">
-        <option value="single">Single</option>
-        <option value="two_vertical">2 Vertical (stacked)</option>
-        <option value="two_horizontal">2 Horizontal (side by side)</option>
-        <option value="grid_2x2">2 × 2 Grid</option>
-      </select>
-    </div>
-
-    <div class="form-group">
-      <label for="cfg-immich-fit">Fit Mode</label>
-      <select id="cfg-immich-fit" v-model="immichFitMode" data-testid="widget-cfg-immich-fit">
-        <option value="cover">Cover</option>
-        <option value="contain">Contain</option>
-        <option value="fill">Fill</option>
-      </select>
-    </div>
-
-    <div class="form-group">
-      <label for="cfg-immich-position">Object Position</label>
-      <select
-        id="cfg-immich-position"
-        v-model="immichObjectPosition"
-        data-testid="widget-cfg-immich-position"
-      >
-        <option value="center">Center</option>
-        <option value="top">Top</option>
-        <option value="bottom">Bottom</option>
-        <option value="left">Left</option>
-        <option value="right">Right</option>
-      </select>
-    </div>
-
-    <div class="form-group">
-      <label class="checkbox-label" :class="{ 'checkbox-label-disabled': overlayDisabled }">
-        <input
+      <div class="form-group">
+        <AppSwitch
           v-model="immichShowOverlay"
-          type="checkbox"
           :disabled="overlayDisabled"
+          label="Show capture overlay (date & location)"
           data-testid="widget-cfg-immich-overlay"
         />
-        Show capture overlay (date &amp; location)
-      </label>
-      <p class="help-text" data-testid="widget-cfg-immich-overlay-help">
-        The capture overlay applies only to the single-image layout.
-      </p>
+        <p class="help-text" data-testid="widget-cfg-immich-overlay-help">
+          The capture overlay applies only to the single-image layout.
+        </p>
+      </div>
     </div>
 
     <!--
@@ -548,22 +597,18 @@ defineExpose({ buildConfig });
 
       <div class="form-group">
         <label>Overlay content</label>
-        <label class="checkbox-label">
-          <input
+        <div class="overlay-content-switches">
+          <AppSwitch
             v-model="overlayContentDate"
-            type="checkbox"
+            label="Date"
             data-testid="widget-cfg-immich-overlay-content-date"
           />
-          Date
-        </label>
-        <label class="checkbox-label">
-          <input
+          <AppSwitch
             v-model="overlayContentLocation"
-            type="checkbox"
+            label="Location"
             data-testid="widget-cfg-immich-overlay-content-location"
           />
-          Location
-        </label>
+        </div>
         <p class="help-text">
           Choose which details appear in the overlay. A detail is shown only when its metadata is
           available.
@@ -575,80 +620,65 @@ defineExpose({ buildConfig });
 
 <style scoped>
 input[type='url'],
-input[type='text'],
-select {
+input[type='text'] {
   width: 100%;
-  padding: 0.5rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  font-size: 1rem;
+  min-height: var(--touch-min);
+  padding: var(--space-2);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: var(--font-md);
   font-family: inherit;
 }
 
-.checkbox-label {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  cursor: pointer;
-}
-
-.checkbox-label input[type='checkbox'] {
-  width: auto;
-}
-
-.checkbox-label-disabled {
-  color: #999;
-  cursor: not-allowed;
-}
-
-.checkbox-label-disabled input[type='checkbox'] {
-  cursor: not-allowed;
-}
-
 .help-text {
-  color: #666;
-  font-size: 0.85rem;
-  margin: 0.25rem 0 0.5rem;
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
+  margin: var(--space-1) 0 var(--space-2);
 }
 
 .date-range {
   display: flex;
-  gap: 0.75rem;
+  gap: var(--space-3);
 }
 
 .date-range-field {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--space-1);
 }
 
 .date-range-field label {
-  font-size: 0.85rem;
-  color: #666;
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
 }
 
 .date-range-field input[type='date'] {
   width: 100%;
-  padding: 0.5rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  font-size: 1rem;
+  min-height: var(--touch-min);
+  padding: var(--space-2);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: var(--font-md);
   font-family: inherit;
 }
 
 .date-range-error {
-  color: #c62828;
-  font-size: 0.85rem;
-  margin: 0.5rem 0 0;
+  color: var(--color-danger);
+  font-size: var(--font-sm);
+  margin: var(--space-2) 0 0;
 }
 
 .album-load {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
   flex-wrap: wrap;
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-2);
 }
 
 .album-load-hint {
@@ -656,87 +686,96 @@ select {
 }
 
 .album-select {
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--space-2);
 }
 
 .album-manual {
-  margin-top: 0.5rem;
+  margin-top: var(--space-2);
 }
 
 .album-manual label {
   display: block;
-  font-size: 0.85rem;
-  color: #666;
-  margin-bottom: 0.25rem;
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-1);
 }
 
 .album-empty-warning {
-  color: #b26a00;
-  font-size: 0.85rem;
-  margin: 0.25rem 0 0.5rem;
+  color: var(--color-warning);
+  font-size: var(--font-sm);
+  margin: var(--space-1) 0 var(--space-2);
 }
 
 .album-error {
-  color: #c62828;
-  font-size: 0.85rem;
-  margin: 0.25rem 0 0.5rem;
+  color: var(--color-danger);
+  font-size: var(--font-sm);
+  margin: var(--space-1) 0 var(--space-2);
 }
 
 .connection-test {
-  margin-top: 0.5rem;
+  margin-top: var(--space-2);
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 
 .connection-test-result {
-  font-size: 0.9rem;
+  font-size: var(--font-sm);
 }
 
 .test-success {
-  color: #2e7d32;
+  color: var(--color-success);
 }
 
 .test-error {
-  color: #c62828;
+  color: var(--color-danger);
 }
 
 .overlay-controls {
-  margin-top: 0.5rem;
+  margin-top: var(--space-2);
+}
+
+.overlay-content-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
 }
 
 .overlay-band {
   display: flex;
-  gap: 0.75rem;
+  gap: var(--space-3);
 }
 
 .overlay-band-field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--space-1);
 }
 
 .overlay-band-field label {
-  font-size: 0.85rem;
-  color: #666;
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
 }
 
 .overlay-band-field input[type='color'] {
   width: 48px;
   height: 34px;
   padding: 2px;
-  border: 1px solid #ccc;
-  border-radius: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 
 .overlay-band-field input[type='number'] {
   width: 6rem;
-  padding: 0.5rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  font-size: 1rem;
+  min-height: var(--touch-min);
+  padding: var(--space-2);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: var(--font-md);
   font-family: inherit;
 }
 </style>

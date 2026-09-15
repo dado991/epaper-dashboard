@@ -92,12 +92,14 @@ defineEmits<{
 
 .event-log-subtitle {
   font-size: 0.75rem;
-  color: #6a6a6a;
+  color: var(--color-text-muted);
 }
 
 .event-log-refresh {
-  padding: 0.2rem 0.45rem;
-  font-size: 0.9rem;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--font-sm);
   line-height: 1;
 }
 

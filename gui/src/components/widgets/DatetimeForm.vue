@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import TypographyControls from '../TypographyControls.vue';
 import type { TypographyConfig } from '../TypographyControls.vue';
+import { AppSelect } from '../controls';
 
 const FORMAT_PRESETS = [
   { label: 'Time only (HH:mm)', value: 'HH:mm' },
@@ -34,6 +35,10 @@ const formatPattern = ref(initialPattern);
 const selectedPreset = ref(matchingPreset ? initialPattern : '__custom__');
 const useCustomPattern = ref(!matchingPreset);
 
+// AppSelect options — value stays the dayjs format string (or the '__custom__'
+// sentinel), preserving the previous <select> value contract.
+const presetOptions = FORMAT_PRESETS.map((p) => ({ value: p.value, label: p.label }));
+
 const typography = ref<TypographyConfig>({
   fontFamily: (props.initialConfig.fontFamily as string) || 'System Default',
   fontSize: (props.initialConfig.fontSize as number) || 16,
@@ -42,12 +47,15 @@ const typography = ref<TypographyConfig>({
   textColor: (props.initialConfig.textColor as string) || '#000000',
 });
 
-function onPresetChange() {
-  if (selectedPreset.value === '__custom__') {
+// Called with the newly-selected preset value. The AppSelect v-model has
+// already written `selectedPreset`, but we take the value explicitly so we
+// never depend on listener ordering.
+function onPresetChange(value: string = selectedPreset.value) {
+  if (value === '__custom__') {
     useCustomPattern.value = true;
   } else {
     useCustomPattern.value = false;
-    formatPattern.value = selectedPreset.value;
+    formatPattern.value = value;
   }
 }
 
@@ -64,17 +72,13 @@ defineExpose({ buildConfig });
 <template>
   <div class="datetime-form">
     <div class="form-group">
-      <label for="cfg-datetime-format">Format Pattern</label>
-      <select
-        id="cfg-datetime-format"
+      <label id="cfg-datetime-format-label">Format Pattern</label>
+      <AppSelect
         v-model="selectedPreset"
+        :options="presetOptions"
         data-testid="widget-cfg-datetime-format"
-        @change="onPresetChange"
-      >
-        <option v-for="p in FORMAT_PRESETS" :key="p.value" :value="p.value">
-          {{ p.label }}
-        </option>
-      </select>
+        @update:model-value="onPresetChange"
+      />
     </div>
 
     <div v-if="useCustomPattern" class="form-group">
@@ -94,9 +98,20 @@ defineExpose({ buildConfig });
 </template>
 
 <style scoped>
+input[type='text'] {
+  width: 100%;
+  min-height: var(--touch-min);
+  padding: var(--space-2);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: var(--font-md);
+}
+
 small {
   display: block;
-  margin-top: 0.25rem;
-  color: #666;
+  margin-top: var(--space-1);
+  color: var(--color-text-muted);
 }
 </style>

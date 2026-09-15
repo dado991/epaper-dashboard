@@ -32,6 +32,13 @@ const MIGRATIONS_BEFORE_0006 = [
   '0005_rename_api_key_to_device_token',
 ];
 
+/** Migration tags applied before 0008 adds the settings.theme column. */
+const MIGRATIONS_BEFORE_0008 = [
+  ...MIGRATIONS_BEFORE_0006,
+  '0006_plain_dakota_north',
+  '0007_broken_crusher_hogan',
+];
+
 describe('runMigrations', () => {
   let dir: string;
   let dbPath: string;
@@ -165,5 +172,90 @@ describe('migration 0006: language/locale backfill on an existing settings row',
 
     expect(row.language).toBe('en');
     expect(row.locale).toBe('en');
+  });
+});
+
+// _Requirements: 10.1, 10.2, 9.4_ — migration 0008 adds the theme column and
+// applies cleanly, backfilling existing rows to the 'light' default.
+describe('migration 0008: theme column backfill on an existing settings row', () => {
+  let dir: string;
+  let dbPath: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'epaper-dashboard-migrate-0008-'));
+    dbPath = path.join(dir, 'test.sqlite');
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('applies cleanly and backfills theme to light on a row seeded before 0008 while retaining other fields', () => {
+    // 1. Bring the DB to the pre-0008 state (settings has no theme column yet).
+    const sqlite = new Database(dbPath);
+    for (const tag of MIGRATIONS_BEFORE_0008) {
+      applyMigrationSql(sqlite, tag);
+    }
+
+    // Sanity: the pre-0008 settings table must NOT have a theme column.
+    const preColumns = (
+      sqlite.prepare(`PRAGMA table_info('settings')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(preColumns).not.toContain('theme');
+
+    // 2. Seed the existing single settings row using only pre-0008 columns.
+    sqlite
+      .prepare(
+        `INSERT INTO settings (id, admin_username, admin_password_hash, timezone, unit_system, language, locale)
+         VALUES (1, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run('admin', 'hashed-password', 'Europe/Rome', 'imperial', 'it', 'it');
+
+    // 3. Apply migration 0008 (the theme-column migration under test).
+    expect(() => applyMigrationSql(sqlite, '0008_keen_madame_masque')).not.toThrow();
+
+    // 4. Assert the seeded row got the theme column defaulted to 'light', with
+    //    the pre-existing fields retained unchanged.
+    const row = sqlite.prepare(`SELECT * FROM settings WHERE id = 1`).get() as {
+      id: number;
+      admin_username: string;
+      admin_password_hash: string;
+      timezone: string;
+      unit_system: string;
+      language: string;
+      locale: string;
+      theme: string;
+    };
+    sqlite.close();
+
+    expect(row.theme).toBe('light');
+    // Retained: untouched by the ADD COLUMN backfill.
+    expect(row.timezone).toBe('Europe/Rome');
+    expect(row.unit_system).toBe('imperial');
+    expect(row.language).toBe('it');
+    expect(row.locale).toBe('it');
+    expect(row.admin_username).toBe('admin');
+    expect(row.admin_password_hash).toBe('hashed-password');
+  });
+
+  it('defaults theme to light for a settings row inserted after all migrations without it', () => {
+    // End-state equivalent check: after the full migration set, inserting a
+    // settings row without theme still yields the 'light' default.
+    runMigrations(dbPath);
+
+    const sqlite = new Database(dbPath);
+    sqlite
+      .prepare(
+        `INSERT INTO settings (id, admin_username, admin_password_hash, timezone, unit_system)
+         VALUES (1, ?, ?, ?, ?)`,
+      )
+      .run('admin', 'hashed-password', 'UTC', 'metric');
+
+    const row = sqlite.prepare(`SELECT theme FROM settings WHERE id = 1`).get() as {
+      theme: string;
+    };
+    sqlite.close();
+
+    expect(row.theme).toBe('light');
   });
 });

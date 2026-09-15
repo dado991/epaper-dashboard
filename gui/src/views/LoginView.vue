@@ -92,15 +92,15 @@ async function handleSubmit() {
   align-items: center;
   justify-content: center;
   /*
-   * Own the scroll here: `body` has `overflow: hidden`, so this is the only
-   * scrollable ancestor. `height` + `overflow-y: auto` lets the form scroll on
-   * short viewports instead of overflowing off-screen. `100dvh` accounts for
-   * mobile browser chrome, with a `100vh` fallback.
+   * The login page stands alone (outside AppLayout) and fills the viewport.
+   * `height` + `overflow-y: auto` lets the card scroll on short viewports
+   * instead of overflowing off-screen. `100dvh` accounts for mobile browser
+   * chrome, with a `100vh` fallback.
    */
   height: 100vh;
   height: 100dvh;
-  padding: 1rem;
-  background: #fafafa;
+  padding: var(--space-4);
+  background: var(--color-bg);
   overflow-y: auto;
 }
 
@@ -114,10 +114,10 @@ async function handleSubmit() {
 .login-card {
   width: 100%;
   max-width: 380px;
-  background: #fff;
-  border: 1px solid #e0e0e0;
-  border-radius: 8px;
-  padding: 2rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
 }
 
@@ -125,25 +125,24 @@ async function handleSubmit() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  margin-bottom: 1.75rem;
+  margin-bottom: var(--space-5);
 }
 
 .login-logo {
   width: 48px;
   height: 48px;
-  margin-bottom: 0.75rem;
+  margin-bottom: var(--space-3);
 }
 
 .login-title {
-  font-size: 1.25rem;
+  font-size: var(--font-lg);
   font-weight: 600;
-  color: #1a1a1a;
+  color: var(--color-text);
   margin: 0;
 }
 
 .login-btn {
   width: 100%;
-  margin-top: 0.5rem;
-  padding: 0.6rem 1rem;
+  margin-top: var(--space-2);
 }
 </style>

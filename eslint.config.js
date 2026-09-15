@@ -27,4 +27,21 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    // Node ESM verification harnesses that also run code inside a browser
+    // context via Playwright's page.evaluate (see gui/e2e/*.harness.mjs).
+    files: ['**/*.harness.mjs'],
+    languageOptions: {
+      globals: {
+        // Node globals
+        process: 'readonly',
+        console: 'readonly',
+        fetch: 'readonly',
+        // Browser globals (used inside page.evaluate callbacks)
+        document: 'readonly',
+        window: 'readonly',
+        getComputedStyle: 'readonly',
+      },
+    },
+  },
 );

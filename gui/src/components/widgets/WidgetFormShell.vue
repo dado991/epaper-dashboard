@@ -2,6 +2,8 @@
 import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { updateWidget, ApiError } from '../../api';
+import { AppRadioGroup, AppSlider } from '../controls';
+import type { RadioOption } from '../controls/AppRadioGroup.vue';
 
 export interface TypeFormExposed {
   buildConfig(): Record<string, unknown>;
@@ -16,6 +18,10 @@ const props = defineProps<{
   initialThresholdValue: number;
 }>();
 
+// Clone/Delete act on the whole widget, so the shell delegates them to the
+// parent (WidgetEdit) which owns the API calls + navigation.
+defineEmits<{ clone: []; delete: [] }>();
+
 const router = useRouter();
 
 const name = ref(props.initialName);
@@ -25,6 +31,38 @@ const thresholdValue = ref(props.initialThresholdValue);
 const error = ref('');
 const saved = ref(false);
 const submitting = ref(false);
+
+// Grayscale Conversion Method → AppRadioGroup radio cards (design §4). The
+// value contract is preserved exactly: each option still reports the same
+// string enum (`none`/`dither`/`threshold`/`grayscale4`/`dither4`). The long
+// per-option descriptions stay visible as the radio-card descriptions.
+const conversionOptions: RadioOption<string>[] = [
+  {
+    value: 'none',
+    label: 'None',
+    description: 'No quantization, keep the original grayscale/color.',
+  },
+  {
+    value: 'dither',
+    label: 'Dither',
+    description: 'Simulates shades of gray using a dot pattern (Floyd-Steinberg).',
+  },
+  {
+    value: 'threshold',
+    label: 'Threshold',
+    description: 'Pixels above a brightness cutoff become white, the rest become black.',
+  },
+  {
+    value: 'grayscale4',
+    label: '4-level grayscale',
+    description: 'Snaps each pixel to one of 4 gray shades (sharper, may band).',
+  },
+  {
+    value: 'dither4',
+    label: '4-level dither',
+    description: 'Floyd-Steinberg across 4 gray shades (best for photos/gradients).',
+  },
+];
 
 // Ref to the type-specific form component, set by the parent via scoped slot
 const typeFormRef = ref<TypeFormExposed | null>(null);
@@ -110,12 +148,12 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
 
     <div v-if="showRefreshInterval" class="form-group">
       <label for="widget-refresh">Refresh Interval (minutes, 15–1440)</label>
-      <input
-        id="widget-refresh"
-        v-model.number="refreshIntervalMinutes"
-        type="number"
-        min="15"
-        max="1440"
+      <AppSlider
+        v-model="refreshIntervalMinutes"
+        :min="15"
+        :max="1440"
+        :step="15"
+        aria-label="Refresh interval in minutes"
         data-testid="widget-refresh"
       />
     </div>
@@ -126,23 +164,15 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
     </div>
 
     <div class="form-group">
-      <label for="widget-conversion">Grayscale Conversion Method</label>
+      <label id="widget-conversion-label">Grayscale Conversion Method</label>
       <p class="help-text">Choose how colors and grays are converted for the display.</p>
-      <select id="widget-conversion" v-model="conversionMode" data-testid="widget-conversion-mode">
-        <option value="none">None — no quantization, keep the original grayscale/color</option>
-        <option value="dither">
-          Dither — simulates shades of gray using a dot pattern (Floyd-Steinberg)
-        </option>
-        <option value="threshold">
-          Threshold — pixels above a brightness cutoff become white, the rest become black
-        </option>
-        <option value="grayscale4">
-          4-level grayscale — snaps each pixel to one of 4 gray shades (sharper, may band)
-        </option>
-        <option value="dither4">
-          4-level dither — Floyd-Steinberg across 4 gray shades (best for photos/gradients)
-        </option>
-      </select>
+      <AppRadioGroup
+        v-model="conversionMode"
+        :options="conversionOptions"
+        columns
+        aria-label="Grayscale Conversion Method"
+        data-testid="widget-conversion-mode"
+      />
     </div>
 
     <div v-if="conversionMode === 'threshold'" class="form-group">
@@ -151,12 +181,12 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
         Pixels brighter than this value turn white; darker ones turn black. Default 128 is a
         balanced midpoint.
       </p>
-      <input
-        id="widget-threshold"
-        v-model.number="thresholdValue"
-        type="number"
-        min="0"
-        max="255"
+      <AppSlider
+        v-model="thresholdValue"
+        :min="0"
+        :max="255"
+        :step="1"
+        aria-label="Brightness cutoff"
         data-testid="widget-threshold-value"
       />
     </div>
@@ -166,12 +196,28 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
       :on-update-show-refresh-interval="onUpdateShowRefreshInterval"
     />
 
-    <div class="actions" style="margin-top: 1rem">
+    <div class="actions form-actions">
       <button type="submit" class="btn" :disabled="submitting" data-testid="widget-save">
         {{ submitting ? 'Saving...' : 'Save Changes' }}
       </button>
       <button type="button" class="btn btn-secondary" @click="router.push('/widgets')">
         Cancel
+      </button>
+      <button
+        type="button"
+        class="btn btn-secondary"
+        data-testid="widget-clone-btn"
+        @click="$emit('clone')"
+      >
+        Clone
+      </button>
+      <button
+        type="button"
+        class="btn btn-danger"
+        data-testid="widget-delete-btn"
+        @click="$emit('delete')"
+      >
+        Delete
       </button>
       <span v-if="saved" class="success-msg" data-testid="shell-saved">Changes saved.</span>
     </div>
@@ -180,24 +226,30 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
 
 <style scoped>
 .info-text {
-  color: #666;
-  font-size: 0.9rem;
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
   font-style: italic;
 }
+
 .help-text {
-  color: #666;
-  font-size: 0.85rem;
-  margin: 0.25rem 0 0.5rem;
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
+  margin: var(--space-1) 0 var(--space-2);
 }
+
+.form-actions {
+  margin-top: var(--space-4);
+}
+
 .success-msg {
   display: inline-block;
-  color: #1a7f37;
-  background: #eaf6ec;
-  border: 1px solid #b7ddc0;
-  border-radius: 4px;
-  padding: 0.4rem 0.75rem;
-  margin-left: 0.5rem;
-  font-size: 0.9rem;
+  color: var(--color-badge-ok-text);
+  background: var(--color-badge-ok-bg);
+  border: 1px solid var(--color-success);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  margin-left: var(--space-2);
+  font-size: var(--font-sm);
   vertical-align: middle;
 }
 </style>

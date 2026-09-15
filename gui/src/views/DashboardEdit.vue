@@ -10,6 +10,8 @@ import {
   assignWidgetToSlot,
   removeWidgetFromSlot,
   refreshDashboard,
+  cloneDashboard,
+  deleteDashboard,
   ApiError,
   type Dashboard,
   type DashboardWidget,
@@ -18,14 +20,19 @@ import {
   type EventQuery,
 } from '../api';
 import { useEventLog } from '../composables/useEventLog';
+import { useConfirmDialog } from '../composables/useConfirmDialog';
 import EventLog from '../components/EventLog.vue';
+import { AppSegmented, AppSelect, AppSwitch } from '../components/controls';
+import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
+import { IconLandscape, IconPortrait, IconMoon, IconSun } from '../components/icons';
 
 const route = useRoute();
 const router = useRouter();
-const dashboardId = Number(route.params.id);
+const { confirm } = useConfirmDialog();
+const dashboardId = computed(() => Number(route.params.id));
 
 // Entity-scoped event log for this dashboard
-const eventQuery = ref<EventQuery>({ dashboardId });
+const eventQuery = computed<EventQuery>(() => ({ dashboardId: dashboardId.value }));
 const { events, loading: eventsLoading, reload: reloadEvents } = useEventLog(eventQuery);
 
 const dashboard = ref<Dashboard | null>(null);
@@ -36,7 +43,7 @@ const error = ref('');
 const saved = ref(false);
 const loading = ref(true);
 const saving = ref(false);
-const previewUrl = ref(`/api/dashboards/${dashboardId}/preview.png?t=${Date.now()}`);
+const previewUrl = ref(`/api/dashboards/${dashboardId.value}/preview.png?t=${Date.now()}`);
 const previewLoading = ref(false);
 const previewHidden = ref(false);
 
@@ -55,6 +62,63 @@ const refreshIntervalMinutes = ref(180);
 
 const currentTemplate = computed(() => templates.value[layoutTemplate.value]);
 const slotCount = computed(() => currentTemplate.value?.slotCount ?? 0);
+
+// Orientation/color-mode keep their string-enum value contract (design §4).
+const orientationOptions: SegmentedOption<string>[] = [
+  { value: 'landscape', label: 'Landscape', icon: IconLandscape },
+  { value: 'portrait', label: 'Portrait', icon: IconPortrait },
+];
+
+const colorModeOptions: SegmentedOption<string>[] = [
+  { value: 'monochrome', label: 'Monochrome', icon: IconMoon },
+  { value: 'color', label: 'Color', icon: IconSun },
+];
+
+const borderStyleOptions: { value: string; label: string }[] = [
+  { value: 'none', label: 'None' },
+  { value: 'solid', label: 'Solid' },
+  { value: 'dashed', label: 'Dashed' },
+  { value: 'dotted', label: 'Dotted' },
+];
+
+// Layout options built from the loaded templates; the key is the string value
+// the backend expects.
+const layoutOptions = computed<{ value: string; label: string }[]>(() =>
+  Object.entries(templates.value).map(([key, tmpl]) => ({
+    value: key,
+    label: `${tmpl.label} (${tmpl.slotCount} slots)`,
+  })),
+);
+
+// Slot assignment options: a leading placeholder plus every widget. Widget ids
+// keep their number type so the assignment payload stays contract-valid; the
+// empty string is the "nothing selected" placeholder sentinel.
+const slotOptions = computed<{ value: number | ''; label: string }[]>(() => [
+  { value: '', label: 'Assign widget...' },
+  ...allWidgets.value.map((w) => ({ value: w.id, label: `${w.name} (${w.type})` })),
+]);
+
+// Per-slot select model. AppSelect needs a bound value; we keep it on the
+// placeholder sentinel and assign on change, then reset back to the sentinel.
+const slotSelection = ref<Record<number, number | ''>>({});
+
+function onSlotSelect(slotIndex: number, value: number | '') {
+  if (typeof value === 'number' && value > 0) {
+    handleAssignWidget(slotIndex, value);
+  }
+  // Reset back to the placeholder so the same widget can be re-picked.
+  slotSelection.value[slotIndex] = '';
+}
+
+// The Transparent switch flips boxBackground between 'transparent' and an
+// opaque hex; the color picker is disabled while transparent (preserves prior
+// behavior + payload contract).
+const isTransparent = computed<boolean>({
+  get: () => boxBackground.value === 'transparent',
+  set: (value) => {
+    boxBackground.value = value ? 'transparent' : '#ffffff';
+  },
+});
 
 // Swap width/height when orientation changes to keep dimensions consistent
 watch(orientation, (newVal, oldVal) => {
@@ -75,10 +139,10 @@ watch(orientation, (newVal, oldVal) => {
 async function loadAll() {
   try {
     const [dash, tmpls, widgets, dashWidgets] = await Promise.all([
-      getDashboard(dashboardId),
+      getDashboard(dashboardId.value),
       getLayoutTemplates(),
       listWidgets(),
-      getDashboardWidgets(dashboardId),
+      getDashboardWidgets(dashboardId.value),
     ]);
 
     dashboard.value = dash;
@@ -115,6 +179,12 @@ function rebuildSlots(templateKey: string, dashWidgets: DashboardWidget[]) {
     }
   }
   slots.value = arr;
+  // Reset per-slot selection sentinels for the current slot count.
+  const selection: Record<number, number | ''> = {};
+  for (let i = 0; i < tmpl.slotCount; i++) {
+    selection[i] = '';
+  }
+  slotSelection.value = selection;
 }
 
 async function handleSaveDetails() {
@@ -122,7 +192,7 @@ async function handleSaveDetails() {
   saved.value = false;
   saving.value = true;
   try {
-    const result = await updateDashboard(dashboardId, {
+    const result = await updateDashboard(dashboardId.value, {
       name: name.value.trim(),
       layoutTemplate: layoutTemplate.value,
       resolutionWidth: resolutionWidth.value,
@@ -138,7 +208,7 @@ async function handleSaveDetails() {
     // If layout changed, slots may have been removed
     if (result.removedSlots && result.removedSlots.length > 0) {
       // Reload widgets for slots
-      const dashWidgets = await getDashboardWidgets(dashboardId);
+      const dashWidgets = await getDashboardWidgets(dashboardId.value);
       rebuildSlots(layoutTemplate.value, dashWidgets);
     }
     saved.value = true;
@@ -157,7 +227,7 @@ async function handleSaveDetails() {
 async function handleAssignWidget(slotIndex: number, widgetId: number) {
   error.value = '';
   try {
-    await assignWidgetToSlot(dashboardId, slotIndex, widgetId);
+    await assignWidgetToSlot(dashboardId.value, slotIndex, widgetId);
     const widget = allWidgets.value.find((w) => w.id === widgetId);
     slots.value[slotIndex] = {
       slotIndex,
@@ -178,7 +248,7 @@ async function handleAssignWidget(slotIndex: number, widgetId: number) {
 async function handleRemoveWidget(slotIndex: number) {
   error.value = '';
   try {
-    await removeWidgetFromSlot(dashboardId, slotIndex);
+    await removeWidgetFromSlot(dashboardId.value, slotIndex);
     slots.value[slotIndex] = null;
   } catch {
     error.value = 'Failed to remove widget from slot';
@@ -189,8 +259,8 @@ async function handlePreview() {
   previewLoading.value = true;
   error.value = '';
   try {
-    const result = await refreshDashboard(dashboardId);
-    previewUrl.value = `/api/dashboards/${dashboardId}/preview.png?t=${encodeURIComponent(result.renderedAt)}`;
+    const result = await refreshDashboard(dashboardId.value);
+    previewUrl.value = `/api/dashboards/${dashboardId.value}/preview.png?t=${encodeURIComponent(result.renderedAt)}`;
     previewHidden.value = false;
   } catch (err) {
     if (err instanceof ApiError) {
@@ -212,7 +282,60 @@ function getWidgetLabel(dw: DashboardWidget) {
   return dw.widgetName || `Widget #${dw.widgetId}`;
 }
 
+async function handleClone() {
+  error.value = '';
+  try {
+    const cloned = await cloneDashboard(dashboardId.value);
+    await router.push(`/dashboards/${cloned.id}/edit`);
+    window.scrollTo({ top: 0 });
+  } catch {
+    error.value = 'Failed to clone dashboard';
+  }
+}
+
+async function handleDelete() {
+  const ok = await confirm({
+    title: 'Delete Dashboard',
+    message: `Delete dashboard "${name.value}"?`,
+    confirmLabel: 'Delete',
+    variant: 'danger',
+  });
+  if (!ok) return;
+  try {
+    await deleteDashboard(dashboardId.value);
+    router.push('/dashboards');
+  } catch (err) {
+    // Default to the generic "could not delete" copy. Only trust the backend's
+    // `error` message for client errors (4xx, e.g. the 409 in-use case) — for a
+    // genuine 500 the raw "Internal Server Error" text must never reach the
+    // modal, so fall back to a friendly generic message.
+    let message = 'Could not delete — please try again.';
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      if (err.status < 500 && body?.error) {
+        message = body.error;
+      }
+    }
+    await confirm({
+      title: 'Cannot delete dashboard',
+      message,
+      variant: 'warning',
+      acknowledgeOnly: true,
+      confirmLabel: 'OK',
+    });
+  }
+}
+
 onMounted(loadAll);
+
+// The router reuses this component when navigating between dashboard edit pages
+// (e.g. after a clone), so reload when the id changes.
+watch(dashboardId, () => {
+  previewUrl.value = `/api/dashboards/${dashboardId.value}/preview.png?t=${Date.now()}`;
+  previewHidden.value = false;
+  loading.value = true;
+  loadAll();
+});
 </script>
 
 <template>
@@ -226,8 +349,8 @@ onMounted(loadAll);
 
       <!-- Dashboard properties form -->
       <form @submit.prevent="handleSaveDetails" class="details-form">
-        <div class="form-row">
-          <div class="form-group">
+        <div class="form-grid">
+          <div class="form-group form-grid__full">
             <label for="dash-name">Name</label>
             <input
               id="dash-name"
@@ -237,17 +360,15 @@ onMounted(loadAll);
               data-testid="dashboard-name"
             />
           </div>
-          <div class="form-group">
+          <div class="form-group form-grid__full">
             <label for="dash-layout">Layout</label>
-            <select id="dash-layout" v-model="layoutTemplate" data-testid="dashboard-layout">
-              <option v-for="(tmpl, key) in templates" :key="key" :value="key">
-                {{ tmpl.label }} ({{ tmpl.slotCount }} slots)
-              </option>
-            </select>
+            <AppSelect
+              v-model="layoutTemplate"
+              :options="layoutOptions"
+              data-testid="dashboard-layout"
+            />
           </div>
-        </div>
 
-        <div class="form-row">
           <div class="form-group">
             <label for="dash-width">Width</label>
             <input
@@ -269,23 +390,25 @@ onMounted(loadAll);
             />
           </div>
           <div class="form-group">
-            <label for="dash-orient">Orientation</label>
-            <select id="dash-orient" v-model="orientation" data-testid="dashboard-orientation">
-              <option value="landscape">Landscape</option>
-              <option value="portrait">Portrait</option>
-            </select>
+            <label id="dash-orient-label">Orientation</label>
+            <AppSegmented
+              v-model="orientation"
+              :options="orientationOptions"
+              aria-label="Orientation"
+              data-testid="dashboard-orientation"
+            />
           </div>
           <div class="form-group">
-            <label for="dash-cm">Color Mode</label>
-            <select id="dash-cm" v-model="colorMode" data-testid="dashboard-color-mode">
-              <option value="monochrome">Monochrome</option>
-              <option value="color">Color</option>
-            </select>
+            <label id="dash-cm-label">Color Mode</label>
+            <AppSegmented
+              v-model="colorMode"
+              :options="colorModeOptions"
+              aria-label="Color Mode"
+              data-testid="dashboard-color-mode"
+            />
           </div>
-        </div>
 
-        <div class="form-row">
-          <div class="form-group">
+          <div class="form-group form-grid__full">
             <label for="dash-refresh">Refresh Interval (minutes)</label>
             <input
               id="dash-refresh"
@@ -298,22 +421,17 @@ onMounted(loadAll);
           </div>
         </div>
 
-        <hr style="margin: 1rem 0" />
-        <h3 style="font-size: 0.95rem; margin-bottom: 0.5rem">Box Style</h3>
+        <hr class="section-divider" />
+        <h3 class="section-subheading">Box Style</h3>
 
-        <div class="form-row">
+        <div class="form-grid">
           <div class="form-group">
             <label for="dash-border-style">Border Style</label>
-            <select
-              id="dash-border-style"
+            <AppSelect
               v-model="boxBorderStyle"
+              :options="borderStyleOptions"
               data-testid="dashboard-border-style"
-            >
-              <option value="none">None</option>
-              <option value="solid">Solid</option>
-              <option value="dashed">Dashed</option>
-              <option value="dotted">Dotted</option>
-            </select>
+            />
           </div>
           <div class="form-group">
             <label for="dash-border-width">Border Width (px)</label>
@@ -337,37 +455,45 @@ onMounted(loadAll);
           </div>
           <div class="form-group">
             <label for="dash-background">Background</label>
-            <div style="display: flex; align-items: center; gap: 0.5rem">
+            <div class="bg-row">
               <input
                 id="dash-background"
                 v-model="boxBackground"
                 type="color"
-                :disabled="boxBackground === 'transparent'"
+                :disabled="isTransparent"
                 data-testid="dashboard-background"
               />
-              <label style="font-size: 0.85rem; display: flex; align-items: center; gap: 0.25rem">
-                <input
-                  type="checkbox"
-                  :checked="boxBackground === 'transparent'"
-                  @change="
-                    boxBackground = ($event.target as HTMLInputElement).checked
-                      ? 'transparent'
-                      : '#ffffff'
-                  "
-                  data-testid="dashboard-background-transparent"
-                />
-                Transparent
-              </label>
+              <AppSwitch
+                v-model="isTransparent"
+                label="Transparent"
+                data-testid="dashboard-background-transparent"
+              />
             </div>
           </div>
         </div>
 
-        <div class="actions" style="margin-top: 1rem">
+        <div class="actions form-actions">
           <button type="submit" class="btn" :disabled="saving" data-testid="dashboard-save">
             {{ saving ? 'Saving...' : 'Save Properties' }}
           </button>
           <button type="button" class="btn btn-secondary" @click="router.push('/dashboards')">
             Cancel
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            data-testid="dashboard-clone-btn"
+            @click="handleClone"
+          >
+            Clone
+          </button>
+          <button
+            type="button"
+            class="btn btn-danger"
+            data-testid="dashboard-delete-btn"
+            @click="handleDelete"
+          >
+            Delete
           </button>
           <span v-if="saved" class="success-msg" data-testid="dashboard-saved"
             >Properties saved.</span
@@ -375,10 +501,10 @@ onMounted(loadAll);
         </div>
       </form>
 
-      <hr style="margin: 1.5rem 0" />
+      <hr class="section-divider" />
 
       <!-- Slot assignment grid -->
-      <h2 style="font-size: 1.1rem; margin-bottom: 0.75rem">Widget Slots</h2>
+      <h2 class="slots-heading">Widget Slots</h2>
 
       <div class="slot-grid" data-testid="slot-grid">
         <div v-for="i in slotCount" :key="i - 1" class="slot-card" :data-testid="`slot-${i - 1}`">
@@ -395,26 +521,17 @@ onMounted(loadAll);
             </button>
           </div>
           <div v-else class="slot-empty">
-            <select
+            <AppSelect
+              :model-value="slotSelection[i - 1] ?? ''"
+              :options="slotOptions"
               :data-testid="`slot-${i - 1}-select`"
-              @change="
-                (e) => {
-                  const val = Number((e.target as HTMLSelectElement).value);
-                  if (val > 0) handleAssignWidget(i - 1, val);
-                  (e.target as HTMLSelectElement).value = '';
-                }
-              "
-            >
-              <option value="">Assign widget...</option>
-              <option v-for="w in allWidgets" :key="w.id" :value="w.id">
-                {{ w.name }} ({{ w.type }})
-              </option>
-            </select>
+              @update:model-value="onSlotSelect(i - 1, $event)"
+            />
           </div>
         </div>
       </div>
 
-      <hr style="margin: 1.5rem 0" />
+      <hr class="section-divider" />
 
       <!-- Preview -->
       <div class="preview-section">
@@ -434,11 +551,11 @@ onMounted(loadAll);
             class="preview-img"
             @error="onPreviewError"
           />
-          <span v-else class="meta-muted">No preview available</span>
+          <span v-else class="preview-empty">No preview available</span>
         </div>
       </div>
 
-      <hr style="margin: 1.5rem 0" />
+      <hr class="section-divider" />
 
       <!-- Recent events for this dashboard -->
       <div class="events-section">
@@ -458,56 +575,71 @@ onMounted(loadAll);
 
 <style scoped>
 .details-form {
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-4);
 }
 
 .success-msg {
   display: inline-block;
-  color: #1a7f37;
-  background: #eaf6ec;
-  border: 1px solid #b7ddc0;
-  border-radius: 4px;
-  padding: 0.4rem 0.75rem;
-  margin-left: 0.5rem;
-  font-size: 0.9rem;
+  color: var(--color-badge-ok-text);
+  background: var(--color-badge-ok-bg);
+  border: 1px solid var(--color-success);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  margin-left: var(--space-2);
+  font-size: var(--font-sm);
   vertical-align: middle;
 }
 
-.form-row {
-  display: flex;
-  gap: 1rem;
-  flex-wrap: wrap;
+.section-divider {
+  margin: var(--space-5) 0;
+  border: none;
+  border-top: 1px solid var(--color-border);
 }
 
-.form-row .form-group {
-  flex: 1;
-  min-width: 140px;
+.section-subheading {
+  font-size: var(--font-md);
+  margin-bottom: var(--space-2);
+}
+
+.form-actions {
+  margin-top: var(--space-4);
+}
+
+.bg-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.slots-heading {
+  font-size: var(--font-lg);
+  margin-bottom: var(--space-3);
 }
 
 .slot-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-  gap: 0.75rem;
+  gap: var(--space-3);
 }
 
 .slot-card {
-  border: 1px solid #ddd;
-  border-radius: 6px;
-  padding: 0.75rem;
-  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  background: var(--color-surface);
 }
 
 .slot-header {
   font-weight: 600;
-  margin-bottom: 0.5rem;
-  font-size: 0.85rem;
-  color: #555;
+  margin-bottom: var(--space-2);
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
 }
 
 .slot-assigned {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
@@ -516,30 +648,27 @@ onMounted(loadAll);
 }
 
 .slot-widget-type {
-  color: #888;
-  font-size: 0.85rem;
-}
-
-.slot-empty select {
-  width: 100%;
-  padding: 0.4rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
 }
 
 .btn-sm {
-  padding: 0.25rem 0.5rem;
-  font-size: 0.8rem;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--font-xs);
 }
 
 .preview-section {
-  margin-top: 0.5rem;
+  margin-top: var(--space-2);
 }
 
+/*
+ * Preview surface stays a fixed monochrome/isolated container (design §3): it
+ * must not consume theme color tokens for the preview background.
+ */
 .preview-image {
-  margin-top: 1rem;
-  border: 1px solid #ccc;
-  border-radius: 6px;
+  margin-top: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   overflow: hidden;
   background: #f5f5f5;
   min-height: 80px;
@@ -554,15 +683,9 @@ onMounted(loadAll);
   display: block;
 }
 
-.meta-muted {
-  color: #999;
-  font-size: 0.9rem;
-  padding: 1rem;
-}
-
-.events-help {
-  font-size: 0.9rem;
-  color: #666;
-  margin-bottom: 0.75rem;
+.preview-empty {
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
+  padding: var(--space-4);
 }
 </style>

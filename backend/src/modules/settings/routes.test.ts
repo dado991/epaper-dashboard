@@ -336,7 +336,7 @@ import Fastify from 'fastify';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { registerSettingsRoutes } from './routes.js';
-import type { Language, Locale, UnitSystem } from './service.js';
+import type { Language, Locale, Theme, UnitSystem } from './service.js';
 
 /**
  * Seeds the single settings row (id = 1) with the given non-secret values,
@@ -397,9 +397,7 @@ describe('Feature: widget-dashboard-localization, Property 3: Invalid language o
     'Asia/Tokyo',
   );
   // Arbitrary strings that are guaranteed not to be a supported value.
-  const invalidValueArb: fc.Arbitrary<string> = fc
-    .string()
-    .filter((s) => s !== 'en' && s !== 'it');
+  const invalidValueArb: fc.Arbitrary<string> = fc.string().filter((s) => s !== 'en' && s !== 'it');
   // Which field carries the invalid value on a given iteration.
   const invalidFieldArb: fc.Arbitrary<'language' | 'locale'> = fc.constantFrom(
     'language',
@@ -506,6 +504,7 @@ describe('settings routes: GET/PATCH /api/settings happy paths and edge cases', 
       unitSystem: 'imperial',
       language: 'it',
       locale: 'it',
+      theme: 'light',
       eventRetentionHours: 72,
     });
   });
@@ -551,6 +550,7 @@ describe('settings routes: GET/PATCH /api/settings happy paths and edge cases', 
       unitSystem: 'metric',
       language: 'it',
       locale: 'en',
+      theme: 'light',
       eventRetentionHours: 72,
     });
   });
@@ -607,6 +607,7 @@ describe('settings routes: GET/PATCH /api/settings happy paths and edge cases', 
       unitSystem: 'imperial',
       language: 'it',
       locale: 'en',
+      theme: 'light',
       eventRetentionHours: 72,
     });
   });
@@ -682,4 +683,240 @@ describe('settings routes: GET/PATCH /api/settings happy paths and edge cases', 
     expect(response.statusCode).toBe(400);
     expect(response.json()).toHaveProperty('error');
   });
+});
+
+// ---------------------------------------------------------------------------
+// Theme settings routes (Feature: gui-refactor)
+//
+// Property-based tests for the Settings `theme` field. These reuse the bare
+// settings-app harness (`setupSettingsApp`) and single-row seed helper
+// (`seedSettingsRow`) above. Each covers one of the design's Correctness
+// Properties for backend theme handling (design §9 Property 5/6/7, §10
+// Testing Strategy — Backend). All run with fast-check at ≥100 iterations.
+// ---------------------------------------------------------------------------
+describe('gui-refactor, Property 5: Backend theme persistence round-trips', () => {
+  /**
+   * **Validates: Requirements 10.3, 10.4**
+   *
+   * For any theme value `v` in `{light, dark}` (plus the no-op empty patch), a
+   * `PATCH /api/settings` with `{ theme: v }` followed by `GET /api/settings`
+   * returns `theme === v`. The no-op case (`undefined`) leaves the seeded
+   * default (`light`) in place.
+   */
+  const NUM_RUNS = 100;
+  const TEST_TIMEOUT_MS = 60_000;
+
+  // The two valid theme values plus `undefined` (the no-op patch case).
+  const themePatchArb: fc.Arbitrary<Theme | undefined> = fc.constantFrom<Theme | undefined>(
+    'light',
+    'dark',
+    undefined,
+  );
+  const validLanguageArb: fc.Arbitrary<Language> = fc.constantFrom<Language>('en', 'it');
+  const validLocaleArb: fc.Arbitrary<Locale> = fc.constantFrom<Locale>('en', 'it');
+  const validUnitSystemArb: fc.Arbitrary<UnitSystem> = fc.constantFrom<UnitSystem>(
+    'metric',
+    'imperial',
+  );
+  const validTimezoneArb: fc.Arbitrary<string> = fc.constantFrom(
+    'UTC',
+    'Europe/Rome',
+    'America/New_York',
+    'Asia/Tokyo',
+  );
+
+  it(
+    'round-trips a PATCHed theme through a follow-up GET',
+    async () => {
+      const { app, db, cleanup } = setupSettingsApp();
+      try {
+        await app.ready();
+        await fc.assert(
+          fc.asyncProperty(
+            themePatchArb,
+            validLanguageArb,
+            validLocaleArb,
+            validTimezoneArb,
+            validUnitSystemArb,
+            async (theme, language, locale, timezone, unitSystem) => {
+              // Seed a known-good row; `theme` defaults to 'light' via the schema.
+              await seedSettingsRow(db, { timezone, unitSystem, language, locale });
+
+              // A `undefined` theme models the no-op empty PATCH body.
+              const payload = theme === undefined ? {} : { theme };
+              const patch = await app.inject({
+                method: 'PATCH',
+                url: '/api/settings',
+                payload,
+              });
+              expect(patch.statusCode).toBe(200);
+
+              const get = await app.inject({ method: 'GET', url: '/api/settings' });
+              expect(get.statusCode).toBe(200);
+              // A no-op patch leaves the seeded default ('light'); otherwise the
+              // stored theme equals the value we PATCHed.
+              const expected: Theme = theme ?? 'light';
+              expect(get.json().theme).toBe(expected);
+            },
+          ),
+          { numRuns: NUM_RUNS },
+        );
+      } finally {
+        await app.close();
+        cleanup();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe('gui-refactor, Property 6: Invalid theme is rejected without mutation', () => {
+  /**
+   * **Validates: Requirements 10.5**
+   *
+   * For any string not in `{light, dark}`, a `PATCH /api/settings` setting
+   * `theme` to that value is rejected with HTTP 400 and a follow-up GET shows
+   * the stored `theme` unchanged.
+   */
+  const NUM_RUNS = 100;
+  const TEST_TIMEOUT_MS = 60_000;
+
+  const validLanguageArb: fc.Arbitrary<Language> = fc.constantFrom<Language>('en', 'it');
+  const validLocaleArb: fc.Arbitrary<Locale> = fc.constantFrom<Locale>('en', 'it');
+  const validUnitSystemArb: fc.Arbitrary<UnitSystem> = fc.constantFrom<UnitSystem>(
+    'metric',
+    'imperial',
+  );
+  const validTimezoneArb: fc.Arbitrary<string> = fc.constantFrom(
+    'UTC',
+    'Europe/Rome',
+    'America/New_York',
+    'Asia/Tokyo',
+  );
+  // Arbitrary strings guaranteed not to be a supported theme value.
+  const invalidThemeArb: fc.Arbitrary<string> = fc
+    .string()
+    .filter((s) => s !== 'light' && s !== 'dark');
+
+  it(
+    'rejects an invalid theme with 400 and leaves the stored theme unchanged',
+    async () => {
+      const { app, db, cleanup } = setupSettingsApp();
+      try {
+        await app.ready();
+        await fc.assert(
+          fc.asyncProperty(
+            invalidThemeArb,
+            validLanguageArb,
+            validLocaleArb,
+            validTimezoneArb,
+            validUnitSystemArb,
+            async (invalidTheme, language, locale, timezone, unitSystem) => {
+              // Seed a known-good row; the stored theme is the schema default 'light'.
+              await seedSettingsRow(db, { timezone, unitSystem, language, locale });
+
+              const patch = await app.inject({
+                method: 'PATCH',
+                url: '/api/settings',
+                payload: { theme: invalidTheme },
+              });
+
+              // Requirement 10.5: invalid theme -> HTTP 400 with { error }.
+              expect(patch.statusCode).toBe(400);
+              expect(patch.json()).toHaveProperty('error');
+
+              // No mutation occurred: the stored theme is still the default.
+              const get = await app.inject({ method: 'GET', url: '/api/settings' });
+              expect(get.statusCode).toBe(200);
+              expect(get.json().theme).toBe('light');
+            },
+          ),
+          { numRuns: NUM_RUNS },
+        );
+      } finally {
+        await app.close();
+        cleanup();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe('gui-refactor, Property 7: Theme-only patch leaves other settings unchanged', () => {
+  /**
+   * **Validates: Requirements 10.6, NFR 1.4**
+   *
+   * For any valid settings row, a `PATCH /api/settings` that sets only `theme`
+   * leaves every non-`theme` field (`timezone`, `unitSystem`, `language`,
+   * `locale`, `eventRetentionHours`) unchanged.
+   */
+  const NUM_RUNS = 100;
+  const TEST_TIMEOUT_MS = 60_000;
+
+  const themeArb: fc.Arbitrary<Theme> = fc.constantFrom<Theme>('light', 'dark');
+  const validLanguageArb: fc.Arbitrary<Language> = fc.constantFrom<Language>('en', 'it');
+  const validLocaleArb: fc.Arbitrary<Locale> = fc.constantFrom<Locale>('en', 'it');
+  const validUnitSystemArb: fc.Arbitrary<UnitSystem> = fc.constantFrom<UnitSystem>(
+    'metric',
+    'imperial',
+  );
+  const validTimezoneArb: fc.Arbitrary<string> = fc.constantFrom(
+    'UTC',
+    'Europe/Rome',
+    'America/New_York',
+    'Asia/Tokyo',
+  );
+
+  it(
+    'preserves timezone, unitSystem, language, locale, and eventRetentionHours',
+    async () => {
+      const { app, db, cleanup } = setupSettingsApp();
+      try {
+        await app.ready();
+        await fc.assert(
+          fc.asyncProperty(
+            themeArb,
+            validLanguageArb,
+            validLocaleArb,
+            validTimezoneArb,
+            validUnitSystemArb,
+            async (theme, language, locale, timezone, unitSystem) => {
+              await seedSettingsRow(db, { timezone, unitSystem, language, locale });
+
+              // Capture the full stored state before the theme-only patch. The
+              // seed leaves `eventRetentionHours` at its schema default (72).
+              const before = await app.inject({ method: 'GET', url: '/api/settings' });
+              expect(before.statusCode).toBe(200);
+              const beforeView = before.json();
+
+              const patch = await app.inject({
+                method: 'PATCH',
+                url: '/api/settings',
+                payload: { theme },
+              });
+              expect(patch.statusCode).toBe(200);
+
+              const after = await app.inject({ method: 'GET', url: '/api/settings' });
+              expect(after.statusCode).toBe(200);
+              const afterView = after.json();
+
+              // Every non-theme field is unchanged (Requirement 10.6, NFR 1.4).
+              expect(afterView.timezone).toBe(beforeView.timezone);
+              expect(afterView.unitSystem).toBe(beforeView.unitSystem);
+              expect(afterView.language).toBe(beforeView.language);
+              expect(afterView.locale).toBe(beforeView.locale);
+              expect(afterView.eventRetentionHours).toBe(beforeView.eventRetentionHours);
+              // And the theme itself reflects the patch.
+              expect(afterView.theme).toBe(theme);
+            },
+          ),
+          { numRuns: NUM_RUNS },
+        );
+      } finally {
+        await app.close();
+        cleanup();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
 });

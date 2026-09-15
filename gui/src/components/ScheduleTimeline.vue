@@ -668,8 +668,8 @@ function blockCursorClass(block: PositionedBlock): string {
 .hour-label {
   position: absolute;
   transform: translateX(-50%);
-  font-size: 0.7rem;
-  color: #888;
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -678,9 +678,9 @@ function blockCursorClass(block: PositionedBlock): string {
 .timeline-track {
   position: relative;
   height: 64px;
-  background: #f5f5f5;
-  border: 1px solid #d0d0d0;
-  border-radius: 6px;
+  background: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   overflow: hidden;
   cursor: pointer;
 }
@@ -692,12 +692,12 @@ function blockCursorClass(block: PositionedBlock): string {
   top: 0;
   bottom: 0;
   width: 1px;
-  background: #e0e0e0;
+  background: var(--color-border);
   pointer-events: none;
 }
 
 .grid-line-major {
-  background: #ccc;
+  background: var(--color-text-muted);
 }
 
 /* ─── Default background pattern ───────────────────────────────────────── */
@@ -740,7 +740,7 @@ function blockCursorClass(block: PositionedBlock): string {
 }
 
 .schedule-block:focus-visible {
-  outline: 2px solid #333;
+  outline: 2px solid var(--color-primary);
   outline-offset: 1px;
   z-index: 3;
 }
@@ -841,7 +841,7 @@ function blockCursorClass(block: PositionedBlock): string {
   top: 0;
   bottom: 0;
   width: 2px;
-  background: #e74c3c;
+  background: var(--color-danger);
   z-index: 4;
   pointer-events: none;
 }
@@ -853,7 +853,7 @@ function blockCursorClass(block: PositionedBlock): string {
   left: -3px;
   width: 8px;
   height: 8px;
-  background: #e74c3c;
+  background: var(--color-danger);
   border-radius: 50%;
 }
 
@@ -861,8 +861,8 @@ function blockCursorClass(block: PositionedBlock): string {
 
 .timeline-footer {
   margin-top: 6px;
-  font-size: 0.8rem;
-  color: #888;
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
 }
 
 .footer-row {
@@ -872,22 +872,22 @@ function blockCursorClass(block: PositionedBlock): string {
 }
 
 .default-label strong {
-  color: #555;
+  color: var(--color-text);
 }
 
 .now-label {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 0.75rem;
-  color: #e74c3c;
+  font-size: var(--font-xs);
+  color: var(--color-danger);
 }
 
 .now-dot {
   display: inline-block;
   width: 8px;
   height: 8px;
-  background: #e74c3c;
+  background: var(--color-danger);
   border-radius: 50%;
 }
 
@@ -915,7 +915,7 @@ function blockCursorClass(block: PositionedBlock): string {
 }
 
 .legend-name {
-  font-size: 0.78rem;
-  color: #555;
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
 }
 </style>

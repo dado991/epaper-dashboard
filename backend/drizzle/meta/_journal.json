@@ -57,6 +57,13 @@
       "when": 1789377688009,
       "tag": "0007_broken_crusher_hogan",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1789398279756,
+      "tag": "0008_keen_madame_masque",
+      "breakpoints": true
     }
   ]
 }

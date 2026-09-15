@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { createWidget, ApiError } from '../api';
 import { WIDGET_TYPES } from '../components/widgets/index';
+import { AppSelect } from '../components/controls';
 
 const router = useRouter();
 
@@ -10,6 +11,10 @@ const name = ref('');
 const type = ref('static_text');
 const error = ref('');
 const submitting = ref(false);
+
+// Type → AppSelect (styled native <select>, design §4). The value stays the
+// widget-type string enum so the create payload is unchanged.
+const typeOptions = WIDGET_TYPES.map((t) => ({ value: t.value, label: t.label }));
 
 async function handleSubmit() {
   error.value = '';
@@ -42,19 +47,19 @@ async function handleSubmit() {
     <form @submit.prevent="handleSubmit">
       <div v-if="error" class="error-msg">{{ error }}</div>
 
-      <div class="form-group">
-        <label for="widget-name">Name</label>
-        <input id="widget-name" v-model="name" type="text" required data-testid="widget-name" />
+      <div class="form-grid">
+        <div class="form-group form-grid__full">
+          <label for="widget-name">Name</label>
+          <input id="widget-name" v-model="name" type="text" required data-testid="widget-name" />
+        </div>
+
+        <div class="form-group form-grid__full">
+          <label id="widget-type-label">Type</label>
+          <AppSelect v-model="type" :options="typeOptions" data-testid="widget-type" />
+        </div>
       </div>
 
-      <div class="form-group">
-        <label for="widget-type">Type</label>
-        <select id="widget-type" v-model="type" data-testid="widget-type">
-          <option v-for="t in WIDGET_TYPES" :key="t.value" :value="t.value">{{ t.label }}</option>
-        </select>
-      </div>
-
-      <div class="actions" style="margin-top: 1rem">
+      <div class="actions form-actions">
         <button type="submit" class="btn" :disabled="submitting" data-testid="widget-submit">
           {{ submitting ? 'Creating...' : 'Create Widget' }}
         </button>
@@ -65,3 +70,9 @@ async function handleSubmit() {
     </form>
   </div>
 </template>
+
+<style scoped>
+.form-actions {
+  margin-top: var(--space-4);
+}
+</style>

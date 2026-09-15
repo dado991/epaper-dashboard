@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { listWidgets, deleteWidget, cloneWidget, type Widget } from '../api';
-import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { listWidgets, type Widget } from '../api';
 
 const router = useRouter();
-const { confirm } = useConfirmDialog();
 const widgets = ref<Widget[]>([]);
 const loading = ref(true);
 const error = ref('');
@@ -44,29 +42,8 @@ function onPreviewError(widget: Widget) {
   previewFailed.value[widget.id] = true;
 }
 
-async function handleDelete(widget: Widget) {
-  const ok = await confirm({
-    title: 'Delete Widget',
-    message: `Delete widget "${widget.name}"?`,
-    confirmLabel: 'Delete',
-    variant: 'danger',
-  });
-  if (!ok) return;
-  try {
-    await deleteWidget(widget.id);
-    widgets.value = widgets.value.filter((w) => w.id !== widget.id);
-  } catch {
-    error.value = 'Failed to delete widget. It may be in use by a dashboard.';
-  }
-}
-
-async function handleClone(widget: Widget) {
-  try {
-    const cloned = await cloneWidget(widget.id);
-    widgets.value.push(cloned);
-  } catch {
-    error.value = 'Failed to clone widget.';
-  }
+function openWidget(id: number) {
+  router.push(`/widgets/${id}/edit`);
 }
 
 onMounted(async () => {
@@ -76,7 +53,7 @@ onMounted(async () => {
 
 <template>
   <div class="container">
-    <div style="display: flex; justify-content: space-between; align-items: center">
+    <div class="list-header">
       <h1>Widgets</h1>
       <div class="actions">
         <button class="btn" @click="router.push('/widgets/new')" data-testid="create-widget-btn">
@@ -92,8 +69,14 @@ onMounted(async () => {
       <div
         v-for="widget in widgets"
         :key="widget.id"
-        class="card"
+        class="card card-clickable"
+        role="button"
+        tabindex="0"
+        :aria-label="'Edit widget ' + widget.name"
         :data-testid="`widget-row-${widget.id}`"
+        @click="openWidget(widget.id)"
+        @keydown.enter.prevent="openWidget(widget.id)"
+        @keydown.space.prevent="openWidget(widget.id)"
       >
         <div class="card-header">
           <span class="card-title">{{ widget.name }}</span>
@@ -126,65 +109,79 @@ onMounted(async () => {
           />
           <span v-else class="meta-muted">No preview available</span>
         </div>
-
-        <div class="card-actions">
-          <button
-            class="btn btn-secondary"
-            @click="router.push(`/widgets/${widget.id}/edit`)"
-            data-testid="edit-widget-btn"
-          >
-            Edit
-          </button>
-          <button
-            class="btn btn-secondary"
-            @click="handleClone(widget)"
-            data-testid="clone-widget-btn"
-          >
-            Clone
-          </button>
-          <button
-            class="btn btn-danger"
-            @click="handleDelete(widget)"
-            data-testid="delete-widget-btn"
-          >
-            Delete
-          </button>
-        </div>
       </div>
     </div>
 
-    <p v-else style="color: #666; margin-top: 1rem">No widgets yet. Create one to get started.</p>
+    <p v-else class="empty-state">No widgets yet. Create one to get started.</p>
   </div>
 </template>
 
 <style scoped>
+.list-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
 .badge-error {
-  background: #ffebee;
-  color: #c62828;
+  background: var(--color-badge-error-bg);
+  color: var(--color-badge-error-text);
   font-weight: 600;
 }
 
 .badge-ok {
-  background: #e8f5e9;
-  color: #2e7d32;
+  background: var(--color-badge-ok-bg);
+  color: var(--color-badge-ok-text);
 }
 
 .badge-fetching {
-  background: #fff3e0;
-  color: #e65100;
+  background: var(--color-badge-pending-bg);
+  color: var(--color-badge-pending-text);
 }
 
 .badge-pending {
-  background: #f5f5f5;
-  color: #666;
+  background: var(--color-badge-bg);
+  color: var(--color-badge-text);
 }
 
 .fetch-error-note {
-  color: #c62828;
-  font-size: 0.8rem;
-  margin-top: 0.25rem;
+  color: var(--color-danger);
+  font-size: var(--font-xs);
+  margin-top: var(--space-1);
 }
 
+.empty-state {
+  color: var(--color-text-muted);
+  margin-top: var(--space-4);
+}
+
+.card-clickable {
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.15s ease;
+}
+
+.card-clickable:hover {
+  border-color: var(--color-primary);
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.12),
+    0 0 0 2px var(--color-primary);
+  transform: translateY(-2px);
+}
+
+.card-clickable:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/*
+ * Widget preview surface (Req 2.6, design §3): the rendered widget preview is a
+ * monochrome output surface and stays fixed — it does NOT adopt theme tokens.
+ */
 .card-preview {
   background: #f5f5f5;
   border-radius: 4px;

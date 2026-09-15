@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { listDashboards, deleteDashboard, cloneDashboard, type Dashboard } from '../api';
-import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { listDashboards, type Dashboard } from '../api';
 
 const router = useRouter();
-const { confirm } = useConfirmDialog();
 const dashboards = ref<Dashboard[]>([]);
 const loading = ref(true);
 const error = ref('');
@@ -21,29 +19,8 @@ async function fetchDashboards() {
   }
 }
 
-async function handleDelete(dashboard: Dashboard) {
-  const ok = await confirm({
-    title: 'Delete Dashboard',
-    message: `Delete dashboard "${dashboard.name}"?`,
-    confirmLabel: 'Delete',
-    variant: 'danger',
-  });
-  if (!ok) return;
-  try {
-    await deleteDashboard(dashboard.id);
-    dashboards.value = dashboards.value.filter((d) => d.id !== dashboard.id);
-  } catch {
-    error.value = 'Failed to delete dashboard. It may be assigned to a device.';
-  }
-}
-
-async function handleClone(dashboard: Dashboard) {
-  try {
-    const cloned = await cloneDashboard(dashboard.id);
-    dashboards.value.push(cloned);
-  } catch {
-    error.value = 'Failed to clone dashboard.';
-  }
+function openDashboard(id: number) {
+  router.push(`/dashboards/${id}/edit`);
 }
 
 function previewUrl(id: number): string {
@@ -66,7 +43,7 @@ onMounted(fetchDashboards);
 
 <template>
   <div class="container">
-    <div style="display: flex; justify-content: space-between; align-items: center">
+    <div class="list-header">
       <h1>Dashboards</h1>
       <div class="actions">
         <button
@@ -86,8 +63,14 @@ onMounted(fetchDashboards);
       <div
         v-for="dashboard in dashboards"
         :key="dashboard.id"
-        class="card"
+        class="card card-clickable"
+        role="button"
+        tabindex="0"
+        :aria-label="'Edit dashboard ' + dashboard.name"
         :data-testid="`dashboard-row-${dashboard.id}`"
+        @click="openDashboard(dashboard.id)"
+        @keydown.enter.prevent="openDashboard(dashboard.id)"
+        @keydown.space.prevent="openDashboard(dashboard.id)"
       >
         <div class="card-preview">
           <img
@@ -113,44 +96,55 @@ onMounted(fetchDashboards);
             >{{ dashboard.resolutionWidth }}x{{ dashboard.resolutionHeight }}</span
           >
         </div>
-
-        <div class="card-actions">
-          <button
-            class="btn btn-secondary"
-            @click="router.push(`/dashboards/${dashboard.id}/edit`)"
-            data-testid="edit-dashboard-btn"
-          >
-            Edit
-          </button>
-          <button
-            class="btn btn-secondary"
-            @click="handleClone(dashboard)"
-            data-testid="clone-dashboard-btn"
-          >
-            Clone
-          </button>
-          <button
-            class="btn btn-danger"
-            @click="handleDelete(dashboard)"
-            data-testid="delete-dashboard-btn"
-          >
-            Delete
-          </button>
-        </div>
       </div>
     </div>
 
-    <p v-else style="color: #666; margin-top: 1rem">
-      No dashboards yet. Create one to get started.
-    </p>
+    <p v-else class="empty-state">No dashboards yet. Create one to get started.</p>
   </div>
 </template>
 
 <style scoped>
+.list-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.empty-state {
+  color: var(--color-text-muted);
+  margin-top: var(--space-4);
+}
+
+.card-clickable {
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.15s ease;
+}
+
+.card-clickable:hover {
+  border-color: var(--color-primary);
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.12),
+    0 0 0 2px var(--color-primary);
+  transform: translateY(-2px);
+}
+
+.card-clickable:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/*
+ * The dashboard preview thumbnail is a fixed monochrome/isolated surface
+ * (design §3): its background stays a fixed neutral and does not consume theme
+ * color tokens. The dividing border resolves to a token.
+ */
 .card-preview {
-  border-bottom: 1px solid #f0f0f0;
-  margin: -1rem -1rem 0.75rem -1rem;
-  border-radius: 8px 8px 0 0;
+  border-bottom: 1px solid var(--color-border);
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) var(--space-3);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   overflow: hidden;
   background: #f5f5f5;
   min-height: 80px;

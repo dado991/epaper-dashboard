@@ -22,8 +22,34 @@ function mountForm(initialConfig: Record<string, unknown> = {}) {
   });
 }
 
+// Control-aware value setter. Several fields migrated from native <select>s to
+// the reusable control library (AppSegmented / AppSwitch), so the element's tag
+// necessarily changed while the data-testid was preserved. This helper
+// interacts with whichever control now carries the testid:
+//   - AppSegmented (role="radiogroup"): click the option whose data-value matches
+//   - AppSwitch (role="switch"): toggle so aria-checked matches the boolean
+//   - native input/select: setValue as before
 async function setValue(wrapper: VueWrapper, testId: string, value: string | boolean) {
   const el = wrapper.get(`[data-testid="${testId}"]`);
+  const role = el.attributes('role');
+
+  if (role === 'radiogroup') {
+    const option = el.findAll('[role="radio"]').find((o) => o.attributes('data-value') === value);
+    if (!option) {
+      throw new Error(`No segmented option with value "${String(value)}" in ${testId}`);
+    }
+    await option.trigger('click');
+    return;
+  }
+
+  if (role === 'switch') {
+    const isChecked = el.attributes('aria-checked') === 'true';
+    if (isChecked !== value) {
+      await el.trigger('click');
+    }
+    return;
+  }
+
   await el.setValue(value);
 }
 
@@ -291,6 +317,144 @@ describe('ImmichForm', () => {
       await setValue(wrapper, 'widget-cfg-immich-source', 'memories');
 
       expect(() => (wrapper.vm as unknown as ImmichFormVm).buildConfig()).not.toThrow();
+    });
+  });
+
+  /**
+   * Contract-valid payload assertions for Batch 4c — ImmichForm (Task 11.2).
+   *
+   * Property 4 (Control value contract round-trips — Validates: Requirements
+   * 6.5, 7.3): the migrated controls emit the correct value TYPE/enum, and the
+   * config that buildConfig() hands to the WidgetFormShell payload preserves the
+   * value-type/enum contract the backend accepts. The assertion is about
+   * types/enums being preserved (backend-accepted), NOT byte-for-byte identity.
+   *
+   * Migrated controls (Task 11.1):
+   *   source / order / layout / fitMode → AppSegmented → string enums
+   *   photosOnly / showOverlay / overlay date / overlay location → AppSwitch → boolean
+   *   memoriesMode / memoriesFallback / objectPosition → AppSelect → string enums
+   *   overlayBackgroundOpacity → native number input → number
+   */
+  describe('contract-valid payload (Batch 4c, Property 4 — Req 6.5, 7.3, 9.3)', () => {
+    it('AppSegmented controls emit their string enums (source/order/layout/fitMode)', async () => {
+      const wrapper = mountForm({});
+
+      await setValue(wrapper, 'widget-cfg-immich-source', 'favorites');
+      await setValue(wrapper, 'widget-cfg-immich-order', 'newest');
+      await setValue(wrapper, 'widget-cfg-immich-layout', 'grid_2x2');
+      await setValue(wrapper, 'widget-cfg-immich-fit', 'contain');
+
+      const cfg = (wrapper.vm as unknown as ImmichFormVm).buildConfig();
+
+      // Types/enums preserved, drawn from the backend-accepted unions.
+      expect(typeof cfg.source).toBe('string');
+      expect(['memories', 'favorites', 'album']).toContain(cfg.source);
+      expect(cfg.source).toBe('favorites');
+
+      expect(typeof cfg.order).toBe('string');
+      expect(['random', 'newest', 'oldest']).toContain(cfg.order);
+      expect(cfg.order).toBe('newest');
+
+      expect(typeof cfg.layout).toBe('string');
+      expect(['single', 'two_vertical', 'two_horizontal', 'grid_2x2']).toContain(cfg.layout);
+      expect(cfg.layout).toBe('grid_2x2');
+
+      expect(typeof cfg.fitMode).toBe('string');
+      expect(['cover', 'contain', 'fill']).toContain(cfg.fitMode);
+      expect(cfg.fitMode).toBe('contain');
+    });
+
+    it('AppSelect controls emit their string enums (memoriesMode/fallback, objectPosition)', async () => {
+      const wrapper = mountForm({});
+
+      // memories source (default) keeps mode + fallback selects visible.
+      await setValue(wrapper, 'widget-cfg-immich-memories-mode', 'randomDay');
+      await setValue(wrapper, 'widget-cfg-immich-memories-fallback', 'favorites');
+      await setValue(wrapper, 'widget-cfg-immich-position', 'top');
+
+      const cfg = (wrapper.vm as unknown as ImmichFormVm).buildConfig();
+
+      expect(typeof cfg.memoriesMode).toBe('string');
+      expect(['thisDay', 'randomDay']).toContain(cfg.memoriesMode);
+      expect(cfg.memoriesMode).toBe('randomDay');
+
+      expect(typeof cfg.memoriesFallback).toBe('string');
+      expect(['none', 'randomDay', 'favorites', 'album']).toContain(cfg.memoriesFallback);
+      expect(cfg.memoriesFallback).toBe('favorites');
+
+      expect(typeof cfg.objectPosition).toBe('string');
+      expect(['center', 'top', 'bottom', 'left', 'right']).toContain(cfg.objectPosition);
+      expect(cfg.objectPosition).toBe('top');
+    });
+
+    it('AppSwitch controls emit booleans (photosOnly, showOverlay, overlay date/location)', async () => {
+      // Start from an empty config (single layout so the overlay toggle is enabled)
+      // and flip every boolean switch, then assert the emitted types are boolean.
+      const wrapper = mountForm({});
+
+      await setValue(wrapper, 'widget-cfg-immich-photos-only', true);
+      await setValue(wrapper, 'widget-cfg-immich-overlay', true);
+      // Enabling the overlay reveals the date/location content switches (both
+      // default true); flip them off so we exercise the toggle, not just defaults.
+      await setValue(wrapper, 'widget-cfg-immich-overlay-content-date', false);
+      await setValue(wrapper, 'widget-cfg-immich-overlay-content-location', false);
+
+      const cfg = (wrapper.vm as unknown as ImmichFormVm).buildConfig();
+
+      expect(typeof cfg.photosOnly).toBe('boolean');
+      expect(cfg.photosOnly).toBe(true);
+
+      expect(typeof cfg.showOverlay).toBe('boolean');
+      expect(cfg.showOverlay).toBe(true);
+
+      const overlayContent = cfg.overlayContent as { date: unknown; location: unknown };
+      expect(typeof overlayContent.date).toBe('boolean');
+      expect(typeof overlayContent.location).toBe('boolean');
+      expect(overlayContent.date).toBe(false);
+      expect(overlayContent.location).toBe(false);
+
+      // overlayBackgroundOpacity stays numeric across the round-trip.
+      expect(typeof cfg.overlayBackgroundOpacity).toBe('number');
+    });
+
+    it('overlayBackgroundOpacity stays a number after editing the native number input', async () => {
+      // Overlay controls are only rendered when the overlay is enabled on a
+      // single layout, so enable it first, then edit the numeric opacity input.
+      const wrapper = mountForm({});
+      await setValue(wrapper, 'widget-cfg-immich-overlay', true);
+      await setValue(wrapper, 'widget-cfg-immich-overlay-bg-opacity', '0.3');
+
+      const cfg = (wrapper.vm as unknown as ImmichFormVm).buildConfig();
+      expect(typeof cfg.overlayBackgroundOpacity).toBe('number');
+      expect(cfg.overlayBackgroundOpacity).toBe(0.3);
+    });
+
+    it('Property 4: any chosen source/layout/fit enum round-trips as the correct string enum', async () => {
+      // The enum input space is small and fully enumerable, so we exhaust the
+      // representative segmented enums rather than mounting hundreds of times.
+      const sources = ['memories', 'favorites', 'album'] as const;
+      const layouts = ['single', 'two_vertical', 'two_horizontal', 'grid_2x2'] as const;
+      const fits = ['cover', 'contain', 'fill'] as const;
+
+      for (const source of sources) {
+        for (const layout of layouts) {
+          for (const fit of fits) {
+            const wrapper = mountForm({});
+            await setValue(wrapper, 'widget-cfg-immich-source', source);
+            await setValue(wrapper, 'widget-cfg-immich-layout', layout);
+            await setValue(wrapper, 'widget-cfg-immich-fit', fit);
+
+            const cfg = (wrapper.vm as unknown as ImmichFormVm).buildConfig();
+            expect(cfg.source).toBe(source);
+            expect(cfg.layout).toBe(layout);
+            expect(cfg.fitMode).toBe(fit);
+            expect(typeof cfg.source).toBe('string');
+            expect(typeof cfg.layout).toBe('string');
+            expect(typeof cfg.fitMode).toBe('string');
+            wrapper.unmount();
+          }
+        }
+      }
     });
   });
 });

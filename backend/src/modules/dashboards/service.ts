@@ -31,7 +31,7 @@ export class DashboardInUseError extends Error {
   /** IDs of devices or schedules that still reference this dashboard. */
   readonly references: { devices: number[]; schedules: number[] };
   constructor(references: { devices: number[]; schedules: number[] }) {
-    super('Dashboard is still referenced by devices or schedules');
+    super('This dashboard is assigned to a device or used by a schedule and cannot be deleted.');
     this.name = 'DashboardInUseError';
     this.references = references;
   }

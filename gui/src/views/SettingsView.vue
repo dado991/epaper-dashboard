@@ -8,6 +8,41 @@ import {
   ApiError,
   type SettingsView,
 } from '../api';
+import { AppSegmented, AppCombobox } from '../components/controls';
+import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
+import { IconSun, IconMoon } from '../components/icons';
+import { useTheme } from '../composables/useTheme';
+
+const { applyTheme } = useTheme();
+
+const themeOptions: SegmentedOption<SettingsView['theme']>[] = [
+  { value: 'light', label: 'Light', icon: IconSun },
+  { value: 'dark', label: 'Dark', icon: IconMoon },
+];
+
+const unitSystemOptions: SegmentedOption<SettingsView['unitSystem']>[] = [
+  { value: 'metric', label: 'Metric' },
+  { value: 'imperial', label: 'Imperial' },
+];
+
+const languageOptions: SegmentedOption<SettingsView['language']>[] = [
+  { value: 'en', label: 'English' },
+  { value: 'it', label: 'Italian' },
+];
+
+const localeOptions: SegmentedOption<SettingsView['locale']>[] = [
+  { value: 'en', label: 'English (en)' },
+  { value: 'it', label: 'Italian (it)' },
+];
+
+// Event retention keeps its numeric value contract (12/24/72/168 hours);
+// AppSegmented renders labeled discrete stops (design §4).
+const eventRetentionOptions: SegmentedOption<number>[] = [
+  { value: 12, label: '12h' },
+  { value: 24, label: '24h' },
+  { value: 72, label: '3d' },
+  { value: 168, label: '7d' },
+];
 
 // --- Global Settings section ---
 const timezone = ref('');
@@ -15,6 +50,7 @@ const unitSystem = ref<SettingsView['unitSystem']>('metric');
 const language = ref<SettingsView['language']>('en');
 const locale = ref<SettingsView['locale']>('en');
 const eventRetentionHours = ref<number>(72);
+const theme = ref<SettingsView['theme']>('light');
 
 // Generate timezone options with GMT offset
 const baseTimezoneOptions: { value: string; label: string }[] = (() => {
@@ -87,7 +123,8 @@ const dirty = computed(() => {
     unitSystem.value !== snapshot.unitSystem ||
     language.value !== snapshot.language ||
     locale.value !== snapshot.locale ||
-    eventRetentionHours.value !== snapshot.eventRetentionHours
+    eventRetentionHours.value !== snapshot.eventRetentionHours ||
+    theme.value !== snapshot.theme
   );
 });
 
@@ -98,6 +135,14 @@ function applySnapshot(settings: SettingsView) {
   language.value = settings.language;
   locale.value = settings.locale;
   eventRetentionHours.value = settings.eventRetentionHours;
+  theme.value = settings.theme;
+}
+
+// Update the pending theme value on change (Req 2.2). The selection is reflected
+// by the segmented control and marks the form dirty; the theme is not applied
+// live — it takes effect only after a successful save (see handleSaveSettings).
+function handleThemeChange(selected: SettingsView['theme']) {
+  theme.value = selected;
 }
 
 async function loadSettings() {
@@ -135,9 +180,13 @@ async function handleSaveSettings() {
     if (!snapshot || locale.value !== snapshot.locale) patch.locale = locale.value;
     if (!snapshot || eventRetentionHours.value !== snapshot.eventRetentionHours)
       patch.eventRetentionHours = eventRetentionHours.value;
+    if (!snapshot || theme.value !== snapshot.theme) patch.theme = theme.value;
 
     const updated = await updateSettings(patch);
     applySnapshot(updated);
+    // Apply the theme only after a successful save (no live preview), using the
+    // value from the returned snapshot for correctness (Req 2.2/2.3).
+    applyTheme(updated.theme);
     saveSuccess.value = true;
     setTimeout(() => (saveSuccess.value = false), 3000);
   } catch (err) {
@@ -273,42 +322,71 @@ async function handleSaveCredentials() {
         </div>
 
         <form @submit.prevent="handleSaveSettings">
-          <div class="form-group">
-            <label for="settings-timezone">Timezone</label>
-            <select id="settings-timezone" v-model="timezone" data-testid="settings-timezone">
-              <option v-for="tz in timezoneOptions" :key="tz.value" :value="tz.value">
-                {{ tz.label }}
-              </option>
-            </select>
-          </div>
-
-          <div class="form-group">
-            <label for="settings-unit-system">Unit System</label>
-            <select
-              id="settings-unit-system"
-              v-model="unitSystem"
-              data-testid="settings-unit-system"
-            >
-              <option value="metric">Metric</option>
-              <option value="imperial">Imperial</option>
-            </select>
-          </div>
-
-          <div class="localization-group">
+          <div class="form-grid">
             <div class="form-group">
-              <label for="settings-language">Language</label>
-              <select id="settings-language" v-model="language" data-testid="settings-language">
-                <option value="en">English</option>
-                <option value="it">Italian</option>
-              </select>
+              <label id="settings-theme-label">Theme</label>
+              <AppSegmented
+                :model-value="theme"
+                :options="themeOptions"
+                aria-label="Theme"
+                data-testid="settings-theme"
+                @update:model-value="handleThemeChange"
+              />
             </div>
 
             <div class="form-group">
-              <label for="settings-locale">Locale</label>
-              <select id="settings-locale" v-model="locale" data-testid="settings-locale">
-                <option value="en">English (en)</option>
-                <option value="it">Italian (it)</option>
-              </select>
+              <label id="settings-timezone-label">Timezone</label>
+              <AppCombobox
+                v-model="timezone"
+                :options="timezoneOptions"
+                placeholder="Search timezone..."
+                data-testid="settings-timezone"
+              />
+            </div>
+
+            <div class="form-group">
+              <label id="settings-unit-system-label">Unit System</label>
+              <AppSegmented
+                v-model="unitSystem"
+                :options="unitSystemOptions"
+                aria-label="Unit System"
+                data-testid="settings-unit-system"
+              />
+            </div>
+
+            <div class="form-group">
+              <label id="settings-event-retention-label">Event retention</label>
+              <AppSegmented
+                v-model="eventRetentionHours"
+                :options="eventRetentionOptions"
+                aria-label="Event retention"
+                data-testid="settings-event-retention"
+              />
+              <p class="section-help">How long trace events are kept before automatic pruning.</p>
+            </div>
+          </div>
+
+          <div class="localization-group">
+            <div class="form-grid">
+              <div class="form-group">
+                <label id="settings-language-label">Language</label>
+                <AppSegmented
+                  v-model="language"
+                  :options="languageOptions"
+                  aria-label="Language"
+                  data-testid="settings-language"
+                />
+              </div>
+
+              <div class="form-group">
+                <label id="settings-locale-label">Locale</label>
+                <AppSegmented
+                  v-model="locale"
+                  :options="localeOptions"
+                  aria-label="Locale"
+                  data-testid="settings-locale"
+                />
+              </div>
             </div>
 
             <p class="section-help localization-help" data-testid="localization-help">
@@ -316,21 +394,6 @@ async function handleSaveCredentials() {
               dates, and number formatting. They do not change the language of this admin interface,
               which stays in English.
             </p>
-          </div>
-
-          <div class="form-group">
-            <label for="settings-event-retention">Event retention</label>
-            <select
-              id="settings-event-retention"
-              v-model.number="eventRetentionHours"
-              data-testid="settings-event-retention"
-            >
-              <option :value="12">12 hours</option>
-              <option :value="24">24 hours</option>
-              <option :value="72">3 days</option>
-              <option :value="168">7 days</option>
-            </select>
-            <p class="section-help">How long trace events are kept before automatic pruning.</p>
           </div>
 
           <div class="actions">
@@ -420,31 +483,32 @@ async function handleSaveCredentials() {
 }
 
 .section-help {
-  font-size: 0.9rem;
-  color: #666;
-  margin-bottom: 0.75rem;
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-3);
 }
 
 .localization-group {
-  border: 1px solid #e0e0e0;
-  border-radius: 6px;
-  padding: 1rem;
-  margin-bottom: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  margin-bottom: var(--space-4);
 }
 
 .localization-help {
-  margin-top: 0.5rem;
+  margin-top: var(--space-2);
   margin-bottom: 0;
 }
 
 .actions {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--space-3);
+  flex-wrap: wrap;
 }
 
 .success-msg {
-  color: #27ae60;
-  font-size: 0.9rem;
+  color: var(--color-success);
+  font-size: var(--font-sm);
 }
 </style>
