@@ -9,6 +9,7 @@ import {
   deleteWidget,
   ApiError,
   type EventQuery,
+  type WidgetDataSource,
 } from '../api';
 import { WIDGET_TYPE_REGISTRY } from '../components/widgets/index';
 import WidgetFormShell from '../components/widgets/WidgetFormShell.vue';
@@ -25,7 +26,12 @@ const widgetId = computed(() => Number(route.params.id));
 const eventQuery = computed<EventQuery>(() => ({ widgetId: widgetId.value }));
 const { events, loading: eventsLoading, reload: reloadEvents } = useEventLog(eventQuery);
 
-const widget = ref<{ name: string; type: string; refreshIntervalMinutes: number } | null>(null);
+const widget = ref<{
+  name: string;
+  type: string;
+  refreshIntervalMinutes: number;
+  dataSource: WidgetDataSource;
+} | null>(null);
 const parsedConfig = ref<Record<string, unknown>>({});
 const loading = ref(true);
 const error = ref('');
@@ -37,12 +43,12 @@ const lastFetchedAt = ref<string | null>(null);
 const lastFetchStatus = ref<string | null>(null);
 
 /**
- * Widgets with a fetch interval (refresh interval > 0) pull data from an
- * external provider and can be refreshed on demand. Static widgets
- * (interval 0, e.g. static_text / upload-mode static_image) have nothing to
- * fetch, so the manual-fetch action is hidden for them.
+ * Live widgets pull data from a provider and can be refreshed on demand.
+ * Static widgets (static_text / upload-mode static_image) have nothing to
+ * fetch, so the manual-fetch action is hidden for them. Driven by the
+ * backend's `dataSource` classification — the single source of truth.
  */
-const canFetchData = computed(() => (widget.value?.refreshIntervalMinutes ?? 0) > 0);
+const canFetchData = computed(() => widget.value?.dataSource === 'live');
 
 function formatFetchStatus(status: string | null): string {
   if (status === 'ok') return 'OK';
@@ -83,7 +89,12 @@ async function loadWidget() {
   error.value = '';
   try {
     const w = await getWidget(widgetId.value);
-    widget.value = { name: w.name, type: w.type, refreshIntervalMinutes: w.refreshIntervalMinutes };
+    widget.value = {
+      name: w.name,
+      type: w.type,
+      refreshIntervalMinutes: w.refreshIntervalMinutes,
+      dataSource: w.dataSource,
+    };
     lastFetchedAt.value = w.lastFetchedAt;
     lastFetchStatus.value = w.lastFetchStatus;
     const cfg = typeof w.config === 'string' ? JSON.parse(w.config) : w.config;

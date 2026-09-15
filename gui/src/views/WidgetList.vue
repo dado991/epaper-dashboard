@@ -80,21 +80,27 @@ onMounted(async () => {
       >
         <div class="card-header">
           <span class="card-title">{{ widget.name }}</span>
-          <span class="badge" :class="'badge-' + (widget.lastFetchStatus || 'pending')">
+          <span v-if="widget.dataSource === 'static'" class="badge badge-static">static</span>
+          <span v-else class="badge" :class="'badge-' + (widget.lastFetchStatus || 'pending')">
             {{ widget.lastFetchStatus || 'pending' }}
           </span>
         </div>
 
-        <div v-if="widget.lastFetchStatus === 'error'" class="fetch-error-note">
+        <div
+          v-if="widget.dataSource === 'live' && widget.lastFetchStatus === 'error'"
+          class="fetch-error-note"
+        >
           ⚠️ Last fetch failed. Check widget configuration or URL.
         </div>
 
         <div class="card-meta">
           <span class="meta-item">{{ widget.type }}</span>
-          <span class="meta-item">Every {{ formatRefresh(widget.refreshIntervalMinutes) }}</span>
+          <span v-if="widget.dataSource === 'live'" class="meta-item">
+            Every {{ formatRefresh(widget.refreshIntervalMinutes) }}
+          </span>
         </div>
 
-        <div class="card-meta">
+        <div v-if="widget.dataSource === 'live'" class="card-meta">
           <span class="meta-item meta-muted">Updated: {{ timeAgo(widget.lastFetchedAt) }}</span>
         </div>
 
@@ -142,6 +148,11 @@ onMounted(async () => {
 }
 
 .badge-pending {
+  background: var(--color-badge-bg);
+  color: var(--color-badge-text);
+}
+
+.badge-static {
   background: var(--color-badge-bg);
   color: var(--color-badge-text);
 }

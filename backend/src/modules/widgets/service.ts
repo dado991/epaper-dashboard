@@ -3,6 +3,8 @@ import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { getProvider, getRegisteredTypes } from './providers/index.js';
 import type { ProviderContext } from './providers/types.js';
+import { classifyDataSource } from './dataSource.js';
+export { classifyDataSource, type WidgetDataSource } from './dataSource.js';
 import { copyImage, deleteImage, storeImage } from './imageStore.js';
 import { validateImage } from './imageValidation.js';
 import { recordEvent } from '../events/recorder.js';
@@ -399,16 +401,11 @@ export class WidgetInUseError extends Error {
 
 /**
  * Determines whether a widget should have its refresh interval forced to zero.
- * Static widgets (static_text, or static_image in upload mode) never need
- * scheduler-driven refreshes.
+ * Static widgets never need scheduler-driven refreshes. Derived from
+ * {@link classifyDataSource} so there is exactly one static-ness rule.
  */
 function shouldForceZeroInterval(type: string, config: unknown): boolean {
-  if (type === 'static_text') return true;
-  if (type === 'static_image') {
-    const cfg = (config ?? {}) as Record<string, unknown>;
-    return cfg.imageSourceMode === 'upload';
-  }
-  return false;
+  return classifyDataSource(type, config) === 'static';
 }
 
 /**
@@ -429,17 +426,12 @@ export async function createWidget(
     ? 0
     : (input.refreshIntervalSeconds ?? 10800);
 
-  // Determine initial fetch status:
-  // - 'fetching' for url-mode static_image (Req 5.1)
-  // - 'ok' for static widgets that carry no external data to fetch (static_text,
-  //   upload-mode static_image); they never go through a provider fetch, so they
-  //   would otherwise be stuck on 'pending' forever.
-  // - 'pending' for everything else, until the scheduler/renderer fetches data.
+  // Determine initial fetch status: 'fetching' for url-mode static_image (Req 5.1),
+  // 'pending' otherwise until the first provider fetch. Static widgets stay
+  // 'pending' internally; the GUI keys off `dataSource` (not this status) to
+  // avoid showing them a fetch state that will never change.
   const isUrlDownload = needsUrlDownload(input.type, input.config);
-  const isStatic = shouldForceZeroInterval(input.type, input.config);
   const now = new Date().toISOString();
-
-  const initialStatus = isUrlDownload ? 'fetching' : isStatic ? 'ok' : 'pending';
 
   const [inserted] = await db
     .insert(schema.widgets)
@@ -448,7 +440,7 @@ export async function createWidget(
       type: input.type,
       config: JSON.stringify(input.config ?? {}),
       refreshIntervalSeconds,
-      lastFetchStatus: initialStatus,
+      lastFetchStatus: isUrlDownload ? 'fetching' : 'pending',
       lastFetchedAt: isUrlDownload ? now : undefined,
     })
     .returning();
@@ -556,13 +548,9 @@ export async function updateWidget(
   const effectiveType = input.type ?? existing.type;
   const effectiveConfig = input.config ?? JSON.parse(existing.config);
 
-  const isStatic = shouldForceZeroInterval(effectiveType, effectiveConfig);
-  if (isStatic) {
+  // Enforce zero refresh interval for static widgets (Req 1.2, 1.3)
+  if (shouldForceZeroInterval(effectiveType, effectiveConfig)) {
     updates.refreshIntervalSeconds = 0;
-    // Static widgets carry no external data to fetch, so they never transition
-    // off 'pending' via a provider fetch. Mark them 'ok' so the GUI shows them
-    // as healthy rather than perpetually pending.
-    updates.lastFetchStatus = 'ok';
   }
 
   // Detect if we need a background URL download (Req 5.1, 5.5)
@@ -778,16 +766,16 @@ export async function refreshWidgetData(db: DbClient, id: number, ctx: ProviderC
     throw new WidgetTypeNotFoundError(widget.type);
   }
 
-  // Static widgets have no fetch interval and nothing external to fetch.
-  if (widget.refreshIntervalSeconds === 0) {
-    throw new WidgetNotRefreshableError(id, widget.type);
-  }
-
   let config: unknown;
   try {
     config = JSON.parse(widget.config);
   } catch {
     config = {};
+  }
+
+  // Static widgets carry nothing external to fetch and cannot be refreshed.
+  if (classifyDataSource(widget.type, config) === 'static') {
+    throw new WidgetNotRefreshableError(id, widget.type);
   }
 
   const now = new Date().toISOString();
@@ -835,12 +823,16 @@ export async function refreshWidgetData(db: DbClient, id: number, ctx: ProviderC
  * Format a DB row into a clean API response object, parsing JSON fields.
  */
 function formatWidget(row: typeof schema.widgets.$inferSelect) {
+  const config = JSON.parse(row.config);
   return {
     id: row.id,
     name: row.name,
     type: row.type,
-    config: JSON.parse(row.config),
+    config,
     refreshIntervalMinutes: Math.round(row.refreshIntervalSeconds / 60),
+    // Single source of truth for the static/live distinction (see
+    // classifyDataSource). The GUI branches on this rather than re-deriving it.
+    dataSource: classifyDataSource(row.type, config),
     lastFetchedAt: row.lastFetchedAt,
     lastDataJson: row.lastDataJson ? JSON.parse(row.lastDataJson) : null,
     lastFetchStatus: row.lastFetchStatus,

@@ -165,9 +165,12 @@ describe('widget fetch outcome event capture (Property 6)', () => {
         fc.uuid(),
         async (dashName, payloadMarker) => {
           const dashboardId = await seedDashboard(db, dashName);
+          // Use a *live* widget (datetime): static widgets are never fetched,
+          // so they would produce no fetch-success event. The payload marker is
+          // stashed in config to assert it never leaks into the event description.
           const widgetId = await seedWidget(db, {
-            type: 'static_text',
-            config: JSON.stringify({ text: payloadMarker }),
+            type: 'datetime',
+            config: JSON.stringify({ marker: payloadMarker }),
           });
           await assignWidget(db, dashboardId, widgetId);
 

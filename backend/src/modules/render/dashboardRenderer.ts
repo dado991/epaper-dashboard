@@ -18,6 +18,7 @@ import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { recordEvent } from '../events/recorder.js';
 import { getProvider } from '../widgets/providers/index.js';
+import { classifyDataSource } from '../widgets/dataSource.js';
 import type { ProviderContext } from '../widgets/providers/types.js';
 import { processAndCacheRender } from './pipeline.js';
 
@@ -41,17 +42,34 @@ export interface DashboardRendererOptions {
 }
 
 /**
- * Determines if a widget is due for a data fetch based on its `lastFetchedAt`
- * and `refreshIntervalSeconds`.
+ * Determines if a widget is due for a data fetch.
+ *
+ * The static/live gate is authoritative: `'static'` widgets (per
+ * {@link classifyDataSource}) are never scheduled for a fetch, regardless of
+ * their stored interval. For `'live'` widgets, staleness is decided from
+ * `lastFetchedAt` and `refreshIntervalSeconds`.
  *
  * Lives inside the dashboard renderer so it is self-contained.
  */
 export function isWidgetDue(
-  lastFetchedAt: string | null,
-  refreshIntervalSeconds: number,
+  widget: { type: string; config: string; lastFetchedAt: string | null; refreshIntervalSeconds: number },
   now: Date = new Date(),
 ): boolean {
-  // Static widgets (interval = 0) are never due for a refresh
+  const { type, config, lastFetchedAt, refreshIntervalSeconds } = widget;
+
+  // Static widgets carry no refreshable data — never due (single source of
+  // truth = classifyDataSource, not the derived interval).
+  let parsedConfig: unknown;
+  try {
+    parsedConfig = JSON.parse(config);
+  } catch {
+    parsedConfig = {};
+  }
+  if (classifyDataSource(type, parsedConfig) === 'static') {
+    return false;
+  }
+
+  // Defensive: a live widget with a zero interval has no cadence to fetch on.
   if (refreshIntervalSeconds === 0) {
     return false;
   }
@@ -200,7 +218,7 @@ export class DashboardRenderer {
 
     // 4. For each widget: apply staleness gate, fetch if due (Req 10.1–10.3)
     for (const widget of widgetRows) {
-      if (!isWidgetDue(widget.lastFetchedAt, widget.refreshIntervalSeconds, now)) {
+      if (!isWidgetDue(widget, now)) {
         // Not due — reuse cached lastDataJson (Req 10.3)
         continue;
       }

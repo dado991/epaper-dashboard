@@ -541,7 +541,7 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
 
     const conditionsHtml =
       `<div style="display:flex;align-items:center;gap:12px">` +
-      `<span class="material-symbols-outlined" style="font-size:${iconFontSize}">${escapeHtml(data.icon)}</span>` +
+      `<span class="material-symbols" style="font-size:${iconFontSize}">${escapeHtml(data.icon)}</span>` +
       `<div>` +
       `<div style="font-size:${tempFontSize};font-weight:bold">${data.temperature}${unitLabel}</div>` +
       descHtml +
@@ -648,7 +648,7 @@ function buildForecastStrip(
       return (
         `<div style="text-align:center;min-width:60px">` +
         `<div style="font-size:11px">${escapeHtml(dayLabel)}</div>` +
-        `<span class="material-symbols-outlined" style="font-size:${dayFontSize}">${escapeHtml(f.icon)}</span>` +
+        `<span class="material-symbols" style="font-size:${dayFontSize}">${escapeHtml(f.icon)}</span>` +
         `<div style="font-size:11px">${f.tempMin}/${f.tempMax}</div>` +
         `</div>`
       );
@@ -667,7 +667,7 @@ function buildSunTimesHtml(data: WeatherData, labels: WeatherData['labels']): st
   if (data.sunrise) {
     parts.push(
       `<span style="display:inline-flex;align-items:center;gap:4px">` +
-        `<span class="material-symbols-outlined" style="font-size:16px">wb_twilight</span>` +
+        `<span class="material-symbols" style="font-size:16px">wb_twilight</span>` +
         `${escapeHtml(labels.sunrise)} ${escapeHtml(formatTime(data.sunrise))}` +
         `</span>`,
     );
@@ -675,7 +675,7 @@ function buildSunTimesHtml(data: WeatherData, labels: WeatherData['labels']): st
   if (data.sunset) {
     parts.push(
       `<span style="display:inline-flex;align-items:center;gap:4px">` +
-        `<span class="material-symbols-outlined" style="font-size:16px">bedtime</span>` +
+        `<span class="material-symbols" style="font-size:16px">bedtime</span>` +
         `${escapeHtml(labels.sunset)} ${escapeHtml(formatTime(data.sunset))}` +
         `</span>`,
     );

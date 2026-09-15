@@ -249,12 +249,21 @@ export async function resolveImageBaseUrl(): Promise<string> {
 }
 
 // --- Widgets ---
+export type WidgetDataSource = 'static' | 'live';
+
 export interface Widget {
   id: number;
   name: string;
   type: string;
   config: string;
   refreshIntervalMinutes: number;
+  /**
+   * Single source of truth for the static/live distinction (computed by the
+   * backend). `'static'` widgets carry no refreshable data — they have no fetch
+   * status and cannot be manually refreshed. Prefer this over re-deriving from
+   * refreshIntervalMinutes.
+   */
+  dataSource: WidgetDataSource;
   lastFetchedAt: string | null;
   lastDataJson: string | null;
   lastFetchStatus: string | null;

@@ -92,34 +92,64 @@ async function seedSettings(db: DbClient) {
 // ---------------------------------------------------------------------------
 
 describe('isWidgetDue', () => {
+  // A representative live widget; only lastFetchedAt/interval vary per case.
+  const live = (lastFetchedAt: string | null, refreshIntervalSeconds: number) => ({
+    type: 'weather',
+    config: '{}',
+    lastFetchedAt,
+    refreshIntervalSeconds,
+  });
+
   it('returns true when lastFetchedAt is null', () => {
-    expect(isWidgetDue(null, 3600)).toBe(true);
+    expect(isWidgetDue(live(null, 3600))).toBe(true);
   });
 
   it('returns true when lastFetchedAt is an invalid date string', () => {
-    expect(isWidgetDue('not-a-date', 3600)).toBe(true);
+    expect(isWidgetDue(live('not-a-date', 3600))).toBe(true);
   });
 
   it('returns true when elapsed time >= interval', () => {
     const now = new Date();
     const twoHoursAgo = new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString();
-    expect(isWidgetDue(twoHoursAgo, 3600, now)).toBe(true);
+    expect(isWidgetDue(live(twoHoursAgo, 3600), now)).toBe(true);
   });
 
   it('returns true at exactly the interval boundary', () => {
     const now = new Date();
     const exactlyOneHourAgo = new Date(now.getTime() - 3600 * 1000).toISOString();
-    expect(isWidgetDue(exactlyOneHourAgo, 3600, now)).toBe(true);
+    expect(isWidgetDue(live(exactlyOneHourAgo, 3600), now)).toBe(true);
   });
 
   it('returns false when elapsed time < interval', () => {
     const now = new Date();
     const fiveMinAgo = new Date(now.getTime() - 5 * 60 * 1000).toISOString();
-    expect(isWidgetDue(fiveMinAgo, 3600, now)).toBe(false);
+    expect(isWidgetDue(live(fiveMinAgo, 3600), now)).toBe(false);
   });
 
-  it('returns false for static widgets (refreshIntervalSeconds = 0)', () => {
-    expect(isWidgetDue(null, 0)).toBe(false);
+  it('returns false for live widgets with a zero interval', () => {
+    expect(isWidgetDue(live(null, 0))).toBe(false);
+  });
+
+  it('returns false for static widgets regardless of interval or lastFetchedAt', () => {
+    // Static by classification (static_text) — never due even with a positive
+    // interval and a null lastFetchedAt that would otherwise be "due".
+    expect(
+      isWidgetDue({
+        type: 'static_text',
+        config: '{}',
+        lastFetchedAt: null,
+        refreshIntervalSeconds: 3600,
+      }),
+    ).toBe(false);
+    // Upload-mode static_image is also static.
+    expect(
+      isWidgetDue({
+        type: 'static_image',
+        config: JSON.stringify({ imageSourceMode: 'upload' }),
+        lastFetchedAt: null,
+        refreshIntervalSeconds: 3600,
+      }),
+    ).toBe(false);
   });
 });
 
@@ -273,7 +303,10 @@ describe('DashboardRenderer', () => {
 
     it('fetches a widget that has never been fetched (null lastFetchedAt)', async () => {
       const dashboard = await seedDashboard(db);
+      // Use a *live* widget type (datetime): static widgets are never fetched.
       const widget = await seedWidget(db, {
+        type: 'datetime',
+        config: JSON.stringify({}),
         refreshIntervalSeconds: 3600,
         lastFetchedAt: null,
         lastDataJson: null,
@@ -289,17 +322,20 @@ describe('DashboardRenderer', () => {
       });
       expect(after!.lastFetchedAt).not.toBeNull();
       expect(after!.lastFetchStatus).toBe('ok');
-      // static_text provider returns { text: 'hello' } for config { text: 'hello' }
-      expect(JSON.parse(after!.lastDataJson!)).toEqual({ text: 'hello' });
+      // The datetime provider resolved and cached some data.
+      expect(after!.lastDataJson).not.toBeNull();
     });
 
     it('fetches a widget whose data is stale (elapsed > interval)', async () => {
       const dashboard = await seedDashboard(db);
       const staleTime = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+      // Use a *live* widget type (datetime): static widgets are never fetched.
       const widget = await seedWidget(db, {
+        type: 'datetime',
+        config: JSON.stringify({}),
         refreshIntervalSeconds: 3600,
         lastFetchedAt: staleTime,
-        lastDataJson: JSON.stringify({ text: 'old' }),
+        lastDataJson: JSON.stringify({ old: true }),
         lastFetchStatus: 'ok',
       });
       await assignWidget(db, dashboard.id, widget.id);
@@ -313,7 +349,7 @@ describe('DashboardRenderer', () => {
       // lastFetchedAt should be updated to a more recent time
       expect(new Date(after!.lastFetchedAt!).getTime()).toBeGreaterThan(new Date(staleTime).getTime());
       expect(after!.lastFetchStatus).toBe('ok');
-      expect(JSON.parse(after!.lastDataJson!)).toEqual({ text: 'hello' });
+      expect(after!.lastDataJson).not.toBeNull();
     });
 
     it('preserves lastDataJson on fetch failure but updates status/timestamp (Req 10.2)', async () => {

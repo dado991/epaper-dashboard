@@ -67,17 +67,18 @@ async function seedDashboard(db: DbClient) {
 }
 
 /**
- * Inserts a static_text widget that is due for a fetch (null lastFetchedAt),
- * so `renderNow` invokes `provider.fetch(config, ctx)` and the spy observes
- * the context.
+ * Inserts a `datetime` widget that is due for a fetch (null lastFetchedAt), so
+ * `renderNow` invokes `provider.fetch(config, ctx)` and the spy observes the
+ * context. A `datetime` widget is a *live* widget (recomputed on a schedule),
+ * unlike static_text, so the renderer's static/live gate lets it fetch.
  */
 async function seedDueWidget(db: DbClient) {
   const [row] = await db
     .insert(schema.widgets)
     .values({
       name: 'Ctx Widget',
-      type: 'static_text',
-      config: JSON.stringify({ text: 'hi' }),
+      type: 'datetime',
+      config: JSON.stringify({}),
       refreshIntervalSeconds: 3600,
       lastFetchedAt: null,
       lastDataJson: null,
@@ -132,10 +133,10 @@ describe('DashboardRenderer provider context (DB-backed property)', () => {
     const widget = await seedDueWidget(db);
     await assignWidget(db, dashboardId, widget.id);
 
-    // Spy on the registered static_text provider's fetch to capture the ctx
-    // the renderer passes in. Keep the original implementation so the widget
-    // still resolves data and the render proceeds normally.
-    const provider = getProvider('static_text')!;
+    // Spy on the registered datetime provider's fetch to capture the ctx the
+    // renderer passes in. Keep the original implementation so the widget still
+    // resolves data and the render proceeds normally.
+    const provider = getProvider('datetime')!;
     fetchSpy = vi.spyOn(provider, 'fetch');
   });
 
