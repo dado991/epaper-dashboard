@@ -429,9 +429,17 @@ export async function createWidget(
     ? 0
     : (input.refreshIntervalSeconds ?? 10800);
 
-  // Determine initial fetch status: 'fetching' for url-mode static_image (Req 5.1)
+  // Determine initial fetch status:
+  // - 'fetching' for url-mode static_image (Req 5.1)
+  // - 'ok' for static widgets that carry no external data to fetch (static_text,
+  //   upload-mode static_image); they never go through a provider fetch, so they
+  //   would otherwise be stuck on 'pending' forever.
+  // - 'pending' for everything else, until the scheduler/renderer fetches data.
   const isUrlDownload = needsUrlDownload(input.type, input.config);
+  const isStatic = shouldForceZeroInterval(input.type, input.config);
   const now = new Date().toISOString();
+
+  const initialStatus = isUrlDownload ? 'fetching' : isStatic ? 'ok' : 'pending';
 
   const [inserted] = await db
     .insert(schema.widgets)
@@ -440,7 +448,7 @@ export async function createWidget(
       type: input.type,
       config: JSON.stringify(input.config ?? {}),
       refreshIntervalSeconds,
-      lastFetchStatus: isUrlDownload ? 'fetching' : 'pending',
+      lastFetchStatus: initialStatus,
       lastFetchedAt: isUrlDownload ? now : undefined,
     })
     .returning();
@@ -548,8 +556,13 @@ export async function updateWidget(
   const effectiveType = input.type ?? existing.type;
   const effectiveConfig = input.config ?? JSON.parse(existing.config);
 
-  if (shouldForceZeroInterval(effectiveType, effectiveConfig)) {
+  const isStatic = shouldForceZeroInterval(effectiveType, effectiveConfig);
+  if (isStatic) {
     updates.refreshIntervalSeconds = 0;
+    // Static widgets carry no external data to fetch, so they never transition
+    // off 'pending' via a provider fetch. Mark them 'ok' so the GUI shows them
+    // as healthy rather than perpetually pending.
+    updates.lastFetchStatus = 'ok';
   }
 
   // Detect if we need a background URL download (Req 5.1, 5.5)

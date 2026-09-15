@@ -89,6 +89,10 @@ describe('Italian end-to-end render (weather, countdown, Google Calendar)', () =
       wind: 'Vento',
       today: 'Oggi',
       weekdaysShort: ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'],
+      sunrise: 'Alba',
+      sunset: 'Tramonto',
+      pressure: 'Pressione',
+      compass: ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'],
     });
 
     // ── Countdown (past event) ────────────────────────────────────────────

@@ -389,6 +389,10 @@ describe('weatherProvider', () => {
         wind: 'Wind',
         today: 'Today',
         weekdaysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+        sunrise: 'Sunrise',
+        sunset: 'Sunset',
+        pressure: 'Pressure',
+        compass: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'],
       },
     };
 

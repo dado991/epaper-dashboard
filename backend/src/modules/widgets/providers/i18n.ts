@@ -17,6 +17,11 @@ export interface Strings {
   weatherToday: string;
   /** Short weekday names indexed by JS `Date.getDay()` (0 = Sunday). */
   weatherWeekdaysShort: string[];
+  weatherSunrise: string;
+  weatherSunset: string;
+  weatherPressure: string;
+  /** 8-point compass abbreviations, N..NW clockwise (index 0 = N). */
+  weatherCompass: string[];
   countdownEventPassed: string;
   calendarAllDay: string;
   calendarNoEvents: string;
@@ -30,6 +35,10 @@ const STRINGS: Record<Language, Strings> = {
     weatherWind: 'Wind',
     weatherToday: 'Today',
     weatherWeekdaysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+    weatherSunrise: 'Sunrise',
+    weatherSunset: 'Sunset',
+    weatherPressure: 'Pressure',
+    weatherCompass: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'],
     countdownEventPassed: 'Event passed',
     calendarAllDay: 'All day',
     calendarNoEvents: 'No upcoming events',
@@ -41,6 +50,10 @@ const STRINGS: Record<Language, Strings> = {
     weatherWind: 'Vento',
     weatherToday: 'Oggi',
     weatherWeekdaysShort: ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'],
+    weatherSunrise: 'Alba',
+    weatherSunset: 'Tramonto',
+    weatherPressure: 'Pressione',
+    weatherCompass: ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'],
     countdownEventPassed: 'Evento passato',
     calendarAllDay: 'Tutto il giorno',
     calendarNoEvents: 'Nessun evento in programma',

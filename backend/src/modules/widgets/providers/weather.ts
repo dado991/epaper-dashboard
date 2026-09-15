@@ -9,6 +9,15 @@ export type WeatherForecastRange = 'none' | 'today' | '3day' | '5day';
 /** How much per-item detail to render. */
 export type WeatherDetailDensity = 'compact' | 'normal' | 'detailed';
 
+/**
+ * Overall layout of the widget.
+ * - `standard`: the historical top-to-bottom column layout.
+ * - `detailed-panel`: an e-paper "weather station" layout with a metrics grid
+ *   and optional graph. Intended for LARGE slots (half/full screen); it will
+ *   look cramped in a small quarter-slot.
+ */
+export type WeatherLayoutStyle = 'standard' | 'detailed-panel';
+
 export interface WeatherConfig {
   provider: 'openweathermap' | 'metno';
   lat: number;
@@ -27,6 +36,42 @@ export interface WeatherConfig {
    * the historical output (current conditions + feels-like/humidity/wind line).
    */
   detailDensity?: WeatherDetailDensity;
+  /**
+   * Overall layout. Defaults to 'standard' (historical output). 'detailed-panel'
+   * is intended for large slots.
+   */
+  layoutStyle?: WeatherLayoutStyle;
+  /**
+   * Show a location name / date header. For OpenWeatherMap the name is filled
+   * automatically from the API; for MET Norway set `locationName` manually
+   * (the MET API does not return a place name). Section hides if no name is
+   * available. Default off.
+   */
+  showLocationName?: boolean;
+  /**
+   * Manual location label. Used as the header name for MET Norway, and
+   * overrides the OpenWeatherMap-provided name when set.
+   */
+  locationName?: string;
+  /**
+   * Show sunrise/sunset times. OpenWeatherMap supplies these; MET Norway does
+   * NOT in Phase A (needs a separate Sunrise API), so the section hides for
+   * MET. Default off.
+   */
+  showSunTimes?: boolean;
+  /** Show barometric pressure (both providers). Default off. */
+  showPressure?: boolean;
+  /**
+   * Show a wind compass/rose dial using the current wind direction + speed
+   * (both providers). Default off.
+   */
+  showWindCompass?: boolean;
+  /**
+   * Show a temperature-trend sparkline built from the daily forecast series
+   * (both providers). Hides when fewer than two forecast days are available.
+   * Default off.
+   */
+  showTempGraph?: boolean;
 }
 
 export interface WeatherForecastEntry {
@@ -49,6 +94,19 @@ export interface WeatherData {
   forecast: WeatherForecastEntry[];
   unitSystem: 'metric' | 'imperial';
   generatedAt: string;
+  /**
+   * Provider-supplied place name, when available. OpenWeatherMap returns this
+   * (`current.name`); MET Norway does not, so it is undefined for MET.
+   */
+  locationName?: string;
+  /** Sunrise time as an ISO 8601 string, when the provider supplies it. */
+  sunrise?: string;
+  /** Sunset time as an ISO 8601 string, when the provider supplies it. */
+  sunset?: string;
+  /** Barometric pressure in `pressureUnit`, when available. */
+  pressure?: number;
+  /** Unit of {@link pressure}. 'hPa' for both providers in Phase A. */
+  pressureUnit?: string;
   /** Localized labels baked at fetch time from `strings(ctx.language)`. */
   labels: {
     feelsLike: string;
@@ -58,6 +116,14 @@ export interface WeatherData {
     today: string;
     /** Short weekday names indexed by JS `Date.getDay()` (0 = Sunday). */
     weekdaysShort: string[];
+    /** "Sunrise" label. */
+    sunrise: string;
+    /** "Sunset" label. */
+    sunset: string;
+    /** "Pressure" label. */
+    pressure: string;
+    /** 8-point compass abbreviations, N..NW clockwise (index 0 = N). */
+    compass: string[];
   };
 }
 
@@ -251,6 +317,19 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
       forecast,
       unitSystem: ctx.unitSystem,
       generatedAt: new Date().toISOString(),
+      // Phase A extras (no extra network calls — all from the current payload).
+      ...(typeof current.name === 'string' && current.name.length > 0
+        ? { locationName: current.name }
+        : {}),
+      ...(typeof current.sys?.sunrise === 'number'
+        ? { sunrise: new Date(current.sys.sunrise * 1000).toISOString() }
+        : {}),
+      ...(typeof current.sys?.sunset === 'number'
+        ? { sunset: new Date(current.sys.sunset * 1000).toISOString() }
+        : {}),
+      ...(typeof current.main?.pressure === 'number'
+        ? { pressure: Math.round(current.main.pressure), pressureUnit: 'hPa' }
+        : {}),
       labels: (() => {
         const s = strings(ctx.language);
         return {
@@ -259,6 +338,10 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
           wind: s.weatherWind,
           today: s.weatherToday,
           weekdaysShort: s.weatherWeekdaysShort,
+          sunrise: s.weatherSunrise,
+          sunset: s.weatherSunset,
+          pressure: s.weatherPressure,
+          compass: s.weatherCompass,
         };
       })(),
     };
@@ -352,6 +435,12 @@ export const metNoSubProvider: WeatherSubProvider = {
       forecast,
       unitSystem: ctx.unitSystem,
       generatedAt: new Date().toISOString(),
+      // Phase A extra: pressure (hPa). MET does not return a place name, and
+      // sunrise/sunset need MET's separate Sunrise API (Phase B), so both are
+      // intentionally omitted here — the render sections auto-hide.
+      ...(typeof instant.air_pressure_at_sea_level === 'number'
+        ? { pressure: Math.round(instant.air_pressure_at_sea_level), pressureUnit: 'hPa' }
+        : {}),
       labels: (() => {
         const s = strings(ctx.language);
         return {
@@ -360,6 +449,10 @@ export const metNoSubProvider: WeatherSubProvider = {
           wind: s.weatherWind,
           today: s.weatherToday,
           weekdaysShort: s.weatherWeekdaysShort,
+          sunrise: s.weatherSunrise,
+          sunset: s.weatherSunset,
+          pressure: s.weatherPressure,
+          compass: s.weatherCompass,
         };
       })(),
     };
@@ -397,8 +490,7 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
     const unitLabel = data.unitSystem === 'imperial' ? '°F' : '°C';
     const windUnit = data.unitSystem === 'imperial' ? 'mph' : 'm/s';
 
-    // English fallback for stale cached data that predates the `labels` field
-    // (and, for `today`/`weekdaysShort`, data cached before those were added).
+    // English fallback for stale cached data that predates newer label fields.
     const fallback = strings('en');
     const cached = data.labels;
     const labels = {
@@ -407,12 +499,17 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
       wind: cached?.wind ?? fallback.weatherWind,
       today: cached?.today ?? fallback.weatherToday,
       weekdaysShort: cached?.weekdaysShort ?? fallback.weatherWeekdaysShort,
+      sunrise: cached?.sunrise ?? fallback.weatherSunrise,
+      sunset: cached?.sunset ?? fallback.weatherSunset,
+      pressure: cached?.pressure ?? fallback.weatherPressure,
+      compass: cached?.compass ?? fallback.weatherCompass,
     };
 
     // Defaults preserve the historical output for widgets saved before these
-    // options existed: full 5-day strip at 'normal' density.
+    // options existed: full 5-day strip at 'normal' density, 'standard' layout.
     const range: WeatherForecastRange = config?.forecastRange ?? '5day';
     const density: WeatherDetailDensity = config?.detailDensity ?? 'normal';
+    const layout: WeatherLayoutStyle = config?.layoutStyle ?? 'standard';
 
     const rangeToCount: Record<WeatherForecastRange, number> = {
       none: 0,
@@ -422,31 +519,7 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
     };
     const forecastDays = data.forecast.slice(0, rangeToCount[range]);
 
-    // Per-day forecast column. In 'detailed' density the date is shown as a
-    // localized weekday; otherwise as MM-DD (historical behavior).
-    const dayFontSize = density === 'compact' ? '16px' : '18px';
-    const forecastItemsHtml = forecastDays
-      .map((f) => {
-        const dayLabel = density === 'detailed' ? weekdayLabel(f.date, labels) : f.date.slice(5);
-        return (
-          `<div style="text-align:center;min-width:60px">` +
-          `<div style="font-size:11px">${escapeHtml(dayLabel)}</div>` +
-          `<span class="material-symbols-outlined" style="font-size:${dayFontSize}">${escapeHtml(f.icon)}</span>` +
-          `<div style="font-size:11px">${f.tempMin}/${f.tempMax}</div>` +
-          `</div>`
-        );
-      })
-      .join('');
-
-    const forecastHtml =
-      forecastDays.length > 0
-        ? `<div style="display:flex;gap:4px;overflow:hidden;border-top:1px solid #ccc;padding-top:6px">` +
-          forecastItemsHtml +
-          `</div>`
-        : '';
-
-    // Current-conditions header. 'compact' hides the textual description to
-    // save vertical space; 'detailed' keeps it and adds the condition label.
+    // ── Header (icon + big temp + optional location/date) ──────────────────
     const tempFontSize = density === 'compact' ? '40px' : '32px';
     const iconFontSize = density === 'compact' ? '56px' : '48px';
     const descHtml =
@@ -454,8 +527,20 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
         ? ''
         : `<div style="font-size:13px">${escapeHtml(data.description)}</div>`;
 
-    const headerHtml =
-      `<div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">` +
+    // Location/date header — resolves the name from config override → provider.
+    // Section hides when no name is available (e.g. MET without locationName).
+    const resolvedName =
+      (config?.locationName && config.locationName.trim()) || data.locationName || '';
+    const locationHtml =
+      config?.showLocationName && resolvedName
+        ? `<div style="text-align:right;line-height:1.2">` +
+          `<div style="font-size:16px;font-weight:bold">${escapeHtml(resolvedName)}</div>` +
+          `<div style="font-size:12px">${escapeHtml(formatHeaderDate(data.generatedAt, labels))}</div>` +
+          `</div>`
+        : '';
+
+    const conditionsHtml =
+      `<div style="display:flex;align-items:center;gap:12px">` +
       `<span class="material-symbols-outlined" style="font-size:${iconFontSize}">${escapeHtml(data.icon)}</span>` +
       `<div>` +
       `<div style="font-size:${tempFontSize};font-weight:bold">${data.temperature}${unitLabel}</div>` +
@@ -463,31 +548,226 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
       `</div>` +
       `</div>`;
 
-    // Metrics line (feels-like / humidity / wind). Hidden in 'compact'; shown
-    // inline in 'normal'; shown as a spaced, slightly larger row in 'detailed'.
+    const headerHtml = locationHtml
+      ? `<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:8px">${conditionsHtml}${locationHtml}</div>`
+      : `<div style="margin-bottom:8px">${conditionsHtml}</div>`;
+
+    // ── Primary metrics line (feels-like / humidity / wind [+ pressure]) ────
+    // Hidden in 'compact'. Pressure appended when enabled and available.
     let metricsHtml = '';
     if (density !== 'compact') {
       const metricsFontSize = density === 'detailed' ? '13px' : '12px';
       const metricsGap = density === 'detailed' ? '10px' : '6px';
+      const parts = [
+        `<span>${escapeHtml(labels.feelsLike)} ${data.feelsLike}${unitLabel}</span>`,
+        `<span>${escapeHtml(labels.humidity)} ${data.humidity}%</span>`,
+        `<span>${escapeHtml(labels.wind)} ${data.windSpeed} ${windUnit}</span>`,
+      ];
+      if (config?.showPressure && typeof data.pressure === 'number') {
+        parts.push(
+          `<span>${escapeHtml(labels.pressure)} ${data.pressure} ${escapeHtml(data.pressureUnit ?? 'hPa')}</span>`,
+        );
+      }
       metricsHtml =
         `<div style="display:flex;flex-wrap:wrap;gap:${metricsGap};font-size:${metricsFontSize};margin-bottom:8px">` +
-        `<span>${escapeHtml(labels.feelsLike)} ${data.feelsLike}${unitLabel}</span>` +
-        `<span>·</span>` +
-        `<span>${escapeHtml(labels.humidity)} ${data.humidity}%</span>` +
-        `<span>·</span>` +
-        `<span>${escapeHtml(labels.wind)} ${data.windSpeed} ${windUnit}</span>` +
+        parts.join('<span>·</span>') +
         `</div>`;
     }
 
+    // ── Sun times row (sunrise/sunset) — auto-hides when unavailable ────────
+    const sunTimesHtml =
+      config?.showSunTimes && (data.sunrise || data.sunset)
+        ? buildSunTimesHtml(data, labels)
+        : '';
+
+    // ── Wind compass dial ───────────────────────────────────────────────────
+    const compassHtml = config?.showWindCompass
+      ? buildWindCompass(data.windSpeed, data.windDirection, windUnit, labels.compass)
+      : '';
+
+    // ── Temperature-trend graph (needs ≥2 forecast days) ────────────────────
+    const graphHtml =
+      config?.showTempGraph && data.forecast.length >= 2
+        ? buildTempGraph(data.forecast, unitLabel)
+        : '';
+
+    // ── Forecast strip ──────────────────────────────────────────────────────
+    const forecastHtml = buildForecastStrip(forecastDays, density, labels);
+
+    // ── Compose by layout ────────────────────────────────────────────────────
+    if (layout === 'detailed-panel') {
+      // A wider "weather station" arrangement: header on top, then a two-column
+      // band (metrics + sun times on the left, compass on the right), then the
+      // forecast strip, then the trend graph. Best on large slots.
+      const leftColumn =
+        `<div style="flex:1;min-width:0">` + metricsHtml + sunTimesHtml + `</div>`;
+      const band =
+        metricsHtml || sunTimesHtml || compassHtml
+          ? `<div style="display:flex;gap:12px;align-items:flex-start;margin-bottom:8px">${leftColumn}${compassHtml}</div>`
+          : '';
+      return (
+        `<div style="display:flex;flex-direction:column;height:100%;padding:8px;font-family:sans-serif">` +
+        headerHtml +
+        band +
+        forecastHtml +
+        graphHtml +
+        `</div>`
+      );
+    }
+
+    // 'standard' layout — historical column order, with new sections appended
+    // in a sensible reading order beneath the existing content.
     return (
       `<div style="display:flex;flex-direction:column;height:100%;padding:8px;font-family:sans-serif">` +
       headerHtml +
       metricsHtml +
+      sunTimesHtml +
+      compassHtml +
       forecastHtml +
+      graphHtml +
       `</div>`
     );
   },
 };
+
+/**
+ * Builds the daily forecast strip. In 'detailed' density the date is shown as a
+ * localized weekday; otherwise as MM-DD (historical behavior). Returns '' when
+ * there are no days to show.
+ */
+function buildForecastStrip(
+  forecastDays: WeatherForecastEntry[],
+  density: WeatherDetailDensity,
+  labels: WeatherData['labels'],
+): string {
+  if (forecastDays.length === 0) return '';
+  const dayFontSize = density === 'compact' ? '16px' : '18px';
+  const items = forecastDays
+    .map((f) => {
+      const dayLabel = density === 'detailed' ? weekdayLabel(f.date, labels) : f.date.slice(5);
+      return (
+        `<div style="text-align:center;min-width:60px">` +
+        `<div style="font-size:11px">${escapeHtml(dayLabel)}</div>` +
+        `<span class="material-symbols-outlined" style="font-size:${dayFontSize}">${escapeHtml(f.icon)}</span>` +
+        `<div style="font-size:11px">${f.tempMin}/${f.tempMax}</div>` +
+        `</div>`
+      );
+    })
+    .join('');
+  return (
+    `<div style="display:flex;gap:4px;overflow:hidden;border-top:1px solid #ccc;padding-top:6px">` +
+    items +
+    `</div>`
+  );
+}
+
+/** Sunrise/sunset row with icons and local-time (HH:MM) values. */
+function buildSunTimesHtml(data: WeatherData, labels: WeatherData['labels']): string {
+  const parts: string[] = [];
+  if (data.sunrise) {
+    parts.push(
+      `<span style="display:inline-flex;align-items:center;gap:4px">` +
+        `<span class="material-symbols-outlined" style="font-size:16px">wb_twilight</span>` +
+        `${escapeHtml(labels.sunrise)} ${escapeHtml(formatTime(data.sunrise))}` +
+        `</span>`,
+    );
+  }
+  if (data.sunset) {
+    parts.push(
+      `<span style="display:inline-flex;align-items:center;gap:4px">` +
+        `<span class="material-symbols-outlined" style="font-size:16px">bedtime</span>` +
+        `${escapeHtml(labels.sunset)} ${escapeHtml(formatTime(data.sunset))}` +
+        `</span>`,
+    );
+  }
+  if (parts.length === 0) return '';
+  return `<div style="display:flex;flex-wrap:wrap;gap:12px;font-size:12px;margin-bottom:8px">${parts.join('')}</div>`;
+}
+
+/**
+ * Renders a small wind compass/rose as inline SVG: a circle, N/E/S/W ticks, and
+ * an arrow pointing FROM the wind's origin direction, with the speed in the
+ * center. `directionDeg` is the meteorological "from" bearing (0 = from North).
+ */
+function buildWindCompass(
+  speed: number,
+  directionDeg: number,
+  windUnit: string,
+  compass: string[],
+): string {
+  const size = 96;
+  const c = size / 2;
+  const r = c - 10;
+  // Arrow points toward where the wind is going (opposite of the "from" bearing).
+  const toDeg = (directionDeg + 180) % 360;
+  const rad = ((toDeg - 90) * Math.PI) / 180;
+  const tipX = c + Math.cos(rad) * (r - 6);
+  const tipY = c + Math.sin(rad) * (r - 6);
+  const tailX = c - Math.cos(rad) * (r - 18);
+  const tailY = c - Math.sin(rad) * (r - 18);
+  const dirLabel = compass[Math.round(directionDeg / 45) % 8] ?? '';
+  const round1 = (n: number) => Math.round(n * 10) / 10;
+
+  return (
+    `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="flex:none" ` +
+    `role="img" aria-label="Wind ${round1(speed)} ${windUnit} from ${escapeHtml(dirLabel)}">` +
+    `<circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="#000" stroke-width="1.5"/>` +
+    `<text x="${c}" y="10" text-anchor="middle" font-size="9">${escapeHtml(compass[0] ?? 'N')}</text>` +
+    `<text x="${size - 4}" y="${c + 3}" text-anchor="end" font-size="9">${escapeHtml(compass[2] ?? 'E')}</text>` +
+    `<text x="${c}" y="${size - 3}" text-anchor="middle" font-size="9">${escapeHtml(compass[4] ?? 'S')}</text>` +
+    `<text x="4" y="${c + 3}" text-anchor="start" font-size="9">${escapeHtml(compass[6] ?? 'W')}</text>` +
+    `<line x1="${round1(tailX)}" y1="${round1(tailY)}" x2="${round1(tipX)}" y2="${round1(tipY)}" ` +
+    `stroke="#000" stroke-width="2.5"/>` +
+    `<circle cx="${round1(tipX)}" cy="${round1(tipY)}" r="3" fill="#000"/>` +
+    `<text x="${c}" y="${c - 1}" text-anchor="middle" font-size="13" font-weight="bold">${round1(speed)}</text>` +
+    `<text x="${c}" y="${c + 11}" text-anchor="middle" font-size="8">${escapeHtml(windUnit)}</text>` +
+    `</svg>`
+  );
+}
+
+/**
+ * Builds an inline-SVG temperature trend sparkline from the daily forecast
+ * series, plotting each day's midpoint ((min+max)/2) as a polyline. Returns ''
+ * when there are fewer than two points.
+ */
+function buildTempGraph(forecast: WeatherForecastEntry[], unitLabel: string): string {
+  const points = forecast.map((f) => (f.tempMin + f.tempMax) / 2);
+  if (points.length < 2) return '';
+
+  const w = 220;
+  const h = 60;
+  const padX = 6;
+  const padY = 8;
+  const min = Math.min(...points);
+  const max = Math.max(...points);
+  const span = max - min || 1;
+  const stepX = (w - padX * 2) / (points.length - 1);
+
+  const coords = points.map((p, i) => {
+    const x = padX + i * stepX;
+    const y = padY + (1 - (p - min) / span) * (h - padY * 2);
+    return `${Math.round(x * 10) / 10},${Math.round(y * 10) / 10}`;
+  });
+  const polyline = coords.join(' ');
+  const dots = coords
+    .map((xy) => {
+      const [x, y] = xy.split(',');
+      return `<circle cx="${x}" cy="${y}" r="2" fill="#000"/>`;
+    })
+    .join('');
+
+  return (
+    `<div style="margin-top:6px;border-top:1px solid #ccc;padding-top:6px">` +
+    `<svg width="100%" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" ` +
+    `role="img" aria-label="Temperature trend">` +
+    `<polyline points="${polyline}" fill="none" stroke="#000" stroke-width="1.5"/>` +
+    dots +
+    `<text x="${padX}" y="10" font-size="9">${Math.round(max)}${unitLabel}</text>` +
+    `<text x="${padX}" y="${h - 2}" font-size="9">${Math.round(min)}${unitLabel}</text>` +
+    `</svg>` +
+    `</div>`
+  );
+}
 
 /**
  * Localized short weekday label for an ISO date (YYYY-MM-DD). Returns the
@@ -506,4 +786,23 @@ function weekdayLabel(isoDate: string, labels: WeatherData['labels']): string {
     return labels.today;
   }
   return labels.weekdaysShort[parsed.getDay()] ?? isoDate.slice(5);
+}
+
+/** Formats an ISO timestamp as HH:MM (24h), or '' when unparseable. */
+function formatTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+/** Formats the header date as "Weekday, DD Month" using the localized weekdays. */
+function formatHeaderDate(iso: string, labels: WeatherData['labels']): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const weekday = labels.weekdaysShort[d.getDay()] ?? '';
+  const day = d.getDate();
+  const month = d.getMonth() + 1;
+  return `${weekday} ${day}/${month}`;
 }
