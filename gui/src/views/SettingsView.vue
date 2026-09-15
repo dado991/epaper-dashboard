@@ -138,11 +138,11 @@ function applySnapshot(settings: SettingsView) {
   theme.value = settings.theme;
 }
 
-// Live preview: apply the selected theme immediately on change (Req 2.2), and
-// track it in the dirty snapshot so it persists via updateSettings on save.
+// Update the pending theme value on change (Req 2.2). The selection is reflected
+// by the segmented control and marks the form dirty; the theme is not applied
+// live — it takes effect only after a successful save (see handleSaveSettings).
 function handleThemeChange(selected: SettingsView['theme']) {
   theme.value = selected;
-  applyTheme(selected);
 }
 
 async function loadSettings() {
@@ -184,6 +184,9 @@ async function handleSaveSettings() {
 
     const updated = await updateSettings(patch);
     applySnapshot(updated);
+    // Apply the theme only after a successful save (no live preview), using the
+    // value from the returned snapshot for correctness (Req 2.2/2.3).
+    applyTheme(updated.theme);
     saveSuccess.value = true;
     setTimeout(() => (saveSuccess.value = false), 3000);
   } catch (err) {

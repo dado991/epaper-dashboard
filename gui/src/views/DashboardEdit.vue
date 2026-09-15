@@ -10,6 +10,8 @@ import {
   assignWidgetToSlot,
   removeWidgetFromSlot,
   refreshDashboard,
+  cloneDashboard,
+  deleteDashboard,
   ApiError,
   type Dashboard,
   type DashboardWidget,
@@ -18,6 +20,7 @@ import {
   type EventQuery,
 } from '../api';
 import { useEventLog } from '../composables/useEventLog';
+import { useConfirmDialog } from '../composables/useConfirmDialog';
 import EventLog from '../components/EventLog.vue';
 import { AppSegmented, AppSelect, AppSwitch } from '../components/controls';
 import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
@@ -25,10 +28,11 @@ import { IconLandscape, IconPortrait, IconMoon, IconSun } from '../components/ic
 
 const route = useRoute();
 const router = useRouter();
-const dashboardId = Number(route.params.id);
+const { confirm } = useConfirmDialog();
+const dashboardId = computed(() => Number(route.params.id));
 
 // Entity-scoped event log for this dashboard
-const eventQuery = ref<EventQuery>({ dashboardId });
+const eventQuery = computed<EventQuery>(() => ({ dashboardId: dashboardId.value }));
 const { events, loading: eventsLoading, reload: reloadEvents } = useEventLog(eventQuery);
 
 const dashboard = ref<Dashboard | null>(null);
@@ -39,7 +43,7 @@ const error = ref('');
 const saved = ref(false);
 const loading = ref(true);
 const saving = ref(false);
-const previewUrl = ref(`/api/dashboards/${dashboardId}/preview.png?t=${Date.now()}`);
+const previewUrl = ref(`/api/dashboards/${dashboardId.value}/preview.png?t=${Date.now()}`);
 const previewLoading = ref(false);
 const previewHidden = ref(false);
 
@@ -135,10 +139,10 @@ watch(orientation, (newVal, oldVal) => {
 async function loadAll() {
   try {
     const [dash, tmpls, widgets, dashWidgets] = await Promise.all([
-      getDashboard(dashboardId),
+      getDashboard(dashboardId.value),
       getLayoutTemplates(),
       listWidgets(),
-      getDashboardWidgets(dashboardId),
+      getDashboardWidgets(dashboardId.value),
     ]);
 
     dashboard.value = dash;
@@ -188,7 +192,7 @@ async function handleSaveDetails() {
   saved.value = false;
   saving.value = true;
   try {
-    const result = await updateDashboard(dashboardId, {
+    const result = await updateDashboard(dashboardId.value, {
       name: name.value.trim(),
       layoutTemplate: layoutTemplate.value,
       resolutionWidth: resolutionWidth.value,
@@ -204,7 +208,7 @@ async function handleSaveDetails() {
     // If layout changed, slots may have been removed
     if (result.removedSlots && result.removedSlots.length > 0) {
       // Reload widgets for slots
-      const dashWidgets = await getDashboardWidgets(dashboardId);
+      const dashWidgets = await getDashboardWidgets(dashboardId.value);
       rebuildSlots(layoutTemplate.value, dashWidgets);
     }
     saved.value = true;
@@ -223,7 +227,7 @@ async function handleSaveDetails() {
 async function handleAssignWidget(slotIndex: number, widgetId: number) {
   error.value = '';
   try {
-    await assignWidgetToSlot(dashboardId, slotIndex, widgetId);
+    await assignWidgetToSlot(dashboardId.value, slotIndex, widgetId);
     const widget = allWidgets.value.find((w) => w.id === widgetId);
     slots.value[slotIndex] = {
       slotIndex,
@@ -244,7 +248,7 @@ async function handleAssignWidget(slotIndex: number, widgetId: number) {
 async function handleRemoveWidget(slotIndex: number) {
   error.value = '';
   try {
-    await removeWidgetFromSlot(dashboardId, slotIndex);
+    await removeWidgetFromSlot(dashboardId.value, slotIndex);
     slots.value[slotIndex] = null;
   } catch {
     error.value = 'Failed to remove widget from slot';
@@ -255,8 +259,8 @@ async function handlePreview() {
   previewLoading.value = true;
   error.value = '';
   try {
-    const result = await refreshDashboard(dashboardId);
-    previewUrl.value = `/api/dashboards/${dashboardId}/preview.png?t=${encodeURIComponent(result.renderedAt)}`;
+    const result = await refreshDashboard(dashboardId.value);
+    previewUrl.value = `/api/dashboards/${dashboardId.value}/preview.png?t=${encodeURIComponent(result.renderedAt)}`;
     previewHidden.value = false;
   } catch (err) {
     if (err instanceof ApiError) {
@@ -278,7 +282,60 @@ function getWidgetLabel(dw: DashboardWidget) {
   return dw.widgetName || `Widget #${dw.widgetId}`;
 }
 
+async function handleClone() {
+  error.value = '';
+  try {
+    const cloned = await cloneDashboard(dashboardId.value);
+    await router.push(`/dashboards/${cloned.id}/edit`);
+    window.scrollTo({ top: 0 });
+  } catch {
+    error.value = 'Failed to clone dashboard';
+  }
+}
+
+async function handleDelete() {
+  const ok = await confirm({
+    title: 'Delete Dashboard',
+    message: `Delete dashboard "${name.value}"?`,
+    confirmLabel: 'Delete',
+    variant: 'danger',
+  });
+  if (!ok) return;
+  try {
+    await deleteDashboard(dashboardId.value);
+    router.push('/dashboards');
+  } catch (err) {
+    // Default to the generic "could not delete" copy. Only trust the backend's
+    // `error` message for client errors (4xx, e.g. the 409 in-use case) — for a
+    // genuine 500 the raw "Internal Server Error" text must never reach the
+    // modal, so fall back to a friendly generic message.
+    let message = 'Could not delete — please try again.';
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      if (err.status < 500 && body?.error) {
+        message = body.error;
+      }
+    }
+    await confirm({
+      title: 'Cannot delete dashboard',
+      message,
+      variant: 'warning',
+      acknowledgeOnly: true,
+      confirmLabel: 'OK',
+    });
+  }
+}
+
 onMounted(loadAll);
+
+// The router reuses this component when navigating between dashboard edit pages
+// (e.g. after a clone), so reload when the id changes.
+watch(dashboardId, () => {
+  previewUrl.value = `/api/dashboards/${dashboardId.value}/preview.png?t=${Date.now()}`;
+  previewHidden.value = false;
+  loading.value = true;
+  loadAll();
+});
 </script>
 
 <template>
@@ -421,6 +478,22 @@ onMounted(loadAll);
           </button>
           <button type="button" class="btn btn-secondary" @click="router.push('/dashboards')">
             Cancel
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            data-testid="dashboard-clone-btn"
+            @click="handleClone"
+          >
+            Clone
+          </button>
+          <button
+            type="button"
+            class="btn btn-danger"
+            data-testid="dashboard-delete-btn"
+            @click="handleDelete"
+          >
+            Delete
           </button>
           <span v-if="saved" class="success-msg" data-testid="dashboard-saved"
             >Properties saved.</span

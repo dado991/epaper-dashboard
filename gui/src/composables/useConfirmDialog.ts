@@ -5,7 +5,12 @@ export interface ConfirmDialogOptions {
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
-  variant?: 'danger' | 'default';
+  variant?: 'danger' | 'default' | 'warning';
+  /**
+   * When true the dialog renders a single acknowledge button (no Cancel) for
+   * informational warnings. `confirm()` still resolves true when acknowledged.
+   */
+  acknowledgeOnly?: boolean;
 }
 
 const visible = ref(false);

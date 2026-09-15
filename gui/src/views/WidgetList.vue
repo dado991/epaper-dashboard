@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { listWidgets, deleteWidget, cloneWidget, type Widget } from '../api';
-import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { listWidgets, type Widget } from '../api';
 
 const router = useRouter();
-const { confirm } = useConfirmDialog();
 const widgets = ref<Widget[]>([]);
 const loading = ref(true);
 const error = ref('');
@@ -44,29 +42,8 @@ function onPreviewError(widget: Widget) {
   previewFailed.value[widget.id] = true;
 }
 
-async function handleDelete(widget: Widget) {
-  const ok = await confirm({
-    title: 'Delete Widget',
-    message: `Delete widget "${widget.name}"?`,
-    confirmLabel: 'Delete',
-    variant: 'danger',
-  });
-  if (!ok) return;
-  try {
-    await deleteWidget(widget.id);
-    widgets.value = widgets.value.filter((w) => w.id !== widget.id);
-  } catch {
-    error.value = 'Failed to delete widget. It may be in use by a dashboard.';
-  }
-}
-
-async function handleClone(widget: Widget) {
-  try {
-    const cloned = await cloneWidget(widget.id);
-    widgets.value.push(cloned);
-  } catch {
-    error.value = 'Failed to clone widget.';
-  }
+function openWidget(id: number) {
+  router.push(`/widgets/${id}/edit`);
 }
 
 onMounted(async () => {
@@ -92,8 +69,14 @@ onMounted(async () => {
       <div
         v-for="widget in widgets"
         :key="widget.id"
-        class="card"
+        class="card card-clickable"
+        role="button"
+        tabindex="0"
+        :aria-label="'Edit widget ' + widget.name"
         :data-testid="`widget-row-${widget.id}`"
+        @click="openWidget(widget.id)"
+        @keydown.enter.prevent="openWidget(widget.id)"
+        @keydown.space.prevent="openWidget(widget.id)"
       >
         <div class="card-header">
           <span class="card-title">{{ widget.name }}</span>
@@ -125,30 +108,6 @@ onMounted(async () => {
             @error="onPreviewError(widget)"
           />
           <span v-else class="meta-muted">No preview available</span>
-        </div>
-
-        <div class="card-actions">
-          <button
-            class="btn btn-secondary"
-            @click="router.push(`/widgets/${widget.id}/edit`)"
-            data-testid="edit-widget-btn"
-          >
-            Edit
-          </button>
-          <button
-            class="btn btn-secondary"
-            @click="handleClone(widget)"
-            data-testid="clone-widget-btn"
-          >
-            Clone
-          </button>
-          <button
-            class="btn btn-danger"
-            @click="handleDelete(widget)"
-            data-testid="delete-widget-btn"
-          >
-            Delete
-          </button>
         </div>
       </div>
     </div>
@@ -196,6 +155,27 @@ onMounted(async () => {
 .empty-state {
   color: var(--color-text-muted);
   margin-top: var(--space-4);
+}
+
+.card-clickable {
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.15s ease;
+}
+
+.card-clickable:hover {
+  border-color: var(--color-primary);
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.12),
+    0 0 0 2px var(--color-primary);
+  transform: translateY(-2px);
+}
+
+.card-clickable:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 /*

@@ -10,9 +10,10 @@ import { useTheme } from '../composables/useTheme';
  * Example tests for the Settings page theme control (Task 3.8/3.9).
  *
  * SettingsView renders an AppSegmented Theme control (Light/Dark). Selecting a
- * theme applies it live via useTheme().applyTheme (Req 2.2) and persists via
- * updateSettings({ theme }) on save (Req 2.3). Backend errors surface through
- * the existing saveError path (Req 9.2, design §9).
+ * theme updates the pending value WITHOUT applying it live (Req 2.2); the theme
+ * is applied via useTheme().applyTheme only after a successful
+ * updateSettings({ theme }) save (Req 2.3). Backend errors surface through the
+ * existing saveError path (Req 9.2, design §9).
  *
  * On mount the view loads getSettings (Global Settings) and getMe (credentials
  * username), so both are mocked. useTheme is mocked so applyTheme can be
@@ -91,7 +92,7 @@ describe('SettingsView theme control', () => {
     expect(labels.some((l) => /dark/i.test(l))).toBe(true);
   });
 
-  it('applies the selected theme live via applyTheme on change (Req 2.2)', async () => {
+  it('does not apply the theme on change (applied only on save) (Req 2.2)', async () => {
     getSettingsMock.mockResolvedValue(makeSettings({ theme: 'light' }));
     const wrapper = mount(SettingsView);
     await settle();
@@ -102,6 +103,28 @@ describe('SettingsView theme control', () => {
     expect(darkOption).toBeDefined();
 
     await darkOption!.trigger('click');
+
+    // Selecting a theme only updates the pending value; it must not be applied
+    // to the DOM until the change is saved.
+    expect(applyThemeMock).not.toHaveBeenCalled();
+  });
+
+  it('applies the theme via applyTheme after a successful save (Req 2.2)', async () => {
+    getSettingsMock.mockResolvedValue(makeSettings({ theme: 'light' }));
+    const wrapper = mount(SettingsView);
+    await settle();
+
+    const darkOption = get(wrapper, 'settings-theme')
+      .findAll('[role="radio"]')
+      .find((o) => /dark/i.test(o.text()));
+    await darkOption!.trigger('click');
+
+    // Not applied on change...
+    expect(applyThemeMock).not.toHaveBeenCalled();
+
+    // ...only after a successful save.
+    await wrapper.get('form').trigger('submit.prevent');
+    await flushPromises();
 
     expect(applyThemeMock).toHaveBeenCalledWith('dark');
   });
@@ -146,6 +169,8 @@ describe('SettingsView theme control', () => {
     const errorEl = get(wrapper, 'settings-save-error');
     expect(errorEl.exists()).toBe(true);
     expect(errorEl.text()).toContain("theme must be 'light' or 'dark'");
+    // A failed save must not apply the theme.
+    expect(applyThemeMock).not.toHaveBeenCalled();
   });
 });
 

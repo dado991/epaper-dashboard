@@ -375,6 +375,16 @@ export class WidgetNotFoundError extends Error {
   }
 }
 
+export class WidgetInUseError extends Error {
+  /** IDs of dashboards that still reference this widget. */
+  readonly dashboardIds: number[];
+  constructor(dashboardIds: number[]) {
+    super('Widget is still in use by one or more dashboards');
+    this.name = 'WidgetInUseError';
+    this.dashboardIds = dashboardIds;
+  }
+}
+
 /**
  * Determines whether a widget should have its refresh interval forced to zero.
  * Static widgets (static_text, or static_image in upload mode) never need
@@ -600,6 +610,18 @@ export async function deleteWidget(db: DbClient, id: number) {
   });
   if (!existing) {
     throw new WidgetNotFoundError(id);
+  }
+
+  // Refuse deletion if the widget is still assigned to any dashboard slot.
+  // dashboard_widgets.widget_id is a FK without cascade, so deleting the row
+  // would raise a raw "FOREIGN KEY constraint failed" error surfaced as a
+  // generic HTTP 500. Fail fast with a typed error (mapped to 409) instead,
+  // leaving the widget and its image untouched (clean no-op on the in-use path).
+  const references = await db.query.dashboardWidgets.findMany({
+    where: eq(schema.dashboardWidgets.widgetId, id),
+  });
+  if (references.length > 0) {
+    throw new WidgetInUseError([...new Set(references.map((r) => r.dashboardId))]);
   }
 
   // Remove stored image from disk if present (Req 4.7)

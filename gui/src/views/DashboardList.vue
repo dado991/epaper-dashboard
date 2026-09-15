@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { listDashboards, deleteDashboard, cloneDashboard, type Dashboard } from '../api';
-import { useConfirmDialog } from '../composables/useConfirmDialog';
+import { listDashboards, type Dashboard } from '../api';
 
 const router = useRouter();
-const { confirm } = useConfirmDialog();
 const dashboards = ref<Dashboard[]>([]);
 const loading = ref(true);
 const error = ref('');
@@ -21,29 +19,8 @@ async function fetchDashboards() {
   }
 }
 
-async function handleDelete(dashboard: Dashboard) {
-  const ok = await confirm({
-    title: 'Delete Dashboard',
-    message: `Delete dashboard "${dashboard.name}"?`,
-    confirmLabel: 'Delete',
-    variant: 'danger',
-  });
-  if (!ok) return;
-  try {
-    await deleteDashboard(dashboard.id);
-    dashboards.value = dashboards.value.filter((d) => d.id !== dashboard.id);
-  } catch {
-    error.value = 'Failed to delete dashboard. It may be assigned to a device.';
-  }
-}
-
-async function handleClone(dashboard: Dashboard) {
-  try {
-    const cloned = await cloneDashboard(dashboard.id);
-    dashboards.value.push(cloned);
-  } catch {
-    error.value = 'Failed to clone dashboard.';
-  }
+function openDashboard(id: number) {
+  router.push(`/dashboards/${id}/edit`);
 }
 
 function previewUrl(id: number): string {
@@ -86,8 +63,14 @@ onMounted(fetchDashboards);
       <div
         v-for="dashboard in dashboards"
         :key="dashboard.id"
-        class="card"
+        class="card card-clickable"
+        role="button"
+        tabindex="0"
+        :aria-label="'Edit dashboard ' + dashboard.name"
         :data-testid="`dashboard-row-${dashboard.id}`"
+        @click="openDashboard(dashboard.id)"
+        @keydown.enter.prevent="openDashboard(dashboard.id)"
+        @keydown.space.prevent="openDashboard(dashboard.id)"
       >
         <div class="card-preview">
           <img
@@ -113,30 +96,6 @@ onMounted(fetchDashboards);
             >{{ dashboard.resolutionWidth }}x{{ dashboard.resolutionHeight }}</span
           >
         </div>
-
-        <div class="card-actions">
-          <button
-            class="btn btn-secondary"
-            @click="router.push(`/dashboards/${dashboard.id}/edit`)"
-            data-testid="edit-dashboard-btn"
-          >
-            Edit
-          </button>
-          <button
-            class="btn btn-secondary"
-            @click="handleClone(dashboard)"
-            data-testid="clone-dashboard-btn"
-          >
-            Clone
-          </button>
-          <button
-            class="btn btn-danger"
-            @click="handleDelete(dashboard)"
-            data-testid="delete-dashboard-btn"
-          >
-            Delete
-          </button>
-        </div>
       </div>
     </div>
 
@@ -154,6 +113,27 @@ onMounted(fetchDashboards);
 .empty-state {
   color: var(--color-text-muted);
   margin-top: var(--space-4);
+}
+
+.card-clickable {
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.15s ease;
+}
+
+.card-clickable:hover {
+  border-color: var(--color-primary);
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.12),
+    0 0 0 2px var(--color-primary);
+  transform: translateY(-2px);
+}
+
+.card-clickable:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 /*

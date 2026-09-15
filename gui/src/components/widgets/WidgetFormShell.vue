@@ -18,6 +18,10 @@ const props = defineProps<{
   initialThresholdValue: number;
 }>();
 
+// Clone/Delete act on the whole widget, so the shell delegates them to the
+// parent (WidgetEdit) which owns the API calls + navigation.
+defineEmits<{ clone: []; delete: [] }>();
+
 const router = useRouter();
 
 const name = ref(props.initialName);
@@ -198,6 +202,22 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
       </button>
       <button type="button" class="btn btn-secondary" @click="router.push('/widgets')">
         Cancel
+      </button>
+      <button
+        type="button"
+        class="btn btn-secondary"
+        data-testid="widget-clone-btn"
+        @click="$emit('clone')"
+      >
+        Clone
+      </button>
+      <button
+        type="button"
+        class="btn btn-danger"
+        data-testid="widget-delete-btn"
+        @click="$emit('delete')"
+      >
+        Delete
       </button>
       <span v-if="saved" class="success-msg" data-testid="shell-saved">Changes saved.</span>
     </div>

@@ -78,32 +78,30 @@ onMounted(async () => {
  * use `prefers-color-scheme` as a live CSS media query here.
  */
 :root {
-  /* Tier 1 — primitive palette (Palette A "Slate + Teal", recommended, §2) */
+  /* Tier 1 — primitive palette (Neutral Gray (active), ~75% charcoal primary, §2) */
   --slate-50: #f7f9fb;
   --slate-100: #eef2f6;
   --slate-200: #dbe3ea;
   --slate-600: #475569;
   --slate-700: #334155;
   --slate-900: #0f172a;
-  --teal-500: #0d9488;
-  --teal-600: #0f766e;
   --red-600: #dc2626;
   --green-600: #16a34a;
   --amber-500: #d97706;
 
   /* Tier 2 — semantic tokens (light; dark overrides below) */
-  --color-bg: var(--slate-50);
+  --color-bg: #f5f5f5;
   --color-surface: #ffffff;
-  --color-surface-alt: var(--slate-100);
-  --color-text: var(--slate-900);
-  --color-text-muted: var(--slate-600);
-  --color-border: var(--slate-200);
-  --color-primary: var(--teal-600);
-  --color-primary-hover: var(--teal-500);
+  --color-surface-alt: #ebebeb;
+  --color-text: #1a1a1a;
+  --color-text-muted: #595959;
+  --color-border: #d4d4d4;
+  --color-primary: #404040; /* ~75% gray charcoal */
+  --color-primary-hover: #2b2b2b;
   --color-on-primary: #ffffff;
-  --color-danger: var(--red-600);
-  --color-success: var(--green-600);
-  --color-warning: var(--amber-500);
+  --color-danger: #dc2626;
+  --color-success: #16a34a;
+  --color-warning: #d97706;
 
   /* status/badge variants (replace .badge-ok/.badge-error/.badge-pending) */
   --color-badge-bg: var(--slate-200);
@@ -140,15 +138,15 @@ onMounted(async () => {
 }
 
 [data-theme='dark'] {
-  --color-bg: #0f172a;
-  --color-surface: #1e293b;
-  --color-surface-alt: #273449;
-  --color-text: #e5edf5;
-  --color-text-muted: #a3b1c2;
-  --color-border: #33445c;
-  --color-primary: #2dd4bf;
-  --color-primary-hover: #5eead4;
-  --color-on-primary: #04201c;
+  --color-bg: #171717;
+  --color-surface: #242424;
+  --color-surface-alt: #2e2e2e;
+  --color-text: #ededed;
+  --color-text-muted: #a3a3a3;
+  --color-border: #3d3d3d;
+  --color-primary: #a3a3a3; /* light gray so the accent is visible on dark */
+  --color-primary-hover: #c4c4c4;
+  --color-on-primary: #171717;
   --color-danger: #f87171;
   --color-success: #4ade80;
   --color-warning: #fbbf24;
@@ -165,7 +163,7 @@ onMounted(async () => {
 /*
  * Palette selection for REVIEW CHECKPOINT (Task 1.2, design §2).
  *
- * Palette A ("Slate + Teal", recommended) is active by DEFAULT — its values
+ * Palette A ("Neutral Gray", active) is active by DEFAULT — its values
  * live on `:root` / `[data-theme='dark']` above. To compare the alternatives
  * during review, set `data-palette` on <html>:
  *

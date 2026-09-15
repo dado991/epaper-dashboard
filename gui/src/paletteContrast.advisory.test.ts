@@ -87,32 +87,26 @@ interface Palette {
   dark: ThemePalette;
 }
 
-// Slate primitives used by Palette A's Tier-1-backed light tokens (App.vue).
-const SLATE_50 = '#f7f9fb';
-const SLATE_100 = '#eef2f6';
-const SLATE_600 = '#475569';
-const SLATE_900 = '#0f172a';
-
 const PALETTES: Palette[] = [
   {
-    name: 'A — Slate + Teal (recommended, default)',
+    name: 'A — Neutral Gray (active)',
     light: {
-      bg: SLATE_50,
+      bg: '#f5f5f5',
       surface: '#ffffff',
-      surfaceAlt: SLATE_100,
-      text: SLATE_900,
-      muted: SLATE_600,
-      primary: '#0f766e',
+      surfaceAlt: '#ebebeb',
+      text: '#1a1a1a',
+      muted: '#595959',
+      primary: '#404040',
       onPrimary: '#ffffff',
     },
     dark: {
-      bg: '#0f172a',
-      surface: '#1e293b',
-      surfaceAlt: '#273449',
-      text: '#e5edf5',
-      muted: '#a3b1c2',
-      primary: '#2dd4bf',
-      onPrimary: '#04201c',
+      bg: '#171717',
+      surface: '#242424',
+      surfaceAlt: '#2e2e2e',
+      text: '#ededed',
+      muted: '#a3a3a3',
+      primary: '#a3a3a3',
+      onPrimary: '#171717',
     },
   },
   {
@@ -311,7 +305,7 @@ describe('Advisory palette contrast (light + dark) — reported, non-blocking', 
 // ---------------------------------------------------------------------------
 // Task 15.3 — focused advisory coverage for the SELECTED palette (Palette A).
 //
-// Palette A ("Slate + Teal") is the finalized/active palette: its semantic
+// Palette A ("Neutral Gray") is the finalized/active palette: its semantic
 // values live on `:root` / `[data-theme='dark']` in `gui/src/App.vue` (design
 // §2). This block CONFIRMS the advisory contrast coverage for the selected
 // palette specifically, in BOTH light and dark, against the finalized App.vue
@@ -332,7 +326,7 @@ describe('Advisory palette contrast (light + dark) — reported, non-blocking', 
  */
 const SELECTED_PALETTE_A = PALETTES.find((p) => p.name.startsWith('A —'));
 
-describe('Advisory contrast — selected palette A (Slate + Teal), light + dark', () => {
+describe('Advisory contrast — selected palette A (Neutral Gray), light + dark', () => {
   // Guard: the selected palette must exist in the fixture list.
   it('has the selected palette (A) present in the fixture set', () => {
     expect(SELECTED_PALETTE_A).toBeDefined();
@@ -348,24 +342,24 @@ describe('Advisory contrast — selected palette A (Slate + Teal), light + dark'
 
     // Light — :root in App.vue.
     expect(a.light).toEqual({
-      bg: '#f7f9fb', // --slate-50
+      bg: '#f5f5f5',
       surface: '#ffffff',
-      surfaceAlt: '#eef2f6', // --slate-100
-      text: '#0f172a', // --slate-900
-      muted: '#475569', // --slate-600
-      primary: '#0f766e', // --teal-600
+      surfaceAlt: '#ebebeb',
+      text: '#1a1a1a',
+      muted: '#595959',
+      primary: '#404040', // ~75% gray charcoal
       onPrimary: '#ffffff',
     });
 
     // Dark — [data-theme='dark'] in App.vue.
     expect(a.dark).toEqual({
-      bg: '#0f172a',
-      surface: '#1e293b',
-      surfaceAlt: '#273449',
-      text: '#e5edf5',
-      muted: '#a3b1c2',
-      primary: '#2dd4bf',
-      onPrimary: '#04201c',
+      bg: '#171717',
+      surface: '#242424',
+      surfaceAlt: '#2e2e2e',
+      text: '#ededed',
+      muted: '#a3a3a3',
+      primary: '#a3a3a3',
+      onPrimary: '#171717',
     });
   });
 

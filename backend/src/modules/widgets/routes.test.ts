@@ -235,6 +235,102 @@ describe('widget routes', () => {
     await app.close();
   });
 
+  it('DELETE returns 409 when the widget is assigned to a dashboard and leaves it intact', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+    const cookie = await authenticatedCookie(app);
+
+    // Create a widget
+    const widgetRes = await app.inject({
+      method: 'POST',
+      url: '/api/widgets',
+      headers: { cookie },
+      payload: { name: 'In-Use Widget', type: 'static_text', config: { text: 'Hi' } },
+    });
+    expect(widgetRes.statusCode).toBe(201);
+    const widget = widgetRes.json();
+
+    // Create a dashboard
+    const dashRes = await app.inject({
+      method: 'POST',
+      url: '/api/dashboards',
+      headers: { cookie },
+      payload: {
+        name: 'Host Dashboard',
+        layoutTemplate: 'single',
+        resolutionWidth: 800,
+        resolutionHeight: 480,
+        orientation: 'landscape',
+        colorMode: 'monochrome',
+      },
+    });
+    expect(dashRes.statusCode).toBe(201);
+    const dashboard = dashRes.json();
+
+    // Assign the widget to slot 0 of the dashboard
+    const assignRes = await app.inject({
+      method: 'PUT',
+      url: `/api/dashboards/${dashboard.id}/widgets/0`,
+      headers: { cookie },
+      payload: { widgetId: widget.id },
+    });
+    expect(assignRes.statusCode).toBeLessThan(300);
+
+    // Attempt to delete the in-use widget → 409 with a clear message + dashboardIds
+    const deleteRes = await app.inject({
+      method: 'DELETE',
+      url: `/api/widgets/${widget.id}`,
+      headers: { cookie },
+    });
+    expect(deleteRes.statusCode).toBe(409);
+    const body = deleteRes.json();
+    expect(body.error).toBe(
+      'This widget is in use by one or more dashboards and cannot be deleted. Remove it from those dashboards first.',
+    );
+    expect(body.dashboardIds).toEqual([dashboard.id]);
+    expect(body.error).not.toContain('Internal Server Error');
+
+    // The widget must still exist (clean no-op on the in-use path)
+    const stillThere = await app.inject({
+      method: 'GET',
+      url: `/api/widgets/${widget.id}`,
+      headers: { cookie },
+    });
+    expect(stillThere.statusCode).toBe(200);
+
+    await app.close();
+  });
+
+  it('DELETE returns 204 and removes a widget that is not on any dashboard', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+    const cookie = await authenticatedCookie(app);
+
+    const widgetRes = await app.inject({
+      method: 'POST',
+      url: '/api/widgets',
+      headers: { cookie },
+      payload: { name: 'Free Widget', type: 'static_text', config: { text: 'Bye' } },
+    });
+    const widget = widgetRes.json();
+
+    const deleteRes = await app.inject({
+      method: 'DELETE',
+      url: `/api/widgets/${widget.id}`,
+      headers: { cookie },
+    });
+    expect(deleteRes.statusCode).toBe(204);
+
+    const gone = await app.inject({
+      method: 'GET',
+      url: `/api/widgets/${widget.id}`,
+      headers: { cookie },
+    });
+    expect(gone.statusCode).toBe(404);
+
+    await app.close();
+  });
+
   it('widget routes require authentication', async () => {
     const { app, cleanup: c } = setupApp();
     cleanup = c;
