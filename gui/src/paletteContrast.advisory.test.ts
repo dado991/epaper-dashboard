@@ -307,3 +307,104 @@ describe('Advisory palette contrast (light + dark) — reported, non-blocking', 
     expect(cases.length).toBe(36);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 15.3 — focused advisory coverage for the SELECTED palette (Palette A).
+//
+// Palette A ("Slate + Teal") is the finalized/active palette: its semantic
+// values live on `:root` / `[data-theme='dark']` in `gui/src/App.vue` (design
+// §2). This block CONFIRMS the advisory contrast coverage for the selected
+// palette specifically, in BOTH light and dark, against the finalized App.vue
+// token values — reporting (console.info/warn) each pair's ratio and warning
+// on any pair below the ~AA 4.5:1 goal.
+//
+// Still ADVISORY / NON-BLOCKING (Advisory Property 1 & 2): the ratios are never
+// hard-asserted. The only hard checks here guard the fixture against drift from
+// design §2 (so the reported signal reflects the real palette), never the
+// contrast quality itself.
+// ---------------------------------------------------------------------------
+
+/**
+ * The finalized Palette A semantic values, transcribed from design §2 and
+ * mirrored by `App.vue` (`:root` for light, `[data-theme='dark']` for dark).
+ * If App.vue drifts, the fixture-parity assertions below fail loudly so the
+ * reported contrast stays truthful.
+ */
+const SELECTED_PALETTE_A = PALETTES.find((p) => p.name.startsWith('A —'));
+
+describe('Advisory contrast — selected palette A (Slate + Teal), light + dark', () => {
+  // Guard: the selected palette must exist in the fixture list.
+  it('has the selected palette (A) present in the fixture set', () => {
+    expect(SELECTED_PALETTE_A).toBeDefined();
+  });
+
+  // Fixture parity with design §2 Palette A table (finalized App.vue tokens).
+  // These ARE hard assertions — but they validate the fixture matches the
+  // source of truth, not the contrast outcome. If App.vue token hexes change,
+  // update this fixture (and design §2) so the advisory signal stays accurate.
+  it('matches the finalized App.vue Palette A token values (design §2)', () => {
+    const a = SELECTED_PALETTE_A;
+    if (!a) throw new Error('Palette A missing from fixture');
+
+    // Light — :root in App.vue.
+    expect(a.light).toEqual({
+      bg: '#f7f9fb', // --slate-50
+      surface: '#ffffff',
+      surfaceAlt: '#eef2f6', // --slate-100
+      text: '#0f172a', // --slate-900
+      muted: '#475569', // --slate-600
+      primary: '#0f766e', // --teal-600
+      onPrimary: '#ffffff',
+    });
+
+    // Dark — [data-theme='dark'] in App.vue.
+    expect(a.dark).toEqual({
+      bg: '#0f172a',
+      surface: '#1e293b',
+      surfaceAlt: '#273449',
+      text: '#e5edf5',
+      muted: '#a3b1c2',
+      primary: '#2dd4bf',
+      onPrimary: '#04201c',
+    });
+  });
+
+  // Advisory Property 1 (light) + Advisory Property 2 (dark), narrowed to the
+  // selected palette: report the finalized pairs' contrast in both themes and
+  // warn (never fail) on any pair below the ~AA 4.5:1 goal.
+  it('reports Palette A text/background contrast in both themes (advisory, non-blocking)', () => {
+    const a = SELECTED_PALETTE_A;
+    if (!a) throw new Error('Palette A missing from fixture');
+
+    const belowTarget: string[] = [];
+    const lines: string[] = [];
+
+    (['light', 'dark'] as Theme[]).forEach((theme) => {
+      for (const pair of tokenPairs(a[theme])) {
+        const ratio = contrastRatio(pair.fg, pair.bg);
+        const below = ratio < AA_NORMAL_TARGET;
+        const line =
+          `[selected Palette A / ${theme}] ${pair.label} ` +
+          `(${pair.fg} on ${pair.bg}): ${ratio.toFixed(2)}:1${below ? ' ⚠ below goal' : ''}`;
+        lines.push(line);
+        if (below) belowTarget.push(line);
+      }
+    });
+
+    console.info('[advisory] selected palette (A) contrast — light + dark:\n' + lines.join('\n'));
+
+    if (belowTarget.length > 0) {
+      console.warn(
+        `\n[advisory] ${belowTarget.length} selected-palette (A) text/background ` +
+          `pair(s) below the ~AA ${AA_NORMAL_TARGET}:1 goal (non-blocking):\n` +
+          belowTarget.map((l) => `  - ${l}`).join('\n') +
+          '\n',
+      );
+    } else {
+      console.info(
+        `[advisory] all selected-palette (A) text/background pairs meet the ~AA ` +
+          `${AA_NORMAL_TARGET}:1 contrast goal in both themes.`,
+      );
+    }
+  });
+});

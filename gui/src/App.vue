@@ -269,7 +269,7 @@ body {
   justify-content: center;
   height: 100vh;
   font-size: 1.2rem;
-  color: #666;
+  color: var(--color-text-muted);
 }
 
 .container {
@@ -319,8 +319,10 @@ h1 {
   width: 100%;
   min-height: var(--touch-min);
   padding: 0.5rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
   font-size: 1rem;
 }
 
@@ -348,38 +350,41 @@ h1 {
 .btn {
   min-height: var(--touch-min);
   padding: 0.5rem 1rem;
-  border: 1px solid #333;
-  border-radius: 4px;
-  background: #333;
-  color: #fff;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
   cursor: pointer;
   font-size: 0.9rem;
 }
 
 .btn:hover {
-  background: #555;
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
 }
 
 .btn-secondary {
-  background: #fff;
-  color: #333;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border-color: var(--color-border);
 }
 
 .btn-secondary:hover {
-  background: #eee;
+  background: var(--color-surface-alt);
 }
 
 .btn-danger {
-  background: #c0392b;
-  border-color: #c0392b;
+  background: var(--color-danger);
+  border-color: var(--color-danger);
+  color: var(--color-on-primary);
 }
 
 .btn-danger:hover {
-  background: #e74c3c;
+  filter: brightness(1.1);
 }
 
 .error-msg {
-  color: #c0392b;
+  color: var(--color-danger);
   margin-bottom: 1rem;
   font-size: 0.9rem;
 }
@@ -394,12 +399,12 @@ th,
 td {
   padding: 0.5rem;
   text-align: left;
-  border-bottom: 1px solid #eee;
+  border-bottom: 1px solid var(--color-border);
 }
 
 th {
   font-weight: 600;
-  border-bottom: 2px solid #333;
+  border-bottom: 2px solid var(--color-text);
 }
 
 .actions {
@@ -416,10 +421,10 @@ th {
 }
 
 .card {
-  border: 1px solid #e0e0e0;
+  border: 1px solid var(--color-border);
   border-radius: 8px;
   padding: 1rem;
-  background: #fff;
+  background: var(--color-surface);
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -445,18 +450,18 @@ th {
   display: flex;
   gap: 0.75rem;
   font-size: 0.8rem;
-  color: #555;
+  color: var(--color-text-muted);
 }
 
 .meta-item {
-  background: #f0f0f0;
+  background: var(--color-surface-alt);
   padding: 0.15rem 0.5rem;
   border-radius: 3px;
 }
 
 .meta-muted {
   background: none;
-  color: #888;
+  color: var(--color-text-muted);
 }
 
 .card-actions {
@@ -464,7 +469,7 @@ th {
   gap: 0.5rem;
   margin-top: auto;
   padding-top: 0.5rem;
-  border-top: 1px solid #f0f0f0;
+  border-top: 1px solid var(--color-border);
 }
 
 .badge {
