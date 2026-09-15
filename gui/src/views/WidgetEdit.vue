@@ -128,9 +128,9 @@ async function handleGeneratePreview() {
         </p>
       </WidgetFormShell>
 
-      <div v-if="error" class="error-msg" style="margin-top: 0.5rem">{{ error }}</div>
+      <div v-if="error" class="error-msg error-spaced">{{ error }}</div>
 
-      <div class="preview-section" style="margin-top: 1rem">
+      <div class="preview-section">
         <div class="preview-header">
           <span class="preview-title">Preview</span>
           <button
@@ -155,7 +155,7 @@ async function handleGeneratePreview() {
         </div>
       </div>
 
-      <div class="events-section" style="margin-top: 1.5rem">
+      <div class="events-section">
         <EventLog
           :events="events"
           :loading="eventsLoading"
@@ -172,31 +172,45 @@ async function handleGeneratePreview() {
 
 <style scoped>
 .config-section {
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  padding: 1rem;
-  margin-top: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  margin-top: var(--space-4);
 }
 
 .config-section legend {
   font-weight: 600;
-  padding: 0 0.5rem;
+  padding: 0 var(--space-2);
 }
 
 .advisory-text {
-  color: #666;
-  font-size: 0.85rem;
-  margin-top: 0.5rem;
-  padding: 0.5rem;
-  background: #f9f9f9;
-  border-radius: 4px;
-  border-left: 3px solid #ccc;
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  background: var(--color-surface-alt);
+  border-radius: var(--radius-md);
+  border-left: 3px solid var(--color-border);
 }
 
+.error-spaced {
+  margin-top: var(--space-2);
+}
+
+.events-section {
+  margin-top: var(--space-5);
+}
+
+/*
+ * Preview surfaces (Req 2.6, design §3): the widget preview is a monochrome
+ * rendered-output surface and stays fixed — it does NOT adopt theme tokens.
+ * Only the surrounding section border/layout follows the theme.
+ */
 .preview-section {
-  border: 1px solid #ddd;
-  border-radius: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   overflow: hidden;
+  margin-top: var(--space-4);
 }
 
 .preview-header {
@@ -205,6 +219,7 @@ async function handleGeneratePreview() {
   align-items: center;
   padding: 0.5rem;
   background: #f5f5f5;
+  color: #1a1a1a;
 }
 
 .preview-title {
@@ -230,16 +245,5 @@ async function handleGeneratePreview() {
 .preview-placeholder {
   color: #999;
   font-style: italic;
-}
-
-.events-title {
-  font-size: 1.1rem;
-  margin-bottom: 0.25rem;
-}
-
-.events-help {
-  font-size: 0.9rem;
-  color: #666;
-  margin-bottom: 0.75rem;
 }
 </style>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import { AppSelect } from '../controls';
 
 const props = defineProps<{
   initialConfig: Record<string, unknown>;
@@ -12,6 +13,13 @@ const weatherProvider = ref<'openweathermap' | 'metno'>(
 const weatherLat = ref(props.initialConfig.lat != null ? String(props.initialConfig.lat) : '');
 const weatherLon = ref(props.initialConfig.lon != null ? String(props.initialConfig.lon) : '');
 const weatherApiKey = ref((props.initialConfig.apiKey as string) || '');
+
+// Provider → AppSelect (design §4). The value stays the provider string union
+// so the emitted config is contract-valid.
+const providerOptions: { value: 'openweathermap' | 'metno'; label: string }[] = [
+  { value: 'openweathermap', label: 'OpenWeatherMap' },
+  { value: 'metno', label: 'MET Norway' },
+];
 
 function buildConfig(): Record<string, unknown> {
   const cfg: Record<string, unknown> = {
@@ -31,15 +39,12 @@ defineExpose({ buildConfig });
 <template>
   <div class="weather-form">
     <div class="form-group">
-      <label for="cfg-weather-provider">Provider</label>
-      <select
-        id="cfg-weather-provider"
+      <label id="cfg-weather-provider-label">Provider</label>
+      <AppSelect
         v-model="weatherProvider"
+        :options="providerOptions"
         data-testid="widget-cfg-weather-provider"
-      >
-        <option value="openweathermap">OpenWeatherMap</option>
-        <option value="metno">MET Norway</option>
-      </select>
+      />
     </div>
 
     <div class="form-group">
@@ -75,12 +80,14 @@ defineExpose({ buildConfig });
 </template>
 
 <style scoped>
-select,
 input[type='text'] {
   width: 100%;
-  padding: 0.5rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  font-size: 1rem;
+  min-height: var(--touch-min);
+  padding: var(--space-2);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: var(--font-md);
 }
 </style>

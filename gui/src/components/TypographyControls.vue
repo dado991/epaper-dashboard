@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { AppSelect } from './controls';
 
 export interface TypographyConfig {
   fontFamily?: string;
@@ -49,6 +50,19 @@ const DEFAULTS: Required<TypographyConfig> = {
 const FONT_SIZE_MIN = 4;
 const FONT_SIZE_MAX = 400;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+// Font weight / text alignment → AppSelect (design §4). Values stay the same
+// string unions so the emitted TypographyConfig is unchanged.
+const FONT_WEIGHT_OPTIONS: { value: 'normal' | 'bold'; label: string }[] = [
+  { value: 'normal', label: 'Normal' },
+  { value: 'bold', label: 'Bold' },
+];
+
+const TEXT_ALIGN_OPTIONS: { value: 'left' | 'center' | 'right'; label: string }[] = [
+  { value: 'left', label: 'Left' },
+  { value: 'center', label: 'Center' },
+  { value: 'right', label: 'Right' },
+];
 
 function clampFontSize(v: number): number {
   if (!Number.isFinite(v)) {
@@ -170,20 +184,21 @@ const previewStyle = computed(() => ({
       </div>
 
       <div class="form-group">
-        <label for="typo-font-weight">Font Weight</label>
-        <select id="typo-font-weight" v-model="fontWeight" data-testid="typo-font-weight">
-          <option value="normal">Normal</option>
-          <option value="bold">Bold</option>
-        </select>
+        <label id="typo-font-weight-label">Font Weight</label>
+        <AppSelect
+          v-model="fontWeight"
+          :options="FONT_WEIGHT_OPTIONS"
+          data-testid="typo-font-weight"
+        />
       </div>
 
       <div class="form-group">
-        <label for="typo-text-align">Text Alignment</label>
-        <select id="typo-text-align" v-model="textAlign" data-testid="typo-text-align">
-          <option value="left">Left</option>
-          <option value="center">Center</option>
-          <option value="right">Right</option>
-        </select>
+        <label id="typo-text-align-label">Text Alignment</label>
+        <AppSelect
+          v-model="textAlign"
+          :options="TEXT_ALIGN_OPTIONS"
+          data-testid="typo-text-align"
+        />
       </div>
 
       <div class="form-group typo-grid-full">
@@ -220,15 +235,15 @@ const previewStyle = computed(() => ({
 
 <style scoped>
 .typography-controls {
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  padding: 0.75rem 1rem 1rem;
-  margin-top: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  margin-top: var(--space-4);
 }
 
 .typography-controls legend {
   font-weight: 600;
-  padding: 0 0.5rem;
+  padding: 0 var(--space-2);
 }
 
 /* Lay the compact typography fields out in a responsive multi-column grid
@@ -238,7 +253,7 @@ const previewStyle = computed(() => ({
 .typo-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 0.5rem 1rem;
+  gap: var(--space-2) var(--space-4);
   align-items: end;
 }
 
@@ -253,23 +268,27 @@ const previewStyle = computed(() => ({
 }
 
 .typo-preview-wrapper {
-  margin-top: 0.75rem;
+  margin-top: var(--space-3);
 }
 
 .typo-preview-label {
   display: block;
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--space-1);
   font-weight: 500;
-  font-size: 0.9rem;
+  font-size: var(--font-sm);
 }
 
-/* Checkerboard-ish neutral backdrop so light text colors (e.g. #ffffff)
-   remain visible in the preview. */
+/*
+ * Preview surface (Req 2.6, design §3): the typography preview is a rendered
+ * output surface and stays fixed/monochrome — it does NOT adopt theme tokens.
+ * The neutral backdrop keeps light text colors (e.g. #ffffff) visible.
+ */
 .typo-preview {
   padding: 0.5rem 0.75rem;
   border: 1px solid #ccc;
   border-radius: 4px;
   background: #d9d9d9;
+  color: #000;
   line-height: 1.3;
   overflow: hidden;
   white-space: nowrap;
@@ -278,7 +297,7 @@ const previewStyle = computed(() => ({
 
 .color-input-wrapper {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--space-2);
   align-items: center;
 }
 
@@ -286,22 +305,25 @@ const previewStyle = computed(() => ({
   width: 40px;
   height: 34px;
   padding: 2px;
-  border: 1px solid #ccc;
-  border-radius: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 
 .color-hex-input {
   flex: 1;
-  padding: 0.5rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  font-size: 1rem;
+  min-height: var(--touch-min);
+  padding: var(--space-2);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: var(--font-md);
   font-family: monospace;
 }
 
 .color-hex-input.invalid {
-  border-color: #d33;
-  outline-color: #d33;
+  border-color: var(--color-danger);
+  outline-color: var(--color-danger);
 }
 </style>

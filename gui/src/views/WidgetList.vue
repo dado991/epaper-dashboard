@@ -76,7 +76,7 @@ onMounted(async () => {
 
 <template>
   <div class="container">
-    <div style="display: flex; justify-content: space-between; align-items: center">
+    <div class="list-header">
       <h1>Widgets</h1>
       <div class="actions">
         <button class="btn" @click="router.push('/widgets/new')" data-testid="create-widget-btn">
@@ -153,38 +153,55 @@ onMounted(async () => {
       </div>
     </div>
 
-    <p v-else style="color: #666; margin-top: 1rem">No widgets yet. Create one to get started.</p>
+    <p v-else class="empty-state">No widgets yet. Create one to get started.</p>
   </div>
 </template>
 
 <style scoped>
+.list-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
 .badge-error {
-  background: #ffebee;
-  color: #c62828;
+  background: var(--color-badge-error-bg);
+  color: var(--color-badge-error-text);
   font-weight: 600;
 }
 
 .badge-ok {
-  background: #e8f5e9;
-  color: #2e7d32;
+  background: var(--color-badge-ok-bg);
+  color: var(--color-badge-ok-text);
 }
 
 .badge-fetching {
-  background: #fff3e0;
-  color: #e65100;
+  background: var(--color-badge-pending-bg);
+  color: var(--color-badge-pending-text);
 }
 
 .badge-pending {
-  background: #f5f5f5;
-  color: #666;
+  background: var(--color-badge-bg);
+  color: var(--color-badge-text);
 }
 
 .fetch-error-note {
-  color: #c62828;
-  font-size: 0.8rem;
-  margin-top: 0.25rem;
+  color: var(--color-danger);
+  font-size: var(--font-xs);
+  margin-top: var(--space-1);
 }
 
+.empty-state {
+  color: var(--color-text-muted);
+  margin-top: var(--space-4);
+}
+
+/*
+ * Widget preview surface (Req 2.6, design §3): the rendered widget preview is a
+ * monochrome output surface and stays fixed — it does NOT adopt theme tokens.
+ */
 .card-preview {
   background: #f5f5f5;
   border-radius: 4px;

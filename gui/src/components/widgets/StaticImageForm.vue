@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { uploadWidgetImage, ApiError } from '../../api';
+import { AppSegmented, AppSelect } from '../controls';
+import type { SegmentedOption } from '../controls/AppSegmented.vue';
 
 const props = defineProps<{
   initialConfig: Record<string, unknown>;
@@ -29,6 +31,28 @@ const urlTestResult = ref<{ reachable: boolean; detectedType?: string; error?: s
   null,
 );
 const urlTesting = ref(false);
+
+// Control options (design §4). All values stay their existing string enums so
+// the emitted config is contract-valid.
+const sourceModeOptions: SegmentedOption<'upload' | 'url'>[] = [
+  { value: 'upload', label: 'Upload' },
+  { value: 'url', label: 'URL' },
+];
+
+const objectFitOptions: SegmentedOption<string>[] = [
+  { value: 'contain', label: 'Contain' },
+  { value: 'cover', label: 'Cover' },
+  { value: 'fill', label: 'Fill' },
+  { value: 'none', label: 'None' },
+];
+
+const objectPositionOptions: { value: string; label: string }[] = [
+  { value: 'center', label: 'Center' },
+  { value: 'top', label: 'Top' },
+  { value: 'bottom', label: 'Bottom' },
+  { value: 'left', label: 'Left' },
+  { value: 'right', label: 'Right' },
+];
 
 // Emit refresh interval visibility whenever source mode changes
 watch(
@@ -101,11 +125,13 @@ defineExpose({ buildConfig });
 <template>
   <div class="static-image-form">
     <div class="form-group">
-      <label>Image Source</label>
-      <div class="radio-group" data-testid="widget-cfg-image-source-mode">
-        <label> <input type="radio" v-model="imageSourceMode" value="upload" /> Upload </label>
-        <label> <input type="radio" v-model="imageSourceMode" value="url" /> URL </label>
-      </div>
+      <label id="cfg-image-source-mode-label">Image Source</label>
+      <AppSegmented
+        v-model="imageSourceMode"
+        :options="sourceModeOptions"
+        aria-label="Image Source"
+        data-testid="widget-cfg-image-source-mode"
+      />
     </div>
 
     <div v-if="imageSourceMode === 'upload'" class="form-group">
@@ -167,66 +193,60 @@ defineExpose({ buildConfig });
     </div>
 
     <div class="form-group">
-      <label for="cfg-object-fit">Object Fit</label>
-      <select id="cfg-object-fit" v-model="objectFit" data-testid="widget-cfg-object-fit">
-        <option value="contain">Contain</option>
-        <option value="cover">Cover</option>
-        <option value="fill">Fill</option>
-        <option value="none">None (original size)</option>
-      </select>
+      <label id="cfg-object-fit-label">Object Fit</label>
+      <AppSegmented
+        v-model="objectFit"
+        :options="objectFitOptions"
+        aria-label="Object Fit"
+        data-testid="widget-cfg-object-fit"
+      />
     </div>
 
     <div class="form-group">
-      <label for="cfg-object-position">Object Position</label>
-      <select
-        id="cfg-object-position"
+      <label id="cfg-object-position-label">Object Position</label>
+      <AppSelect
         v-model="objectPosition"
+        :options="objectPositionOptions"
         data-testid="widget-cfg-object-position"
-      >
-        <option value="center">Center</option>
-        <option value="top">Top</option>
-        <option value="bottom">Bottom</option>
-        <option value="left">Left</option>
-        <option value="right">Right</option>
-      </select>
+      />
     </div>
   </div>
 </template>
 
 <style scoped>
-.radio-group {
-  display: flex;
-  gap: 1rem;
-}
-
-.radio-group label {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  cursor: pointer;
-}
-
 .upload-row {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+input[type='text'] {
+  width: 100%;
+  min-height: var(--touch-min);
+  padding: var(--space-2);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: var(--font-md);
 }
 
 .upload-result {
-  margin-top: 0.5rem;
-  font-size: 0.9rem;
+  margin-top: var(--space-2);
+  font-size: var(--font-sm);
 }
 
 .url-test-result {
-  margin-top: 0.5rem;
-  font-size: 0.9rem;
+  margin-top: var(--space-2);
+  font-size: var(--font-sm);
 }
 
 .test-success {
-  color: #2e7d32;
+  color: var(--color-success);
 }
 
 .test-error {
-  color: #c62828;
+  color: var(--color-danger);
 }
 </style>

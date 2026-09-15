@@ -124,6 +124,7 @@ function tabIndexFor(index: number): number {
       type="button"
       class="segmented__option"
       role="radio"
+      :data-value="String(option.value)"
       :aria-checked="option.value === modelValue"
       :aria-label="option.label"
       :tabindex="tabIndexFor(index)"

@@ -106,10 +106,13 @@ defineExpose({ buildConfig });
 <style scoped>
 input[type='text'] {
   width: 100%;
-  padding: 0.5rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  font-size: 1rem;
+  min-height: var(--touch-min);
+  padding: var(--space-2);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: var(--font-md);
 }
 
 .countdown-form :deep(.dp__main) {

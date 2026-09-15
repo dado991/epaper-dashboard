@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, nextTick } from 'vue';
+import { ref, computed, onMounted, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   getDevice,
@@ -15,12 +15,27 @@ import {
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { useEventLog } from '../composables/useEventLog';
 import EventLog from '../components/EventLog.vue';
+import { AppSegmented, AppSelect } from '../components/controls';
+import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
+import { IconLandscape, IconPortrait, IconSun, IconMoon } from '../components/icons';
 
 const route = useRoute();
 const router = useRouter();
 const { confirm: confirmDialog } = useConfirmDialog();
 
 const deviceId = Number(route.params.id);
+
+// Orientation/color-mode preserve their string-enum value contract; AppSegmented
+// renders labeled (icon) options (design §4 control-mapping).
+const orientationOptions: SegmentedOption<string>[] = [
+  { value: 'landscape', label: 'Landscape', icon: IconLandscape },
+  { value: 'portrait', label: 'Portrait', icon: IconPortrait },
+];
+
+const colorModeOptions: SegmentedOption<string>[] = [
+  { value: 'monochrome', label: 'Monochrome', icon: IconMoon },
+  { value: 'color', label: 'Color', icon: IconSun },
+];
 
 // Entity-scoped event log for this device
 const eventQuery = ref<EventQuery>({ deviceId });
@@ -46,6 +61,18 @@ const selectedDashboardId = ref<number | ''>('');
 const currentDashboardId = ref<number | null>(null);
 const assignError = ref('');
 const assignSuccess = ref(false);
+
+// Dashboard options for AppSelect (styled native <select>); the leading empty
+// entry preserves the previous disabled placeholder. Values keep their number
+// type so the assignment payload stays contract-valid; '' is the "unset"
+// sentinel matching the previous `number | ''` binding.
+const dashboardSelectOptions = computed<{ value: number | ''; label: string }[]>(() => [
+  { value: '', label: 'Select a dashboard...' },
+  ...compatibleDashboards.value.map((d) => ({
+    value: d.id,
+    label: `${d.name} (${d.layoutTemplate})`,
+  })),
+]);
 
 // Hardware section toggle
 const showHardware = ref(false);
@@ -219,12 +246,12 @@ function fallbackCopy(text: string) {
             orientation, and color mode.
           </div>
           <div v-else class="assign-row">
-            <select v-model="selectedDashboardId" data-testid="assign-dashboard-select">
-              <option value="" disabled>Select a dashboard...</option>
-              <option v-for="d in compatibleDashboards" :key="d.id" :value="d.id">
-                {{ d.name }} ({{ d.layoutTemplate }})
-              </option>
-            </select>
+            <AppSelect
+              v-model="selectedDashboardId"
+              :options="dashboardSelectOptions"
+              class="assign-select"
+              data-testid="assign-dashboard-select"
+            />
             <button
               type="button"
               class="btn"
@@ -270,47 +297,53 @@ function fallbackCopy(text: string) {
           </button>
 
           <div v-if="showHardware" class="section-body">
-            <div class="form-group">
-              <label for="edit-width">Resolution Width</label>
-              <input
-                id="edit-width"
-                v-model.number="resolutionWidth"
-                type="number"
-                min="1"
-                data-testid="device-width"
-              />
-            </div>
+            <div class="form-grid">
+              <div class="form-group">
+                <label for="edit-width">Resolution Width</label>
+                <input
+                  id="edit-width"
+                  v-model.number="resolutionWidth"
+                  type="number"
+                  min="1"
+                  data-testid="device-width"
+                />
+              </div>
 
-            <div class="form-group">
-              <label for="edit-height">Resolution Height</label>
-              <input
-                id="edit-height"
-                v-model.number="resolutionHeight"
-                type="number"
-                min="1"
-                data-testid="device-height"
-              />
-            </div>
+              <div class="form-group">
+                <label for="edit-height">Resolution Height</label>
+                <input
+                  id="edit-height"
+                  v-model.number="resolutionHeight"
+                  type="number"
+                  min="1"
+                  data-testid="device-height"
+                />
+              </div>
 
-            <div class="form-group">
-              <label for="edit-orientation">Orientation</label>
-              <select id="edit-orientation" v-model="orientation" data-testid="device-orientation">
-                <option value="landscape">Landscape</option>
-                <option value="portrait">Portrait</option>
-              </select>
-            </div>
+              <div class="form-group">
+                <label id="edit-orientation-label">Orientation</label>
+                <AppSegmented
+                  v-model="orientation"
+                  :options="orientationOptions"
+                  aria-label="Orientation"
+                  data-testid="device-orientation"
+                />
+              </div>
 
-            <div class="form-group">
-              <label for="edit-color-mode">Color Mode</label>
-              <select id="edit-color-mode" v-model="colorMode" data-testid="device-color-mode">
-                <option value="monochrome">Monochrome</option>
-                <option value="color">Color</option>
-              </select>
+              <div class="form-group">
+                <label id="edit-color-mode-label">Color Mode</label>
+                <AppSegmented
+                  v-model="colorMode"
+                  :options="colorModeOptions"
+                  aria-label="Color Mode"
+                  data-testid="device-color-mode"
+                />
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="actions" style="margin-bottom: 1rem">
+        <div class="actions form-actions">
           <button type="submit" class="btn" :disabled="submitting" data-testid="device-save">
             {{ submitting ? 'Saving...' : 'Save Changes' }}
           </button>
@@ -318,7 +351,7 @@ function fallbackCopy(text: string) {
         </div>
       </form>
 
-      <hr style="margin: 1.5rem 0" />
+      <hr class="section-divider" />
 
       <!-- Device Token section -->
       <div>
@@ -340,10 +373,8 @@ function fallbackCopy(text: string) {
           class="api-key-box"
           data-testid="regenerated-key-display"
         >
-          <h3 style="color: #c0392b; margin-bottom: 0.5rem">New Device Token</h3>
-          <p style="margin-bottom: 0.75rem; font-size: 0.9rem">
-            Copy this token now. It will <strong>not be shown again</strong>.
-          </p>
+          <h3 class="token-heading">New Device Token</h3>
+          <p class="token-note">Copy this token now. It will <strong>not be shown again</strong>.</p>
           <div class="key-row">
             <code data-testid="regenerated-key-value">{{ newDeviceToken }}</code>
             <button class="btn" @click="copyKey">
@@ -351,15 +382,11 @@ function fallbackCopy(text: string) {
             </button>
           </div>
 
-          <div v-if="imageUrl" style="margin-top: 1.25rem" data-testid="image-url-display">
-            <h3 style="margin-bottom: 0.5rem">Device Image URL</h3>
-            <p style="margin-bottom: 0.5rem; font-size: 0.9rem">
-              Use this URL on the device to fetch its rendered dashboard image:
-            </p>
+          <div v-if="imageUrl" class="url-block" data-testid="image-url-display">
+            <h3 class="url-heading">Device Image URL</h3>
+            <p class="url-note">Use this URL on the device to fetch its rendered dashboard image:</p>
             <div class="key-row">
-              <code data-testid="image-url-value" style="word-break: break-all">{{
-                imageUrl
-              }}</code>
+              <code data-testid="image-url-value" class="url-code">{{ imageUrl }}</code>
               <button class="btn" @click="copyUrl" data-testid="copy-url-btn">
                 {{ urlCopied ? 'Copied!' : 'Copy' }}
               </button>
@@ -368,7 +395,7 @@ function fallbackCopy(text: string) {
         </div>
       </div>
 
-      <hr style="margin: 1.5rem 0" />
+      <hr class="section-divider" />
 
       <!-- Recent events for this device -->
       <div class="section">
@@ -388,87 +415,96 @@ function fallbackCopy(text: string) {
 
 <style scoped>
 .section {
-  margin-bottom: 1.5rem;
+  margin-bottom: var(--space-5);
 }
 
 .section-title {
-  font-size: 1.1rem;
-  margin-bottom: 0.25rem;
+  font-size: var(--font-lg);
+  margin-bottom: var(--space-1);
 }
 
 .section-help {
-  font-size: 0.9rem;
-  color: #666;
-  margin-bottom: 0.75rem;
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-3);
+}
+
+.section-divider {
+  margin: var(--space-5) 0;
+  border: none;
+  border-top: 1px solid var(--color-border);
+}
+
+.form-actions {
+  margin-bottom: var(--space-4);
 }
 
 .section-toggle {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: var(--space-2);
+  min-height: var(--touch-min);
   background: none;
-  border: 1px solid #e0e0e0;
-  border-radius: 6px;
-  padding: 0.6rem 0.8rem;
-  font-size: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  font-size: var(--font-md);
   font-weight: 600;
   cursor: pointer;
   width: 100%;
   text-align: left;
-  color: #333;
+  color: var(--color-text);
 }
 
 .section-toggle:hover {
-  background: #f8f8f8;
+  background: var(--color-surface-alt);
 }
 
 .toggle-icon {
-  font-size: 0.85rem;
+  font-size: var(--font-sm);
   width: 1rem;
   text-align: center;
 }
 
 .section-help-inline {
   font-weight: 400;
-  font-size: 0.85rem;
-  color: #999;
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
   margin-left: auto;
 }
 
 .section-body {
-  margin-top: 0.75rem;
-  padding-left: 0.25rem;
+  margin-top: var(--space-3);
+  padding-left: var(--space-1);
 }
 
 .meta-muted {
-  color: #999;
-  font-size: 0.9rem;
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
   font-style: italic;
 }
 
 .success-msg {
-  color: #27ae60;
-  font-size: 0.9rem;
+  color: var(--color-success);
+  font-size: var(--font-sm);
 }
 
 .assign-row {
   display: flex;
-  gap: 0.75rem;
+  gap: var(--space-3);
   align-items: center;
+  flex-wrap: wrap;
 }
 
-.assign-row select {
+.assign-select {
   flex: 1;
-  padding: 0.5rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  font-size: 1rem;
+  min-width: 0;
 }
 
 .dashboard-preview {
-  margin-top: 0.75rem;
-  border: 1px solid #e0e0e0;
-  border-radius: 6px;
+  margin-top: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   overflow: hidden;
   background: #f5f5f5;
   max-width: 480px;
@@ -483,40 +519,71 @@ function fallbackCopy(text: string) {
 }
 
 .schedule-link {
-  margin-top: 1rem;
+  margin-top: var(--space-4);
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid #f0f0f0;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+  flex-wrap: wrap;
 }
 
 .schedule-link-help {
-  font-size: 0.85rem;
-  color: #888;
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
 }
 
 .api-key-box {
-  background: #fff3cd;
-  border: 2px solid #ffc107;
-  border-radius: 8px;
-  padding: 1.5rem;
-  margin-top: 1rem;
+  background: var(--color-badge-pending-bg);
+  border: 2px solid var(--color-warning);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  margin-top: var(--space-4);
+}
+
+.token-heading {
+  color: var(--color-danger);
+  margin-bottom: var(--space-2);
+}
+
+.token-note {
+  margin-bottom: var(--space-3);
+  font-size: var(--font-sm);
+  color: var(--color-text);
+}
+
+.url-block {
+  margin-top: var(--space-5);
+}
+
+.url-heading {
+  margin-bottom: var(--space-2);
+}
+
+.url-note {
+  margin-bottom: var(--space-2);
+  font-size: var(--font-sm);
+  color: var(--color-text);
+}
+
+.url-code {
+  word-break: break-all;
 }
 
 .key-row {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  background: #fff;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  padding: 0.5rem;
+  gap: var(--space-3);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
 }
 
 .key-row code {
   flex: 1;
-  font-size: 0.85rem;
+  min-width: 0;
+  font-size: var(--font-sm);
   word-break: break-all;
 }
 </style>

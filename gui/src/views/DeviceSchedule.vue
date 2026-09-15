@@ -16,6 +16,7 @@ import {
 } from '../api';
 import ScheduleTimeline from '../components/ScheduleTimeline.vue';
 import ScheduleBlockPopover from '../components/ScheduleBlockPopover.vue';
+import { AppSelect } from '../components/controls';
 
 const route = useRoute();
 const router = useRouter();
@@ -56,6 +57,17 @@ const dashboardNameMap = computed(() => {
 function dashboardName(id: number): string {
   return dashboardNameMap.value.get(id) ?? `Dashboard #${id}`;
 }
+
+// Default-dashboard options for AppSelect (styled native <select>). The leading
+// empty entry is the "unset" sentinel that maps to a null default dashboard on
+// save, preserving the previous `number | ''` binding and payload contract.
+const defaultDashboardOptions = computed<{ value: number | ''; label: string }[]>(() => [
+  { value: '', label: 'Select a dashboard...' },
+  ...compatibleDashboards.value.map((d) => ({
+    value: d.id,
+    label: `${d.name} (${d.layoutTemplate})`,
+  })),
+]);
 
 onMounted(async () => {
   try {
@@ -287,8 +299,7 @@ function formatTime(time: string | null): string {
         </div>
         <button
           type="button"
-          class="btn btn-secondary"
-          style="margin-top: 0.5rem"
+          class="btn btn-secondary refresh-preview-btn"
           @click="refreshCurrentImage"
           data-testid="refresh-current-image-btn"
         >
@@ -308,12 +319,12 @@ function formatTime(time: string | null): string {
           and color mode.
         </div>
         <div v-else class="default-row">
-          <select v-model="selectedDefaultId" data-testid="default-dashboard-select">
-            <option value="" disabled>Select a dashboard...</option>
-            <option v-for="d in compatibleDashboards" :key="d.id" :value="d.id">
-              {{ d.name }} ({{ d.layoutTemplate }})
-            </option>
-          </select>
+          <AppSelect
+            v-model="selectedDefaultId"
+            :options="defaultDashboardOptions"
+            class="default-select"
+            data-testid="default-dashboard-select"
+          />
           <button
             type="button"
             class="btn"
@@ -440,80 +451,82 @@ function formatTime(time: string | null): string {
 }
 
 .guide-box {
-  background: #f0f7ff;
-  border: 1px solid #c3dafe;
-  border-radius: 8px;
-  padding: 1rem 1.25rem;
-  margin-bottom: 1.5rem;
-  font-size: 0.9rem;
+  background: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4) var(--space-5);
+  margin-bottom: var(--space-5);
+  font-size: var(--font-sm);
   line-height: 1.5;
 }
 
 .guide-box strong {
   display: block;
-  margin-bottom: 0.4rem;
-  font-size: 0.95rem;
+  margin-bottom: var(--space-1);
+  font-size: var(--font-md);
 }
 
 .guide-box p {
-  margin: 0.3rem 0;
-  color: #333;
+  margin: var(--space-1) 0;
+  color: var(--color-text);
 }
 
 .section {
-  margin-bottom: 1.5rem;
+  margin-bottom: var(--space-5);
 }
 
 .section-title {
-  font-size: 1.1rem;
-  margin-bottom: 0.25rem;
+  font-size: var(--font-lg);
+  margin-bottom: var(--space-1);
 }
 
 .section-help {
-  font-size: 0.9rem;
-  color: #666;
-  margin-bottom: 0.75rem;
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-3);
 }
 
 .meta-muted {
-  color: #999;
-  font-size: 0.9rem;
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
   font-style: italic;
 }
 
 .success-msg {
-  color: #27ae60;
-  font-size: 0.9rem;
+  color: var(--color-success);
+  font-size: var(--font-sm);
+}
+
+.refresh-preview-btn {
+  margin-top: var(--space-2);
 }
 
 .default-row {
   display: flex;
-  gap: 0.75rem;
+  gap: var(--space-3);
   align-items: center;
+  flex-wrap: wrap;
 }
 
-.default-row select {
+.default-select {
   flex: 1;
+  min-width: 0;
   max-width: 400px;
-  padding: 0.5rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  font-size: 1rem;
 }
 
 .dashboard-preview {
-  margin-top: 0.75rem;
-  border: 1px solid #e0e0e0;
-  border-radius: 6px;
+  margin-top: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   overflow: hidden;
   background: #f5f5f5;
   max-width: 480px;
 }
 
 .current-image-preview {
-  margin-top: 0.5rem;
-  border: 1px solid #e0e0e0;
-  border-radius: 6px;
+  margin-top: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
   overflow: hidden;
   background: #f5f5f5;
   max-width: 480px;
@@ -532,17 +545,17 @@ function formatTime(time: string | null): string {
 }
 
 .btn-sm {
-  padding: 0.25rem 0.6rem;
-  font-size: 0.8rem;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-xs);
 }
 
 .no-dashboards-msg {
-  padding: 1.5rem;
-  border: 2px dashed #d0d0d0;
-  border-radius: 8px;
-  color: #888;
+  padding: var(--space-5);
+  border: 2px dashed var(--color-border);
+  border-radius: var(--radius-lg);
+  color: var(--color-text-muted);
   text-align: center;
-  font-size: 0.9rem;
-  background: #fafafa;
+  font-size: var(--font-sm);
+  background: var(--color-surface-alt);
 }
 </style>

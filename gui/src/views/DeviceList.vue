@@ -57,7 +57,7 @@ onMounted(fetchData);
 
 <template>
   <div class="container">
-    <div style="display: flex; justify-content: space-between; align-items: center">
+    <div class="page-header">
       <h1>Devices</h1>
       <div class="actions">
         <button class="btn" @click="router.push('/devices/new')" data-testid="create-device-btn">
@@ -112,13 +112,26 @@ onMounted(fetchData);
       </table>
     </div>
 
-    <p v-else style="color: #666; margin-top: 1rem">No devices yet. Create one to get started.</p>
+    <p v-else class="empty-state">No devices yet. Create one to get started.</p>
   </div>
 </template>
 
 <style scoped>
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
 .meta-muted {
-  color: #999;
+  color: var(--color-text-muted);
   font-style: italic;
+}
+
+.empty-state {
+  color: var(--color-text-muted);
+  margin-top: var(--space-4);
 }
 </style>

@@ -16,8 +16,16 @@ const props = withDefaults(
     dataTestid?: string;
     /** Accessible label for the radiogroup as a whole. */
     ariaLabel?: string;
+    /**
+     * When true, the cards lay out in a responsive grid that flows into
+     * multiple columns as horizontal space allows and collapses to a single
+     * stacked column on narrow viewports. Defaults to false, which keeps the
+     * original single stacked column layout so existing consumers are
+     * unaffected.
+     */
+    columns?: boolean;
   }>(),
-  { disabled: false, dataTestid: undefined, ariaLabel: undefined },
+  { disabled: false, dataTestid: undefined, ariaLabel: undefined, columns: false },
 );
 
 const emit = defineEmits<{
@@ -103,6 +111,7 @@ function tabIndexFor(index: number): number {
 <template>
   <div
     class="radio-group"
+    :class="{ 'radio-group--columns': columns }"
     role="radiogroup"
     :aria-label="ariaLabel"
     :aria-disabled="disabled || undefined"
@@ -137,6 +146,13 @@ function tabIndexFor(index: number): number {
 .radio-group {
   display: flex;
   flex-direction: column;
+  gap: var(--space-2);
+}
+
+.radio-group--columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--radio-col-min, 280px), 1fr));
+  align-items: stretch;
   gap: var(--space-2);
 }
 
