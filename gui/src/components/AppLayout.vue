@@ -150,12 +150,18 @@ onUnmounted(() => {
 /* --- Sidebar --- */
 .sidebar {
   width: 220px;
-  background: #f8f9fa;
-  border-right: 1px solid #e0e0e0;
+  background: var(--color-surface);
+  border-right: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
   height: 100vh;
   height: 100dvh;
+  /*
+   * The sidebar is a bounded pinned panel; if its own content (nav + server
+   * time + user/logout) exceeds a short viewport it scrolls internally. The
+   * MAIN content relies on document scroll, not this box.
+   */
+  overflow-y: auto;
   position: fixed;
   top: 0;
   left: 0;
@@ -173,7 +179,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 0.5rem;
   padding: 1rem;
-  border-bottom: 1px solid #e0e0e0;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .sidebar-logo {
@@ -184,7 +190,7 @@ onUnmounted(() => {
 .sidebar-app-name {
   font-weight: 600;
   font-size: 0.95rem;
-  color: #1a1a1a;
+  color: var(--color-text);
 }
 
 /* --- Navigation --- */
@@ -199,26 +205,26 @@ onUnmounted(() => {
   display: block;
   padding: 0.6rem 1rem;
   text-decoration: none;
-  color: #1a1a1a;
+  color: var(--color-text);
   font-size: 0.9rem;
   border-left: 3px solid transparent;
   transition: background 0.1s ease;
 }
 
 .nav-item:hover {
-  background: #e9ecef;
+  background: var(--color-surface-alt);
 }
 
 .nav-item.active {
-  background: #e9ecef;
-  border-left-color: #333;
+  background: var(--color-surface-alt);
+  border-left-color: var(--color-primary);
   font-weight: 500;
 }
 
 /* --- User section --- */
 .sidebar-server-time {
   padding: 0.5rem 1rem;
-  border-top: 1px solid #e0e0e0;
+  border-top: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
@@ -235,24 +241,24 @@ onUnmounted(() => {
   font-size: 0.6rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #888;
+  color: var(--color-text-muted);
 }
 
 .time-row-value {
   font-size: 0.85rem;
   font-weight: 600;
-  color: #1a1a1a;
+  color: var(--color-text);
   font-variant-numeric: tabular-nums;
 }
 
 .time-row-tz {
   font-size: 0.6rem;
-  color: #888;
+  color: var(--color-text-muted);
 }
 
 .sidebar-user {
   padding: 1rem;
-  border-top: 1px solid #e0e0e0;
+  border-top: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -260,7 +266,7 @@ onUnmounted(() => {
 
 .sidebar-username {
   font-size: 0.85rem;
-  color: #555;
+  color: var(--color-text-muted);
 }
 
 .btn-logout {
@@ -277,6 +283,8 @@ onUnmounted(() => {
   z-index: 999;
 }
 
+/* rgba backdrop kept as a fixed overlay scrim (no clean token); see design §1 */
+
 /* --- Top bar (mobile) --- */
 .topbar {
   position: fixed;
@@ -284,8 +292,8 @@ onUnmounted(() => {
   left: 0;
   right: 0;
   height: 56px;
-  background: #fff;
-  border-bottom: 1px solid #e0e0e0;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
   display: flex;
   align-items: center;
   padding: 0 1rem;
@@ -300,21 +308,23 @@ onUnmounted(() => {
   cursor: pointer;
   padding: 0.25rem;
   line-height: 1;
-  color: #1a1a1a;
+  color: var(--color-text);
 }
 
 .topbar-title {
   font-weight: 600;
   font-size: 1rem;
-  color: #1a1a1a;
+  color: var(--color-text);
 }
 
 /* --- Content area --- */
+/*
+ * Single document/window scroller (design §7): the content area grows with its
+ * content so the document scrolls, NOT an inner overflow box. This keeps browser
+ * "capture full page" screenshots, in-page find, and anchor navigation working.
+ */
 .content-area {
   flex: 1;
-  overflow-y: auto;
-  height: 100vh;
-  height: 100dvh;
   padding-top: 56px;
   /* Avoid content hiding under the iOS home-indicator / notch. */
   padding-bottom: env(safe-area-inset-bottom);
@@ -323,8 +333,12 @@ onUnmounted(() => {
 
 /* --- Desktop (≥768px) --- */
 @media (min-width: 768px) {
+  /*
+   * Pin the sidebar (design §7): it stays fixed at full viewport height while
+   * the window scrolls. It is already `position: fixed` in the base rule; here
+   * we just slide it into view (transform: none).
+   */
   .sidebar {
-    position: static;
     transform: none;
   }
 
@@ -336,8 +350,12 @@ onUnmounted(() => {
     display: none;
   }
 
+  /*
+   * Clear the fixed sidebar with a left margin equal to its width; the content
+   * then flows in normal document flow with the window as the scroller.
+   */
   .content-area {
-    margin-left: 0;
+    margin-left: 220px;
     padding-top: 0;
   }
 }

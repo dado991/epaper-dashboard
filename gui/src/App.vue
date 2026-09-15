@@ -256,11 +256,11 @@ body {
     sans-serif;
   background: var(--color-bg);
   color: var(--color-text);
-  overflow: hidden;
 }
 
 #app-root {
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .loading {

@@ -487,57 +487,71 @@ defineExpose({ buildConfig });
       />
     </div>
 
-    <div class="form-group">
-      <AppSwitch
-        v-model="immichPhotosOnly"
-        label="Photos only"
-        data-testid="widget-cfg-immich-photos-only"
-      />
-      <p class="help-text" data-testid="widget-cfg-immich-photos-only-help">
-        Excludes screenshots and other non-camera images, keeping only genuine photos taken with a
-        camera.
-      </p>
+    <!--
+      Display setting group (design §7): layout / fit / object-position are
+      short controls that sit two-per-row on widescreen and stack below 768px.
+      Every value keeps its existing string-enum contract.
+    -->
+    <div class="form-grid">
+      <div class="form-group">
+        <label id="cfg-immich-layout-label">Layout</label>
+        <AppSegmented
+          v-model="immichLayout"
+          :options="layoutOptions"
+          aria-label="Layout"
+          data-testid="widget-cfg-immich-layout"
+        />
+      </div>
+
+      <div class="form-group">
+        <label id="cfg-immich-fit-label">Fit Mode</label>
+        <AppSegmented
+          v-model="immichFitMode"
+          :options="fitOptions"
+          aria-label="Fit Mode"
+          data-testid="widget-cfg-immich-fit"
+        />
+      </div>
+
+      <div class="form-group">
+        <label id="cfg-immich-position-label">Object Position</label>
+        <AppSelect
+          v-model="immichObjectPosition"
+          :options="objectPositionOptions"
+          data-testid="widget-cfg-immich-position"
+        />
+      </div>
     </div>
 
-    <div class="form-group">
-      <label id="cfg-immich-layout-label">Layout</label>
-      <AppSegmented
-        v-model="immichLayout"
-        :options="layoutOptions"
-        aria-label="Layout"
-        data-testid="widget-cfg-immich-layout"
-      />
-    </div>
+    <!--
+      Toggle group (design §7): the photos-only and capture-overlay switches
+      pair two-per-row on widescreen and stack below 768px. Their help text
+      stays with each switch. Booleans are emitted unchanged.
+    -->
+    <div class="form-grid">
+      <div class="form-group">
+        <AppSwitch
+          v-model="immichPhotosOnly"
+          label="Photos only"
+          data-testid="widget-cfg-immich-photos-only"
+        />
+        <p class="help-text" data-testid="widget-cfg-immich-photos-only-help">
+          Excludes screenshots and other non-camera images, keeping only genuine photos taken with a
+          camera.
+        </p>
+      </div>
 
-    <div class="form-group">
-      <label id="cfg-immich-fit-label">Fit Mode</label>
-      <AppSegmented
-        v-model="immichFitMode"
-        :options="fitOptions"
-        aria-label="Fit Mode"
-        data-testid="widget-cfg-immich-fit"
-      />
-    </div>
-
-    <div class="form-group">
-      <label id="cfg-immich-position-label">Object Position</label>
-      <AppSelect
-        v-model="immichObjectPosition"
-        :options="objectPositionOptions"
-        data-testid="widget-cfg-immich-position"
-      />
-    </div>
-
-    <div class="form-group">
-      <AppSwitch
-        v-model="immichShowOverlay"
-        :disabled="overlayDisabled"
-        label="Show capture overlay (date & location)"
-        data-testid="widget-cfg-immich-overlay"
-      />
-      <p class="help-text" data-testid="widget-cfg-immich-overlay-help">
-        The capture overlay applies only to the single-image layout.
-      </p>
+      <div class="form-group">
+        <AppSwitch
+          v-model="immichShowOverlay"
+          :disabled="overlayDisabled"
+          label="Show capture overlay (date & location)"
+          data-testid="widget-cfg-immich-overlay"
+        />
+        <p class="help-text" data-testid="widget-cfg-immich-overlay-help">
+          The capture overlay applies only to the single-image layout.
+        </p>
+      </div>
     </div>
 
     <!--

@@ -192,23 +192,30 @@ defineExpose({ buildConfig });
       </div>
     </div>
 
-    <div class="form-group">
-      <label id="cfg-object-fit-label">Object Fit</label>
-      <AppSegmented
-        v-model="objectFit"
-        :options="objectFitOptions"
-        aria-label="Object Fit"
-        data-testid="widget-cfg-object-fit"
-      />
-    </div>
+    <!--
+      Object fit + position are two short setting controls; pair them
+      two-per-row on widescreen (design §7), stacking below 768px. Values keep
+      their existing string-enum contract.
+    -->
+    <div class="form-grid">
+      <div class="form-group">
+        <label id="cfg-object-fit-label">Object Fit</label>
+        <AppSegmented
+          v-model="objectFit"
+          :options="objectFitOptions"
+          aria-label="Object Fit"
+          data-testid="widget-cfg-object-fit"
+        />
+      </div>
 
-    <div class="form-group">
-      <label id="cfg-object-position-label">Object Position</label>
-      <AppSelect
-        v-model="objectPosition"
-        :options="objectPositionOptions"
-        data-testid="widget-cfg-object-position"
-      />
+      <div class="form-group">
+        <label id="cfg-object-position-label">Object Position</label>
+        <AppSelect
+          v-model="objectPosition"
+          :options="objectPositionOptions"
+          data-testid="widget-cfg-object-position"
+        />
+      </div>
     </div>
   </div>
 </template>

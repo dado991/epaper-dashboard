@@ -38,33 +38,40 @@ defineExpose({ buildConfig });
 
 <template>
   <div class="weather-form">
-    <div class="form-group">
-      <label id="cfg-weather-provider-label">Provider</label>
-      <AppSelect
-        v-model="weatherProvider"
-        :options="providerOptions"
-        data-testid="widget-cfg-weather-provider"
-      />
-    </div>
+    <!--
+      Two-column setting group on widescreen (design §7): provider is a single
+      full-width control; the latitude/longitude pair sits two-per-row ≥768px
+      and stacks below. The value/enum contract of every control is unchanged.
+    -->
+    <div class="form-grid">
+      <div class="form-group form-grid__full">
+        <label id="cfg-weather-provider-label">Provider</label>
+        <AppSelect
+          v-model="weatherProvider"
+          :options="providerOptions"
+          data-testid="widget-cfg-weather-provider"
+        />
+      </div>
 
-    <div class="form-group">
-      <label for="cfg-weather-lat">Latitude</label>
-      <input
-        id="cfg-weather-lat"
-        v-model="weatherLat"
-        type="text"
-        data-testid="widget-cfg-weather-lat"
-      />
-    </div>
+      <div class="form-group">
+        <label for="cfg-weather-lat">Latitude</label>
+        <input
+          id="cfg-weather-lat"
+          v-model="weatherLat"
+          type="text"
+          data-testid="widget-cfg-weather-lat"
+        />
+      </div>
 
-    <div class="form-group">
-      <label for="cfg-weather-lon">Longitude</label>
-      <input
-        id="cfg-weather-lon"
-        v-model="weatherLon"
-        type="text"
-        data-testid="widget-cfg-weather-lon"
-      />
+      <div class="form-group">
+        <label for="cfg-weather-lon">Longitude</label>
+        <input
+          id="cfg-weather-lon"
+          v-model="weatherLon"
+          type="text"
+          data-testid="widget-cfg-weather-lon"
+        />
+      </div>
     </div>
 
     <div v-if="weatherProvider === 'openweathermap'" class="form-group">
