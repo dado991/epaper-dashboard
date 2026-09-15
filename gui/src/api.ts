@@ -283,6 +283,15 @@ export function previewWidgetData(id: number) {
   return request<{ data: unknown }>('POST', `/api/widgets/${id}/preview-data`);
 }
 
+/**
+ * Manually fetches and persists a widget's provider data now (for widgets with
+ * a fetch interval: calendar, weather, immich, etc.). Returns the updated
+ * widget with refreshed lastFetchedAt / lastFetchStatus / lastDataJson.
+ */
+export function refreshWidgetData(id: number) {
+  return request<Widget>('POST', `/api/widgets/${id}/refresh`);
+}
+
 export async function generateWidgetPreview(id: number, config: unknown): Promise<Blob> {
   const res = await fetch(`/api/widgets/${id}/generate-preview`, {
     method: 'POST',

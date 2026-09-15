@@ -14,6 +14,9 @@ export interface Strings {
   weatherFeelsLike: string;
   weatherHumidity: string;
   weatherWind: string;
+  weatherToday: string;
+  /** Short weekday names indexed by JS `Date.getDay()` (0 = Sunday). */
+  weatherWeekdaysShort: string[];
   countdownEventPassed: string;
   calendarAllDay: string;
   calendarNoEvents: string;
@@ -25,6 +28,8 @@ const STRINGS: Record<Language, Strings> = {
     weatherFeelsLike: 'Feels like',
     weatherHumidity: 'Humidity',
     weatherWind: 'Wind',
+    weatherToday: 'Today',
+    weatherWeekdaysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
     countdownEventPassed: 'Event passed',
     calendarAllDay: 'All day',
     calendarNoEvents: 'No upcoming events',
@@ -34,6 +39,8 @@ const STRINGS: Record<Language, Strings> = {
     weatherFeelsLike: 'Percepita',
     weatherHumidity: 'Umidità',
     weatherWind: 'Vento',
+    weatherToday: 'Oggi',
+    weatherWeekdaysShort: ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'],
     countdownEventPassed: 'Evento passato',
     calendarAllDay: 'Tutto il giorno',
     calendarNoEvents: 'Nessun evento in programma',

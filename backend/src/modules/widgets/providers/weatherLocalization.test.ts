@@ -52,6 +52,8 @@ function weatherDataArb(language: Language): fc.Arbitrary<WeatherData> {
       feelsLike: s.weatherFeelsLike,
       humidity: s.weatherHumidity,
       wind: s.weatherWind,
+      today: s.weatherToday,
+      weekdaysShort: s.weatherWeekdaysShort,
     }),
   });
 }
@@ -97,11 +99,23 @@ describe('Feature: widget-dashboard-localization, Property 7: Weather numeric re
 
         const dataA: WeatherData = {
           ...baseData,
-          labels: { feelsLike: sA.weatherFeelsLike, humidity: sA.weatherHumidity, wind: sA.weatherWind },
+          labels: {
+            feelsLike: sA.weatherFeelsLike,
+            humidity: sA.weatherHumidity,
+            wind: sA.weatherWind,
+            today: sA.weatherToday,
+            weekdaysShort: sA.weatherWeekdaysShort,
+          },
         };
         const dataB: WeatherData = {
           ...baseData,
-          labels: { feelsLike: sB.weatherFeelsLike, humidity: sB.weatherHumidity, wind: sB.weatherWind },
+          labels: {
+            feelsLike: sB.weatherFeelsLike,
+            humidity: sB.weatherHumidity,
+            wind: sB.weatherWind,
+            today: sB.weatherToday,
+            weekdaysShort: sB.weatherWeekdaysShort,
+          },
         };
 
         const htmlA = weatherProvider.render(dataA, renderConfig);

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   getWidget,
   generateWidgetPreview,
+  refreshWidgetData,
   cloneWidget,
   deleteWidget,
   ApiError,
@@ -29,6 +30,27 @@ const parsedConfig = ref<Record<string, unknown>>({});
 const loading = ref(true);
 const error = ref('');
 const previewing = ref(false);
+
+// Manual data-fetch state (calendar, weather, immich, etc.)
+const fetching = ref(false);
+const lastFetchedAt = ref<string | null>(null);
+const lastFetchStatus = ref<string | null>(null);
+
+/**
+ * Widgets with a fetch interval (refresh interval > 0) pull data from an
+ * external provider and can be refreshed on demand. Static widgets
+ * (interval 0, e.g. static_text / upload-mode static_image) have nothing to
+ * fetch, so the manual-fetch action is hidden for them.
+ */
+const canFetchData = computed(() => (widget.value?.refreshIntervalMinutes ?? 0) > 0);
+
+function formatFetchStatus(status: string | null): string {
+  if (status === 'ok') return 'OK';
+  if (status === 'error') return 'Error';
+  if (status === 'pending') return 'Pending';
+  if (status === 'fetching') return 'Fetching…';
+  return status ?? '—';
+}
 
 /** URL for the preview image: starts as the persisted preview, replaced by Generate Preview blob */
 const previewImageUrl = ref('');
@@ -62,6 +84,8 @@ async function loadWidget() {
   try {
     const w = await getWidget(widgetId.value);
     widget.value = { name: w.name, type: w.type, refreshIntervalMinutes: w.refreshIntervalMinutes };
+    lastFetchedAt.value = w.lastFetchedAt;
+    lastFetchStatus.value = w.lastFetchStatus;
     const cfg = typeof w.config === 'string' ? JSON.parse(w.config) : w.config;
     parsedConfig.value = cfg || {};
 
@@ -108,6 +132,33 @@ async function handleGeneratePreview() {
     error.value = 'Failed to generate preview';
   } finally {
     previewing.value = false;
+  }
+}
+
+async function handleFetchData() {
+  fetching.value = true;
+  error.value = '';
+  try {
+    const w = await refreshWidgetData(widgetId.value);
+    lastFetchedAt.value = w.lastFetchedAt;
+    lastFetchStatus.value = w.lastFetchStatus;
+    // Surface the new fetch outcome in the widget's event log.
+    reloadEvents();
+  } catch (err) {
+    lastFetchStatus.value = 'error';
+    let message = 'Failed to fetch widget data';
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      if (err.status < 500 && body?.error) {
+        message = body.error;
+      } else if (err.status === 502 && body?.error) {
+        message = body.error;
+      }
+    }
+    error.value = message;
+    reloadEvents();
+  } finally {
+    fetching.value = false;
   }
 }
 
@@ -198,6 +249,36 @@ async function handleDelete() {
 
       <div v-if="error" class="error-msg error-spaced">{{ error }}</div>
 
+      <div v-if="canFetchData" class="fetch-section" data-testid="widget-fetch-section">
+        <div class="fetch-header">
+          <div class="fetch-meta">
+            <span class="fetch-title">Data</span>
+            <span class="fetch-status">
+              Last fetched: {{ lastFetchedAt ? new Date(lastFetchedAt).toLocaleString() : 'never' }}
+              <span
+                v-if="lastFetchStatus"
+                class="fetch-badge"
+                :class="{
+                  'fetch-badge-ok': lastFetchStatus === 'ok',
+                  'fetch-badge-error': lastFetchStatus === 'error',
+                }"
+              >
+                {{ formatFetchStatus(lastFetchStatus) }}
+              </span>
+            </span>
+          </div>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="fetching"
+            data-testid="widget-fetch-btn"
+            @click="handleFetchData"
+          >
+            {{ fetching ? 'Fetching...' : 'Fetch data now' }}
+          </button>
+        </div>
+      </div>
+
       <div class="preview-section">
         <div class="preview-header">
           <span class="preview-title">Preview</span>
@@ -267,6 +348,57 @@ async function handleDelete() {
 
 .events-section {
   margin-top: var(--space-5);
+}
+
+.fetch-section {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.fetch-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.fetch-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.fetch-title {
+  font-weight: 600;
+}
+
+.fetch-status {
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
+}
+
+.fetch-badge {
+  display: inline-block;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-xs);
+  font-weight: 600;
+  background: var(--color-surface-alt);
+  color: var(--color-text);
+}
+
+.fetch-badge-ok {
+  background: var(--color-success-bg, #e6f4ea);
+  color: var(--color-success-text, #1e7e34);
+}
+
+.fetch-badge-error {
+  background: var(--color-danger-bg, #fdecea);
+  color: var(--color-danger-text, #b02a37);
 }
 
 /*

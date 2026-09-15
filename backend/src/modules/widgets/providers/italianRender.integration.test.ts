@@ -87,6 +87,8 @@ describe('Italian end-to-end render (weather, countdown, Google Calendar)', () =
       feelsLike: 'Percepita',
       humidity: 'Umidità',
       wind: 'Vento',
+      today: 'Oggi',
+      weekdaysShort: ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'],
     });
 
     // ── Countdown (past event) ────────────────────────────────────────────

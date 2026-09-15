@@ -331,6 +331,108 @@ describe('widget routes', () => {
     await app.close();
   });
 
+  it('POST /api/widgets/:id/refresh fetches and persists provider data', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+    const cookie = await authenticatedCookie(app);
+
+    // A countdown widget resolves without any external network call and has a
+    // non-zero refresh interval, so it is refreshable.
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/widgets',
+      headers: { cookie },
+      payload: {
+        name: 'Countdown Widget',
+        type: 'countdown',
+        config: { targetDate: '2099-12-31T23:59:59Z', label: 'Far Future' },
+        refreshIntervalMinutes: 60,
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const widget = createRes.json();
+    // Not yet fetched.
+    expect(widget.lastFetchedAt).toBeNull();
+
+    const refreshRes = await app.inject({
+      method: 'POST',
+      url: `/api/widgets/${widget.id}/refresh`,
+      headers: { cookie },
+    });
+    expect(refreshRes.statusCode).toBe(200);
+    const refreshed = refreshRes.json();
+    expect(refreshed.lastFetchStatus).toBe('ok');
+    expect(refreshed.lastFetchedAt).toBeTruthy();
+    // Data was persisted (countdown fetch returns the computed countdown).
+    expect(refreshed.lastDataJson.label).toBe('Far Future');
+    expect(refreshed.lastDataJson.isPast).toBe(false);
+
+    // The persisted data is visible via a subsequent GET.
+    const getRes = await app.inject({
+      method: 'GET',
+      url: `/api/widgets/${widget.id}`,
+      headers: { cookie },
+    });
+    expect(getRes.json().lastFetchStatus).toBe('ok');
+    expect(getRes.json().lastDataJson.label).toBe('Far Future');
+
+    await app.close();
+  });
+
+  it('refresh returns 404 for a non-existent widget', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+    const cookie = await authenticatedCookie(app);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/widgets/999/refresh',
+      headers: { cookie },
+    });
+    expect(res.statusCode).toBe(404);
+
+    await app.close();
+  });
+
+  it('refresh returns 409 for a static widget with no fetch interval', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+    const cookie = await authenticatedCookie(app);
+
+    // static_text is forced to a zero refresh interval — nothing to fetch.
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/widgets',
+      headers: { cookie },
+      payload: {
+        name: 'Static',
+        type: 'static_text',
+        config: { text: 'Hello' },
+      },
+    });
+    const widget = createRes.json();
+    expect(widget.refreshIntervalMinutes).toBe(0);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/widgets/${widget.id}/refresh`,
+      headers: { cookie },
+    });
+    expect(res.statusCode).toBe(409);
+
+    await app.close();
+  });
+
+  it('refresh requires authentication', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+
+    const res = await app.inject({ method: 'POST', url: '/api/widgets/1/refresh' });
+    expect(res.statusCode).toBe(401);
+
+    await app.close();
+  });
+
   it('widget routes require authentication', async () => {
     const { app, cleanup: c } = setupApp();
     cleanup = c;

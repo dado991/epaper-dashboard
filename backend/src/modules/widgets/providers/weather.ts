@@ -3,6 +3,12 @@ import { strings, type Language } from './i18n.js';
 
 // ─── Config & Data Types ───────────────────────────────────────────────────────
 
+/** How many days of forecast to show below the current conditions. */
+export type WeatherForecastRange = 'none' | 'today' | '3day' | '5day';
+
+/** How much per-item detail to render. */
+export type WeatherDetailDensity = 'compact' | 'normal' | 'detailed';
+
 export interface WeatherConfig {
   provider: 'openweathermap' | 'metno';
   lat: number;
@@ -11,6 +17,16 @@ export interface WeatherConfig {
   apiKey?: string;
   /** Descriptive User-Agent for api.met.no (required by their TOS). */
   userAgent?: string;
+  /**
+   * Number of forecast days to render. Defaults to '5day' so widgets saved
+   * before this option existed render exactly as they did before.
+   */
+  forecastRange?: WeatherForecastRange;
+  /**
+   * Detail density of the rendered widget. Defaults to 'normal', which matches
+   * the historical output (current conditions + feels-like/humidity/wind line).
+   */
+  detailDensity?: WeatherDetailDensity;
 }
 
 export interface WeatherForecastEntry {
@@ -34,7 +50,15 @@ export interface WeatherData {
   unitSystem: 'metric' | 'imperial';
   generatedAt: string;
   /** Localized labels baked at fetch time from `strings(ctx.language)`. */
-  labels: { feelsLike: string; humidity: string; wind: string };
+  labels: {
+    feelsLike: string;
+    humidity: string;
+    wind: string;
+    /** Label for the current day in the forecast strip (detailed density). */
+    today: string;
+    /** Short weekday names indexed by JS `Date.getDay()` (0 = Sunday). */
+    weekdaysShort: string[];
+  };
 }
 
 // ─── Sub-provider Interface ────────────────────────────────────────────────────
@@ -229,7 +253,13 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
       generatedAt: new Date().toISOString(),
       labels: (() => {
         const s = strings(ctx.language);
-        return { feelsLike: s.weatherFeelsLike, humidity: s.weatherHumidity, wind: s.weatherWind };
+        return {
+          feelsLike: s.weatherFeelsLike,
+          humidity: s.weatherHumidity,
+          wind: s.weatherWind,
+          today: s.weatherToday,
+          weekdaysShort: s.weatherWeekdaysShort,
+        };
       })(),
     };
   },
@@ -324,7 +354,13 @@ export const metNoSubProvider: WeatherSubProvider = {
       generatedAt: new Date().toISOString(),
       labels: (() => {
         const s = strings(ctx.language);
-        return { feelsLike: s.weatherFeelsLike, humidity: s.weatherHumidity, wind: s.weatherWind };
+        return {
+          feelsLike: s.weatherFeelsLike,
+          humidity: s.weatherHumidity,
+          wind: s.weatherWind,
+          today: s.weatherToday,
+          weekdaysShort: s.weatherWeekdaysShort,
+        };
       })(),
     };
   },
@@ -357,48 +393,117 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
     return sub.fetch(config, ctx);
   },
 
-  render(data: WeatherData, _config: WeatherConfig): HtmlFragment {
+  render(data: WeatherData, config: WeatherConfig): HtmlFragment {
     const unitLabel = data.unitSystem === 'imperial' ? '°F' : '°C';
     const windUnit = data.unitSystem === 'imperial' ? 'mph' : 'm/s';
 
-    // English fallback for stale cached data that predates the `labels` field.
+    // English fallback for stale cached data that predates the `labels` field
+    // (and, for `today`/`weekdaysShort`, data cached before those were added).
     const fallback = strings('en');
-    const labels = data.labels ?? {
-      feelsLike: fallback.weatherFeelsLike,
-      humidity: fallback.weatherHumidity,
-      wind: fallback.weatherWind,
+    const cached = data.labels;
+    const labels = {
+      feelsLike: cached?.feelsLike ?? fallback.weatherFeelsLike,
+      humidity: cached?.humidity ?? fallback.weatherHumidity,
+      wind: cached?.wind ?? fallback.weatherWind,
+      today: cached?.today ?? fallback.weatherToday,
+      weekdaysShort: cached?.weekdaysShort ?? fallback.weatherWeekdaysShort,
     };
 
-    const forecastHtml = data.forecast
-      .slice(0, 5)
-      .map(
-        (f) =>
+    // Defaults preserve the historical output for widgets saved before these
+    // options existed: full 5-day strip at 'normal' density.
+    const range: WeatherForecastRange = config?.forecastRange ?? '5day';
+    const density: WeatherDetailDensity = config?.detailDensity ?? 'normal';
+
+    const rangeToCount: Record<WeatherForecastRange, number> = {
+      none: 0,
+      today: 1,
+      '3day': 3,
+      '5day': 5,
+    };
+    const forecastDays = data.forecast.slice(0, rangeToCount[range]);
+
+    // Per-day forecast column. In 'detailed' density the date is shown as a
+    // localized weekday; otherwise as MM-DD (historical behavior).
+    const dayFontSize = density === 'compact' ? '16px' : '18px';
+    const forecastItemsHtml = forecastDays
+      .map((f) => {
+        const dayLabel = density === 'detailed' ? weekdayLabel(f.date, labels) : f.date.slice(5);
+        return (
           `<div style="text-align:center;min-width:60px">` +
-          `<div style="font-size:11px">${escapeHtml(f.date.slice(5))}</div>` +
-          `<span class="material-symbols-outlined" style="font-size:18px">${escapeHtml(f.icon)}</span>` +
+          `<div style="font-size:11px">${escapeHtml(dayLabel)}</div>` +
+          `<span class="material-symbols-outlined" style="font-size:${dayFontSize}">${escapeHtml(f.icon)}</span>` +
           `<div style="font-size:11px">${f.tempMin}/${f.tempMax}</div>` +
-          `</div>`,
-      )
+          `</div>`
+        );
+      })
       .join('');
+
+    const forecastHtml =
+      forecastDays.length > 0
+        ? `<div style="display:flex;gap:4px;overflow:hidden;border-top:1px solid #ccc;padding-top:6px">` +
+          forecastItemsHtml +
+          `</div>`
+        : '';
+
+    // Current-conditions header. 'compact' hides the textual description to
+    // save vertical space; 'detailed' keeps it and adds the condition label.
+    const tempFontSize = density === 'compact' ? '40px' : '32px';
+    const iconFontSize = density === 'compact' ? '56px' : '48px';
+    const descHtml =
+      density === 'compact'
+        ? ''
+        : `<div style="font-size:13px">${escapeHtml(data.description)}</div>`;
+
+    const headerHtml =
+      `<div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">` +
+      `<span class="material-symbols-outlined" style="font-size:${iconFontSize}">${escapeHtml(data.icon)}</span>` +
+      `<div>` +
+      `<div style="font-size:${tempFontSize};font-weight:bold">${data.temperature}${unitLabel}</div>` +
+      descHtml +
+      `</div>` +
+      `</div>`;
+
+    // Metrics line (feels-like / humidity / wind). Hidden in 'compact'; shown
+    // inline in 'normal'; shown as a spaced, slightly larger row in 'detailed'.
+    let metricsHtml = '';
+    if (density !== 'compact') {
+      const metricsFontSize = density === 'detailed' ? '13px' : '12px';
+      const metricsGap = density === 'detailed' ? '10px' : '6px';
+      metricsHtml =
+        `<div style="display:flex;flex-wrap:wrap;gap:${metricsGap};font-size:${metricsFontSize};margin-bottom:8px">` +
+        `<span>${escapeHtml(labels.feelsLike)} ${data.feelsLike}${unitLabel}</span>` +
+        `<span>·</span>` +
+        `<span>${escapeHtml(labels.humidity)} ${data.humidity}%</span>` +
+        `<span>·</span>` +
+        `<span>${escapeHtml(labels.wind)} ${data.windSpeed} ${windUnit}</span>` +
+        `</div>`;
+    }
 
     return (
       `<div style="display:flex;flex-direction:column;height:100%;padding:8px;font-family:sans-serif">` +
-      `<div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">` +
-      `<span class="material-symbols-outlined" style="font-size:48px">${escapeHtml(data.icon)}</span>` +
-      `<div>` +
-      `<div style="font-size:32px;font-weight:bold">${data.temperature}${unitLabel}</div>` +
-      `<div style="font-size:13px">${escapeHtml(data.description)}</div>` +
-      `</div>` +
-      `</div>` +
-      `<div style="font-size:12px;margin-bottom:8px">` +
-      `${escapeHtml(labels.feelsLike)} ${data.feelsLike}${unitLabel} · ` +
-      `${escapeHtml(labels.humidity)} ${data.humidity}% · ` +
-      `${escapeHtml(labels.wind)} ${data.windSpeed} ${windUnit}` +
-      `</div>` +
-      `<div style="display:flex;gap:4px;overflow:hidden;border-top:1px solid #ccc;padding-top:6px">` +
+      headerHtml +
+      metricsHtml +
       forecastHtml +
-      `</div>` +
       `</div>`
     );
   },
 };
+
+/**
+ * Localized short weekday label for an ISO date (YYYY-MM-DD). Returns the
+ * "today" label when the date matches the current day; falls back to the raw
+ * MM-DD slice if the date can't be parsed.
+ */
+function weekdayLabel(isoDate: string, labels: WeatherData['labels']): string {
+  const parsed = new Date(`${isoDate}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return isoDate.slice(5);
+  const now = new Date();
+  if (
+    parsed.getFullYear() === now.getFullYear() &&
+    parsed.getMonth() === now.getMonth() &&
+    parsed.getDate() === now.getDate()
+  ) {
+    return labels.today;
+  }
+  return labels.weekdaysShort[parsed.getDay()] ?? isoDate.slice(5);
+}

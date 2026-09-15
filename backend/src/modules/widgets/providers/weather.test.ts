@@ -383,7 +383,13 @@ describe('weatherProvider', () => {
       ],
       unitSystem: 'metric' as const,
       generatedAt: '2025-07-15T12:00:00Z',
-      labels: { feelsLike: 'Feels like', humidity: 'Humidity', wind: 'Wind' },
+      labels: {
+        feelsLike: 'Feels like',
+        humidity: 'Humidity',
+        wind: 'Wind',
+        today: 'Today',
+        weekdaysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+      },
     };
 
     const html = weatherProvider.render(data, { provider: 'openweathermap', lat: 0, lon: 0, apiKey: 'k' });

@@ -8,9 +8,11 @@ import {
   getWidget,
   listWidgets,
   previewWidgetData,
+  refreshWidgetData,
   updateWidget,
   WidgetInUseError,
   WidgetNotFoundError,
+  WidgetNotRefreshableError,
   WidgetTypeNotFoundError,
   type WidgetPreviewRendererOptions,
 } from './service.js';
@@ -473,6 +475,36 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
         return reply.code(400).send({ error: error.message });
       }
       throw error;
+    }
+  });
+
+  // POST /api/widgets/:id/refresh — manually fetch and persist the widget's
+  // provider data now (for widgets with a fetch interval: calendar, weather,
+  // immich, etc.). Returns the updated widget.
+  app.post<{ Params: IdParams }>('/api/widgets/:id/refresh', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return reply.code(400).send({ error: 'Invalid widget ID' });
+    }
+
+    try {
+      const ctx = await getProviderContext(db);
+      const widget = await refreshWidgetData(db, id, ctx);
+      return widget;
+    } catch (error) {
+      if (error instanceof WidgetNotFoundError) {
+        return reply.code(404).send({ error: error.message });
+      }
+      if (error instanceof WidgetTypeNotFoundError) {
+        return reply.code(400).send({ error: error.message });
+      }
+      if (error instanceof WidgetNotRefreshableError) {
+        return reply.code(409).send({ error: error.message });
+      }
+      // Provider fetch failed (e.g. upstream calendar/weather/immich error).
+      // The data has been left intact and lastFetchStatus set to 'error';
+      // surface a 502 so the GUI can show a fetch failure.
+      return reply.code(502).send({ error: `Fetch failed: ${String(error).slice(0, 200)}` });
     }
   });
 

@@ -375,6 +375,18 @@ export class WidgetNotFoundError extends Error {
   }
 }
 
+/**
+ * Thrown when a manual data refresh is requested for a widget that has no
+ * fetch interval (refresh interval 0 — e.g. static_text or upload-mode
+ * static_image). Such widgets carry no external data to fetch.
+ */
+export class WidgetNotRefreshableError extends Error {
+  constructor(id: number, type: string) {
+    super(`Widget ${id} [${type}] has no fetch interval and cannot be refreshed`);
+    this.name = 'WidgetNotRefreshableError';
+  }
+}
+
 export class WidgetInUseError extends Error {
   /** IDs of dashboards that still reference this widget. */
   readonly dashboardIds: number[];
@@ -720,6 +732,90 @@ export async function previewWidgetData(db: DbClient, id: number, ctx: ProviderC
   const config = JSON.parse(widget.config);
   const data = await provider.fetch(config, ctx);
   return data;
+}
+
+/**
+ * Manually refreshes a widget's data on demand: runs the provider `fetch` and
+ * **persists** the result (unlike {@link previewWidgetData}, which only returns
+ * it). This mirrors the scheduler-driven refresh in
+ * `DashboardRenderer.fetchWidgetData` so a subsequent render reuses the freshly
+ * cached data instead of re-fetching.
+ *
+ * On success: updates `lastDataJson`, `lastFetchedAt`, `lastFetchStatus = 'ok'`.
+ * On failure: preserves `lastDataJson`, updates `lastFetchedAt`, sets
+ *             `lastFetchStatus = 'error'`, and rethrows so the caller can
+ *             surface the failure.
+ *
+ * Static widgets (refresh interval 0, e.g. static_text or upload-mode
+ * static_image) have no external data to fetch and are rejected with
+ * {@link WidgetNotRefreshableError}.
+ *
+ * Returns the updated widget in the standard API shape.
+ */
+export async function refreshWidgetData(db: DbClient, id: number, ctx: ProviderContext) {
+  const widget = await db.query.widgets.findFirst({
+    where: eq(schema.widgets.id, id),
+  });
+  if (!widget) {
+    throw new WidgetNotFoundError(id);
+  }
+
+  const provider = getProvider(widget.type);
+  if (!provider) {
+    throw new WidgetTypeNotFoundError(widget.type);
+  }
+
+  // Static widgets have no fetch interval and nothing external to fetch.
+  if (widget.refreshIntervalSeconds === 0) {
+    throw new WidgetNotRefreshableError(id, widget.type);
+  }
+
+  let config: unknown;
+  try {
+    config = JSON.parse(widget.config);
+  } catch {
+    config = {};
+  }
+
+  const now = new Date().toISOString();
+
+  try {
+    const data = await provider.fetch(config, ctx);
+
+    await db
+      .update(schema.widgets)
+      .set({
+        lastDataJson: JSON.stringify(data),
+        lastFetchedAt: now,
+        lastFetchStatus: 'ok',
+      })
+      .where(eq(schema.widgets.id, id));
+
+    recordEvent(db, {
+      type: 'widget-fetch-success',
+      description: `Widget fetch ok (manual): id ${widget.id} (${widget.name}) [${widget.type}]`,
+      widgetId: widget.id,
+    });
+  } catch (err) {
+    // Preserve last-good data; only update timestamp + error status.
+    await db
+      .update(schema.widgets)
+      .set({
+        lastFetchedAt: now,
+        lastFetchStatus: 'error',
+      })
+      .where(eq(schema.widgets.id, id));
+
+    recordEvent(db, {
+      type: 'widget-fetch-error',
+      description: `Widget fetch failed (manual): id ${widget.id} (${widget.name}) [${widget.type}] — ${String(err).slice(0, 200)}`,
+      widgetId: widget.id,
+    });
+
+    throw err;
+  }
+
+  return getWidget(db, id);
 }
 
 /**
