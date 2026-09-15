@@ -75,6 +75,25 @@ export function updateCredentials(patch: { username?: string; password?: string 
   return request<{ username: string }>('PATCH', '/api/credentials', patch);
 }
 
+// --- Geocoding ---
+export interface GeocodeResult {
+  displayName: string;
+  lat: number;
+  lon: number;
+}
+
+/**
+ * Searches a free-text city/place name and returns candidate coordinates.
+ * Backed by OpenStreetMap Nominatim (server-side); used by the weather widget
+ * form to fill lat/lon from a city name.
+ */
+export function geocodeCity(query: string) {
+  return request<{ results: GeocodeResult[] }>(
+    'GET',
+    `/api/geocode?q=${encodeURIComponent(query)}`,
+  );
+}
+
 // --- Auth ---
 export function postLogin(data: { username: string; password: string }) {
   return request<{ username: string }>('POST', '/api/login', data);
