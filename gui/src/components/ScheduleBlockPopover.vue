@@ -235,9 +235,10 @@ watch(startTime, (newStart) => {
 .popover {
   position: fixed;
   z-index: 100;
-  background: #fff;
-  border: 1px solid #d0d0d0;
-  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
   width: 300px;
   max-width: calc(100vw - 2rem);
@@ -247,67 +248,75 @@ watch(startTime, (newStart) => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0.75rem 1rem 0.5rem;
-  border-bottom: 1px solid #f0f0f0;
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .popover-header h3 {
-  font-size: 0.95rem;
+  font-size: var(--font-md);
   margin: 0;
 }
 
 .popover-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
   background: none;
   border: none;
-  font-size: 1.3rem;
+  font-size: var(--font-lg);
   cursor: pointer;
-  color: #999;
-  padding: 0 0.25rem;
+  color: var(--color-text-muted);
+  padding: 0 var(--space-1);
   line-height: 1;
 }
 
 .popover-close:hover {
-  color: #333;
+  color: var(--color-text);
 }
 
 .popover-body {
-  padding: 0.75rem 1rem;
+  padding: var(--space-3) var(--space-4);
 }
 
 .popover-field {
-  margin-bottom: 0.6rem;
+  margin-bottom: var(--space-3);
 }
 
 .popover-field label {
   display: block;
-  font-size: 0.8rem;
+  font-size: var(--font-sm);
   font-weight: 500;
-  margin-bottom: 0.2rem;
-  color: #555;
+  margin-bottom: var(--space-1);
+  color: var(--color-text-muted);
 }
 
 .popover-field select {
   width: 100%;
-  padding: 0.4rem 0.5rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  font-size: 0.9rem;
+  min-height: var(--touch-min);
+  padding: var(--space-2) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-sm);
+  color: var(--color-text);
+  background: var(--color-surface);
 }
 
 .popover-error {
-  color: #c0392b;
-  font-size: 0.8rem;
-  margin-top: 0.25rem;
-  padding: 0.4rem 0.5rem;
-  background: #fdf0ef;
-  border-radius: 4px;
+  color: var(--color-danger);
+  font-size: var(--font-sm);
+  margin-top: var(--space-1);
+  padding: var(--space-2);
+  background: var(--color-badge-error-bg);
+  border-radius: var(--radius-sm);
 }
 
 .popover-actions {
   display: flex;
-  gap: 0.5rem;
-  padding: 0.5rem 1rem 0.75rem;
-  border-top: 1px solid #f0f0f0;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4) var(--space-3);
+  border-top: 1px solid var(--color-border);
 }
 
 .popover-delete {

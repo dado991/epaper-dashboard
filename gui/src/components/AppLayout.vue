@@ -202,11 +202,13 @@ onUnmounted(() => {
 }
 
 .nav-item {
-  display: block;
-  padding: 0.6rem 1rem;
+  display: flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  padding: var(--space-2) var(--space-4);
   text-decoration: none;
   color: var(--color-text);
-  font-size: 0.9rem;
+  font-size: var(--font-sm);
   border-left: 3px solid transparent;
   transition: background 0.1s ease;
 }
@@ -302,11 +304,16 @@ onUnmounted(() => {
 }
 
 .hamburger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
   background: none;
   border: none;
-  font-size: 1.5rem;
+  font-size: var(--font-xl);
   cursor: pointer;
-  padding: 0.25rem;
+  padding: var(--space-1);
   line-height: 1;
   color: var(--color-text);
 }

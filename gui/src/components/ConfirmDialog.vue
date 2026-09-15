@@ -62,13 +62,14 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown));
   align-items: center;
   justify-content: center;
   background: rgba(0, 0, 0, 0.4);
-  padding: 1rem;
+  padding: var(--space-4);
 }
 
 .confirm-card {
-  background: #fff;
-  border-radius: 10px;
-  padding: 1.5rem;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
   width: 400px;
   max-width: 90vw;
   min-width: 280px;
@@ -76,27 +77,27 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown));
 }
 
 .confirm-title {
-  font-size: 1.1rem;
-  margin-bottom: 0.5rem;
+  font-size: var(--font-lg);
+  margin-bottom: var(--space-2);
 }
 
 .confirm-message {
-  font-size: 0.95rem;
-  color: #444;
-  margin-bottom: 1.25rem;
+  font-size: var(--font-md);
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-5);
   line-height: 1.5;
 }
 
 .confirm-actions {
   display: flex;
-  gap: 0.75rem;
+  gap: var(--space-3);
   justify-content: flex-end;
 }
 
 .confirm-actions .btn {
   min-width: 80px;
-  padding: 0.6rem 1.2rem;
-  font-size: 0.95rem;
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--font-md);
 }
 
 /* Transition */

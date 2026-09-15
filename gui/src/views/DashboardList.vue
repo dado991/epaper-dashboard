@@ -66,7 +66,7 @@ onMounted(fetchDashboards);
 
 <template>
   <div class="container">
-    <div style="display: flex; justify-content: space-between; align-items: center">
+    <div class="list-header">
       <h1>Dashboards</h1>
       <div class="actions">
         <button
@@ -140,17 +140,31 @@ onMounted(fetchDashboards);
       </div>
     </div>
 
-    <p v-else style="color: #666; margin-top: 1rem">
-      No dashboards yet. Create one to get started.
-    </p>
+    <p v-else class="empty-state">No dashboards yet. Create one to get started.</p>
   </div>
 </template>
 
 <style scoped>
+.list-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.empty-state {
+  color: var(--color-text-muted);
+  margin-top: var(--space-4);
+}
+
+/*
+ * The dashboard preview thumbnail is a fixed monochrome/isolated surface
+ * (design §3): its background stays a fixed neutral and does not consume theme
+ * color tokens. The dividing border resolves to a token.
+ */
 .card-preview {
-  border-bottom: 1px solid #f0f0f0;
-  margin: -1rem -1rem 0.75rem -1rem;
-  border-radius: 8px 8px 0 0;
+  border-bottom: 1px solid var(--color-border);
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) var(--space-3);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   overflow: hidden;
   background: #f5f5f5;
   min-height: 80px;
