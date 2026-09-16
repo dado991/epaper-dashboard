@@ -169,12 +169,12 @@ The reTerminal E1001 uses an ESP32-S3 with a 7.5" e-paper display driven over SP
 
 | File | Display driver | Color | ESPHome | Use it when |
 |------|----------------|-------|---------|-------------|
-| **`e1001_dashboard_stable.yaml`** | mainline `waveshare_epaper` (`7.50inv2`) | 1-bit B/W | any recent | **Default. Start here.** Reliable, no external components, needs nothing beyond stock ESPHome. This is the daily-driver firmware. |
-| **`e1001_dashboard_epaper_spi.yaml`** | new `epaper_spi` platform, built-in `seeed-reterminal-e1001` model | 1-bit B/W | **≥ 2026.9.0** | You're on ESPHome 2026.9.0+ and want the officially-supported E1001 driver on the newer non-blocking, queue-based state machine — a better fit for a deep-sleep device. Use the stable file on older ESPHome. |
+| **`e1001_dashboard_stable.yaml`** | `epaper_spi` platform, built-in `seeed-reterminal-e1001` model | 1-bit B/W | **≥ 2026.9.0** | **Default. Start here.** The officially-supported E1001 driver on the newer non-blocking, queue-based state machine — a better fit for a deep-sleep device. This is the daily-driver firmware. Needs nothing beyond stock ESPHome 2026.9.0+. |
+| **`e1001_dashboard_old.yaml`** | mainline `waveshare_epaper` (`7.50inv2`) | 1-bit B/W | any recent | **Deprecated.** The previous stable build on the older blocking `waveshare_epaper` driver. Use only if you cannot update ESPHome to 2026.9.0 yet. Feature-identical to the new stable at runtime. |
 | **`e1001_dashboard_dev.yaml`** | `waveshare_epaper` from PR #15682 (`7.50inv2p4gray`) | **4-level grayscale (experimental)** | any recent | You specifically want to test 4-level grayscale. **Not for daily use** — known to hang in `wait_until_idle_()` on post-Sept-2023 "p"-revision panels, requiring a physical power-cycle. Keep the stable file ready to reflash. |
 | **`e1001_example.yaml`** | `waveshare_epaper` | 1-bit B/W | any recent | Not a dashboard client. A full hardware reference that exercises every onboard peripheral (display, 3 buttons, buzzer, LED, battery ADC, SHT4x, RTC, PDM mic, microSD, deep sleep). Handy for bring-up and pin verification. |
 
-All three dashboard files (`stable`, `epaper_spi`, `dev`) behave identically at runtime: on each wake they power the rails, read the onboard sensors, download the current dashboard image from the backend, draw it full-screen with a small status bar (battery %, temperature, humidity, last refresh), then enter a night-aware deep sleep. They differ only in the display driver and color depth noted above.
+All three dashboard files (`stable`, `old`, `dev`) behave identically at runtime: on each wake they power the rails, read the onboard sensors, download the current dashboard image from the backend, draw it full-screen with a small status bar (battery %, temperature, humidity, last refresh), then enter a night-aware deep sleep. They differ only in the display driver and color depth noted above.
 
 ### Flashing
 

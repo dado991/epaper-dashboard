@@ -1,26 +1,32 @@
 # =============================================================================
-# reTerminal E1001 — Home Dashboard client (epaper_spi, ESPHome >= 2026.9.0)
+# reTerminal E1001 — Home Dashboard client (OLD / DEPRECATED, 1-bit B/W)
 # =============================================================================
 #
-# This variant uses the NEW epaper_spi display platform with the built-in
-# "seeed-reterminal-e1001" model (added in ESPHome 2026.9.0, PR #17568). It is
-# the officially-supported E1001 driver and runs on the newer NON-BLOCKING,
-# queue-based ePaper state machine — a better fit for a deep-sleep device than
-# the older blocking waveshare_epaper driver.
+#   *** DEPRECATED — kept only for ESPHome older than 2026.9.0 ***
 #
-#   REQUIRES ESPHome 2026.9.0 or newer. On 2026.8.x and earlier the
-#   "seeed-reterminal-e1001" model does not exist and this config will fail
-#   with "Unknown value 'SEEED-RETERMINAL-E1001'". Use e1001_dashboard_stable.yaml
-#   (waveshare_epaper) until you have updated.
+# This is the OLD stable firmware: it uses the mainline ESPHome waveshare_epaper
+# driver in 1-bit black/white mode (model 7.50inv2), on the older BLOCKING
+# ePaper driver. It is reliable and needs no external components, but it has
+# been superseded.
 #
-# Still 1-bit black/white (three refresh modes: full / fast-full / partial).
-# For experimental 4-level gray see e1001_dashboard_dev.yaml (PR #15682).
+# PREFER e1001_dashboard_stable.yaml (the epaper_spi / seeed-reterminal-e1001
+# build) whenever you are on ESPHome 2026.9.0 or newer — it is the officially
+# supported E1001 driver on the newer non-blocking, queue-based state machine.
+# Use THIS file only if you cannot update ESPHome to 2026.9.0 yet.
 #
-# Behaviour on each wake (identical to the stable build):
+# Feature-for-feature identical at runtime to the current stable build; it
+# differs only in the display driver (waveshare_epaper vs epaper_spi) and its
+# device identity (see substitutions below), so it can coexist with the new
+# stable build in the ESPHome dashboard / Home Assistant without colliding.
+#
+# For experimental 4-level grayscale, see e1001_dashboard_dev.yaml (which pulls
+# ESPHome PR #15682 and drives the panel as 4-gray).
+#
+# Behaviour on each wake:
 #   1. Powers up its rails and reads the onboard sensors.
 #   2. Downloads the current dashboard image (PNG) from the backend.
 #   3. Draws the image full-screen, then overlays a small status bar in the
-#      bottom-left corner (battery %, temperature, humidity, last refresh).
+#      top-right corner (battery %, temperature, humidity, last refresh).
 #   4. Computes a night-aware sleep duration and enters deep sleep.
 #
 # Wake schedule:
@@ -44,8 +50,8 @@
 # =============================================================================
 
 substitutions:
-  device_name: reterminal-e1001-dash-spi
-  friendly_name: "reTerminal_E1001_Dashboard_SPI"
+  device_name: reterminal-e1001-dash-old
+  friendly_name: "reTerminal_E1001_Dashboard_OLD"
 
   # --- Wake schedule (24h clock, local time from RTC) ---
   wake_start_hour: "7"    # 07:00 — first daytime wake
@@ -74,8 +80,6 @@ substitutions:
 esphome:
   name: ${device_name}
   friendly_name: ${friendly_name}
-  # Enforce the minimum ESPHome version that ships the E1001 epaper_spi model.
-  min_version: 2026.9.0
   on_boot:
     priority: 600
     then:
@@ -123,7 +127,7 @@ esphome:
       # delay the display refresh whenever HA is slow to connect. The RTC only
       # needs to be set once (it is CR1220-backed and survives deep sleep), so
       # the one-time recovery for an invalid RTC happens later, just before
-      # sleep (see enter_scheduled_sleep), giving HA a bounded window to sync.
+      # sleep (see wait_for_rtc_if_invalid), giving HA a bounded window to sync.
       # Kick off the dashboard image download. The rest of the flow (draw +
       # sleep) is driven by online_image's on_download_finished / on_error.
       - logger.log: "Requesting dashboard image..."
@@ -220,8 +224,7 @@ font:
 # Buses
 # =============================================================================
 
-# SPI — ePaper display. The seeed-reterminal-e1001 model predefines the
-# display's CS/DC/RST/BUSY pins, but the SPI bus pins are still declared here.
+# SPI — ePaper display (SD card left out of the dashboard config).
 spi:
   id: epaper_spi_bus
   clk_pin: GPIO7
@@ -263,8 +266,8 @@ image:
     # the default update:true triggers the download immediately.
     url: "http://127.0.0.1/placeholder"
     format: PNG
-    # 1-bit output on this driver: BINARY keeps the buffer small and matches
-    # the 1-bit B/W panel. (The dev/gray build uses GRAYSCALE instead.)
+    # 1-bit output on this stable driver: BINARY keeps the buffer small and
+    # matches the 1-bit B/W panel. (The dev/gray build uses GRAYSCALE instead.)
     type: BINARY
     resize: 800x480
     update_interval: never # we drive downloads manually on each wake
@@ -503,25 +506,32 @@ wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   ap:
-    ssid: "reTerminal-E1001-spi"
+    ssid: "reTerminal-E1001-old"
     password: "ChangeMe123"
 
 captive_portal:
 
 # =============================================================================
-# ePaper display (7.5" B/W, 800x480) — epaper_spi built-in E1001 model
+# ePaper display (7.5" B/W, 800x480) — STABLE 1-bit model
 # =============================================================================
-# The seeed-reterminal-e1001 model predefines dimensions and the CS/DC/RST/BUSY
-# pins (including the inverted busy pin). Only spi_id and rendering are set here.
 display:
-  - platform: epaper_spi
+  - platform: waveshare_epaper
     id: epaper_display
-    model: seeed-reterminal-e1001
-    spi_id: epaper_spi_bus
+    model: 7.50inv2          # stable 1-bit black/white
+    cs_pin: GPIO10
+    dc_pin: GPIO11
+    reset_pin:
+      number: GPIO12
+      inverted: false
+    busy_pin:
+      number: GPIO13
+      inverted: true
+    reset_duration: 200ms
     update_interval: never   # refreshed explicitly after each download
     lambda: |-
       // ---- Full-screen dashboard image ----
-      // Drawn 1:1. On this 1-bit driver, gray pixels threshold to B/W.
+      // The image is drawn 1:1. On this 1-bit driver, gray pixels are
+      // thresholded to black/white automatically.
       //
       // Color polarity: online_image BINARY draws set bits with color_on and
       // unset bits with color_off. On this panel the default mapping comes out
@@ -651,8 +661,8 @@ script:
       # HA has already had that whole window to (re)connect in parallel; the
       # wait here is usually near-zero. Once ha_time reports valid, on_time_sync
       # has written the RTC, so we re-read it for the schedule calculation.
-      # If HA never syncs, we fall through and the lambda below uses the plain
-      # interval fallback — no worse than before.
+      # If HA never syncs, we fall through and enter_scheduled_sleep's lambda
+      # uses the plain interval fallback — no worse than before.
       - if:
           condition:
             lambda: 'return !id(rtc_time).now().is_valid();'
