@@ -91,6 +91,7 @@ const showSunTimes = ref<boolean>(Boolean(props.initialConfig.showSunTimes));
 const showPressure = ref<boolean>(Boolean(props.initialConfig.showPressure));
 const showWindCompass = ref<boolean>(Boolean(props.initialConfig.showWindCompass));
 const showTempGraph = ref<boolean>(Boolean(props.initialConfig.showTempGraph));
+const showAirQuality = ref<boolean>(Boolean(props.initialConfig.showAirQuality));
 
 const isMetno = computed(() => weatherProvider.value === 'metno');
 
@@ -143,6 +144,7 @@ const enabledSectionsHint = computed(() => {
     showPressure.value && 'Pressure',
     showWindCompass.value && 'Compass',
     showTempGraph.value && 'Graph',
+    showAirQuality.value && 'Air quality',
   ].filter(Boolean) as string[];
   const layoutLabel = layoutStyle.value === 'detailed-panel' ? 'Detailed panel' : 'Standard';
   return on.length > 0 ? `${layoutLabel} · ${on.join(', ')}` : layoutLabel;
@@ -161,6 +163,7 @@ function buildConfig(): Record<string, unknown> {
     showPressure: showPressure.value,
     showWindCompass: showWindCompass.value,
     showTempGraph: showTempGraph.value,
+    showAirQuality: showAirQuality.value,
   };
   const name = locationName.value.trim();
   if (name) {
@@ -341,6 +344,11 @@ defineExpose({ buildConfig });
             v-model="showTempGraph"
             label="Temperature trend graph"
             data-testid="widget-cfg-weather-show-graph"
+          />
+          <AppSwitch
+            v-model="showAirQuality"
+            label="Air quality"
+            data-testid="widget-cfg-weather-show-airquality"
           />
         </div>
       </div>

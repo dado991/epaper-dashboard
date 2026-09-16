@@ -34,6 +34,18 @@ export const WIDGET_TYPE_REGISTRY: Record<string, WidgetTypeEntry> = {
     label: 'Weather',
     component: defineAsyncComponent(() => import('./WeatherForm.vue')),
   },
+  home_assistant: {
+    label: 'Home Assistant',
+    component: defineAsyncComponent(() => import('./HomeAssistantForm.vue')),
+  },
+  world_clocks: {
+    label: 'World Clocks',
+    component: defineAsyncComponent(() => import('./WorldClocksForm.vue')),
+  },
+  finance: {
+    label: 'Finance',
+    component: defineAsyncComponent(() => import('./FinanceForm.vue')),
+  },
 };
 
 export const WIDGET_TYPES = Object.entries(WIDGET_TYPE_REGISTRY).map(([value, { label }]) => ({

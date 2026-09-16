@@ -80,6 +80,13 @@ export interface WeatherConfig {
    * Default off.
    */
   showTempGraph?: boolean;
+  /**
+   * Show an air-quality badge (index + localized category). Only the
+   * OpenWeatherMap sub-provider supplies this (via the Air Pollution API,
+   * reusing the widget's existing key); MET Norway never populates it, so the
+   * section auto-hides for MET. Default off.
+   */
+  showAirQuality?: boolean;
 }
 
 export interface WeatherForecastEntry {
@@ -132,6 +139,14 @@ export interface WeatherData {
   pressure?: number;
   /** Unit of {@link pressure}. 'hPa' for both providers in Phase A. */
   pressureUnit?: string;
+  /**
+   * Air-quality reading, when available. Only OpenWeatherMap populates this
+   * (and only when `showAirQuality` is enabled); MET Norway never does. `aqi`
+   * is the OWM index (1–5) and `category` is the localized category label
+   * baked at fetch time from `strings(ctx.language)`. Optional so stale cached
+   * data predating this field renders unchanged.
+   */
+  airQuality?: { aqi: number; category: string };
   /** Localized labels baked at fetch time from `strings(ctx.language)`. */
   labels: {
     feelsLike: string;
@@ -149,6 +164,8 @@ export interface WeatherData {
     pressure: string;
     /** 8-point compass abbreviations, N..NW clockwise (index 0 = N). */
     compass: string[];
+    /** "Air quality" label. */
+    airQuality: string;
   };
 }
 
@@ -344,6 +361,31 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
       });
     }
 
+    // ── Optional air quality ────────────────────────────────────────────────
+    // Only when explicitly enabled. Wrapped so any failure (non-2xx, network
+    // error, missing/invalid aqi) leaves `airQuality` undefined and the core
+    // weather data intact — this call must never fail the whole widget (Req 6.5).
+    let airQuality: { aqi: number; category: string } | undefined;
+    if (config.showAirQuality) {
+      try {
+        const airUrl = `${baseUrl}/air_pollution?lat=${config.lat}&lon=${config.lon}&appid=${config.apiKey}`;
+        const airRes = await fetch(airUrl);
+        if (airRes.ok) {
+          const airData = (await airRes.json()) as any;
+          const aqi = airData?.list?.[0]?.main?.aqi;
+          if (typeof aqi === 'number' && Number.isInteger(aqi) && aqi >= 1 && aqi <= 5) {
+            const categories = strings(ctx.language).weatherAqiCategories;
+            const category = categories[aqi - 1] ?? '';
+            airQuality = { aqi, category };
+          }
+        }
+      } catch {
+        // Swallow: air quality is a best-effort enhancement and must never
+        // fail the core weather fetch.
+        airQuality = undefined;
+      }
+    }
+
     return {
       temperature: Math.round(current.main?.temp ?? 0),
       feelsLike: Math.round(current.main?.feels_like ?? 0),
@@ -372,6 +414,7 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
       ...(typeof current.main?.pressure === 'number'
         ? { pressure: Math.round(current.main.pressure), pressureUnit: 'hPa' }
         : {}),
+      ...(airQuality ? { airQuality } : {}),
       labels: (() => {
         const s = strings(ctx.language);
         return {
@@ -384,6 +427,7 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
           sunset: s.weatherSunset,
           pressure: s.weatherPressure,
           compass: s.weatherCompass,
+          airQuality: s.weatherAirQuality,
         };
       })(),
     };
@@ -513,6 +557,7 @@ export const metNoSubProvider: WeatherSubProvider = {
           sunset: s.weatherSunset,
           pressure: s.weatherPressure,
           compass: s.weatherCompass,
+          airQuality: s.weatherAirQuality,
         };
       })(),
     };
@@ -563,6 +608,7 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
       sunset: cached?.sunset ?? fallback.weatherSunset,
       pressure: cached?.pressure ?? fallback.weatherPressure,
       compass: cached?.compass ?? fallback.weatherCompass,
+      airQuality: cached?.airQuality ?? fallback.weatherAirQuality,
     };
 
     // Defaults preserve the historical output for widgets saved before these
@@ -639,6 +685,10 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
         ? buildSunTimesHtml(data, labels)
         : '';
 
+    // ── Air-quality badge — auto-hides unless enabled AND data present ──────
+    const airQualityHtml =
+      config?.showAirQuality && data.airQuality ? buildAirQualityHtml(data, labels) : '';
+
     // ── Wind compass dial ───────────────────────────────────────────────────
     const compassHtml = config?.showWindCompass
       ? buildWindCompass(data.windSpeed, data.windDirection, windUnit, labels.compass)
@@ -667,9 +717,9 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
       // band (metrics + sun times on the left, compass on the right), then the
       // forecast strip, then the trend graph. Best on large slots.
       const leftColumn =
-        `<div style="flex:1;min-width:0">` + metricsHtml + sunTimesHtml + `</div>`;
+        `<div style="flex:1;min-width:0">` + metricsHtml + sunTimesHtml + airQualityHtml + `</div>`;
       const band =
-        metricsHtml || sunTimesHtml || compassHtml
+        metricsHtml || sunTimesHtml || airQualityHtml || compassHtml
           ? `<div style="display:flex;gap:12px;align-items:flex-start;margin-bottom:8px">${leftColumn}${compassHtml}</div>`
           : '';
       return (
@@ -689,6 +739,7 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
       headerHtml +
       metricsHtml +
       sunTimesHtml +
+      airQualityHtml +
       compassHtml +
       forecastHtml +
       graphHtml +
@@ -780,6 +831,26 @@ function buildSunTimesHtml(data: WeatherData, labels: WeatherData['labels']): st
   }
   if (parts.length === 0) return '';
   return `<div style="display:flex;flex-wrap:wrap;gap:12px;font-size:12px;margin-bottom:8px">${parts.join('')}</div>`;
+}
+
+/**
+ * Air-quality badge: a small bordered pill showing the AQI index and its
+ * localized category (e.g. "AQI 2 · Fair"). Monochrome-friendly — black text
+ * on a bordered pill, no color reliance. Returns '' when the reading is absent.
+ */
+function buildAirQualityHtml(data: WeatherData, labels: WeatherData['labels']): string {
+  if (!data.airQuality) return '';
+  const { aqi, category } = data.airQuality;
+  const categoryPart = category ? ` · ${escapeHtml(category)}` : '';
+  return (
+    `<div style="margin-bottom:8px">` +
+    `<span style="display:inline-flex;align-items:center;gap:4px;font-size:12px;` +
+    `color:#000;border:1px solid #000;border-radius:10px;padding:2px 8px">` +
+    `<span class="material-symbols" style="font-size:16px">air</span>` +
+    `${escapeHtml(labels.airQuality)} ${aqi}${categoryPart}` +
+    `</span>` +
+    `</div>`
+  );
 }
 
 /**

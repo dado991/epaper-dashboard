@@ -443,6 +443,7 @@ describe('weatherProvider', () => {
         sunset: 'Sunset',
         pressure: 'Pressure',
         compass: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'],
+        airQuality: 'Air quality',
       },
     };
 
@@ -483,6 +484,7 @@ describe('weatherProvider', () => {
         sunset: 'Sunset',
         pressure: 'Pressure',
         compass: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'],
+        airQuality: 'Air quality',
       },
     };
 
@@ -524,6 +526,7 @@ describe('weatherProvider', () => {
         sunset: 'Sunset',
         pressure: 'Pressure',
         compass: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'],
+        airQuality: 'Air quality',
       },
     };
 

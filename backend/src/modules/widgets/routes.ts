@@ -297,6 +297,60 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
     },
   );
 
+  // GET /api/widgets/home-assistant/ping — Connection_Check: verify that a
+  // baseUrl + token pair can reach the Home Assistant instance and
+  // authenticate, without saving anything. Hits the cheap `GET {baseUrl}/api/`
+  // root endpoint with a bearer token. The token is sent to Home Assistant
+  // server-side only and never echoed back. Mirrors the Immich ping proxy.
+  app.get<{ Querystring: { baseUrl?: string; token?: string } }>(
+    '/api/widgets/home-assistant/ping',
+    async (request, reply) => {
+      const { baseUrl, token } = request.query;
+
+      if (!baseUrl || typeof baseUrl !== 'string') {
+        return reply.code(400).send({ error: 'baseUrl query parameter is required' });
+      }
+      if (!token || typeof token !== 'string') {
+        return reply.code(400).send({ error: 'token query parameter is required' });
+      }
+
+      // Validate the URL the same way the Immich ping proxy does: parseable and
+      // http(s).
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(baseUrl);
+      } catch {
+        return reply.code(400).send({ error: 'Invalid URL' });
+      }
+      if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+        return reply.code(400).send({ error: 'Only HTTP and HTTPS URLs are supported' });
+      }
+
+      const TIMEOUT_MS = 10_000;
+      // Strip a trailing slash so we don't produce a double slash in the path.
+      const base = baseUrl.replace(/\/+$/, '');
+      const url = `${base}/api/`;
+
+      // Perform a cheap authenticated request against the HA API root. Bound it
+      // with a timeout race so an unreachable host can't hang the request.
+      try {
+        await Promise.race([
+          defaultHttpClient.getJson<unknown>(url, { Authorization: `Bearer ${token}` }),
+          new Promise<never>((_, rejectTimeout) =>
+            setTimeout(() => rejectTimeout(new Error('Request timed out')), TIMEOUT_MS),
+          ),
+        ]);
+
+        return { ok: true };
+      } catch (err) {
+        // HA error / unreachable / rejected token → structured failure the form
+        // can surface inline. Never include the token in the message.
+        const message = err instanceof Error ? err.message : 'Failed to reach Home Assistant';
+        return { ok: false, error: message };
+      }
+    },
+  );
+
   // GET /api/widgets/:id — get a single widget
   app.get<{ Params: IdParams }>('/api/widgets/:id', async (request, reply) => {
     const id = Number(request.params.id);
