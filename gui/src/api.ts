@@ -383,6 +383,15 @@ export function checkImmichConnection(serverUrl: string, apiKey: string) {
   );
 }
 
+// --- Home Assistant widget helpers ---
+export function checkHomeAssistantConnection(baseUrl: string, token: string) {
+  const params = new URLSearchParams({ baseUrl, token });
+  return request<{ ok: boolean; error?: string }>(
+    'GET',
+    `/api/widgets/home-assistant/ping?${params.toString()}`,
+  );
+}
+
 // --- Dashboards ---
 export interface DashboardWidget {
   slotIndex: number;

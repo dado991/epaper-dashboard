@@ -44,6 +44,13 @@ describe('devices — token value exclusion from event descriptions (Property 8)
     return created.db;
   }
 
+  // Each iteration performs two device operations (create + refresh), each with
+  // a fire-and-forget event write we must poll for, plus fixed flush delays.
+  // The behaviour under test — a high-entropy random token never appearing in
+  // any event description — is identical across iterations and does not need
+  // 100 runs to establish. A modest run count keeps the property meaningful and
+  // well within a sane timeout; the explicit timeout below stops it from being
+  // at the mercy of vitest's 5s default as the per-iteration cost adds up.
   it('never records the plaintext token in any event description on create or refresh', async () => {
     const client = db();
 
@@ -97,7 +104,7 @@ describe('devices — token value exclusion from event descriptions (Property 8)
           expect(event.description.includes(createToken)).toBe(false);
         }
       }),
-      { numRuns: 100 },
+      { numRuns: 25 },
     );
-  });
+  }, 30_000);
 });

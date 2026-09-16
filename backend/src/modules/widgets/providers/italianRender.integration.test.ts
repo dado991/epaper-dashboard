@@ -93,6 +93,7 @@ describe('Italian end-to-end render (weather, countdown, Google Calendar)', () =
       sunset: 'Tramonto',
       pressure: 'Pressione',
       compass: ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'],
+      airQuality: 'Qualità aria',
     });
 
     // ── Countdown (past event) ────────────────────────────────────────────

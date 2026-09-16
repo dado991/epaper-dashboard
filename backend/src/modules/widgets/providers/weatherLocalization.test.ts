@@ -58,6 +58,7 @@ function weatherDataArb(language: Language): fc.Arbitrary<WeatherData> {
       sunset: s.weatherSunset,
       pressure: s.weatherPressure,
       compass: s.weatherCompass,
+      airQuality: s.weatherAirQuality,
     }),
   });
 }
@@ -113,6 +114,7 @@ describe('Feature: widget-dashboard-localization, Property 7: Weather numeric re
             sunset: sA.weatherSunset,
             pressure: sA.weatherPressure,
             compass: sA.weatherCompass,
+            airQuality: sA.weatherAirQuality,
           },
         };
         const dataB: WeatherData = {
@@ -127,6 +129,7 @@ describe('Feature: widget-dashboard-localization, Property 7: Weather numeric re
             sunset: sB.weatherSunset,
             pressure: sB.weatherPressure,
             compass: sB.weatherCompass,
+            airQuality: sB.weatherAirQuality,
           },
         };
 
