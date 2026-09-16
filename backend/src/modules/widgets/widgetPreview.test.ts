@@ -174,14 +174,30 @@ describe('Widget preview pipeline', () => {
       const fetcher: RenderFetcher = vi.fn(async () => FAKE_PNG);
       const options = makeOptions(fetcher);
 
+      // `regenerateWidgetPreview` is fire-and-forget (returns void) and clears
+      // its in-flight guard in a `.finally()` once the render resolves. Rather
+      // than racing a fixed sleep, deterministically await the in-flight
+      // promise the call registers, which guarantees the render has completed
+      // and the guard has been cleared before we assert / call again.
+      const settleInFlight = async (): Promise<void> => {
+        const inFlight = _getRegenerateInFlight(widget.id);
+        if (inFlight) {
+          await inFlight;
+        }
+        // The guard is deleted in a `.finally()` continuation that runs as a
+        // microtask after the promise settles; flush it so the next call is
+        // seen as fresh rather than coalesced.
+        await Promise.resolve();
+      };
+
       // First call
       regenerateWidgetPreview(db, widget.id, 'static_text', { text: 'hello' }, options);
-      await new Promise((r) => setTimeout(r, 50));
+      await settleInFlight();
       expect(fetcher).toHaveBeenCalledTimes(1);
 
       // Second call after completion — should start a fresh render
       regenerateWidgetPreview(db, widget.id, 'static_text', { text: 'hello' }, options);
-      await new Promise((r) => setTimeout(r, 50));
+      await settleInFlight();
       expect(fetcher).toHaveBeenCalledTimes(2);
     });
   });

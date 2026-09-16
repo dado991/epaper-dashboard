@@ -67,7 +67,11 @@ export interface WidgetRouteOptions {
  * the admin listener. All routes are protected by the auth hook (admin
  * routes require a valid session).
  */
-export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options?: WidgetRouteOptions): void {
+export function registerWidgetRoutes(
+  app: FastifyInstance,
+  db: DbClient,
+  options?: WidgetRouteOptions,
+): void {
   // Build preview renderer options if render infrastructure is available.
   // The fetcher calls the render service's POST /render endpoint to take
   // a screenshot of the internal widget-preview HTML page.
@@ -122,7 +126,9 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
     }
 
     if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
-      return reply.code(400).send({ reachable: false, error: 'Only HTTP and HTTPS URLs are supported' });
+      return reply
+        .code(400)
+        .send({ reachable: false, error: 'Only HTTP and HTTPS URLs are supported' });
     }
 
     const TIMEOUT_MS = 10_000;
@@ -344,8 +350,11 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
         return { ok: true };
       } catch (err) {
         // HA error / unreachable / rejected token → structured failure the form
-        // can surface inline. Never include the token in the message.
-        const message = err instanceof Error ? err.message : 'Failed to reach Home Assistant';
+        // can surface inline. Never include the token in the message. The shared
+        // HTTP client prefixes errors with "Immich API error:"; strip that so the
+        // surfaced message is provider-neutral for Home Assistant.
+        const raw = err instanceof Error ? err.message : 'Failed to reach Home Assistant';
+        const message = raw.replace(/^Immich API error:\s*/, '');
         return { ok: false, error: message };
       }
     },
@@ -401,18 +410,29 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
       return reply.code(400).send({ error: 'type is required' });
     }
     if (refreshIntervalMinutes !== undefined) {
-      if (typeof refreshIntervalMinutes !== 'number' || refreshIntervalMinutes < 15 || refreshIntervalMinutes > 1440) {
-        return reply.code(400).send({ error: 'refreshIntervalMinutes must be a number between 15 and 1440' });
+      if (
+        typeof refreshIntervalMinutes !== 'number' ||
+        refreshIntervalMinutes < 15 ||
+        refreshIntervalMinutes > 1440
+      ) {
+        return reply
+          .code(400)
+          .send({ error: 'refreshIntervalMinutes must be a number between 15 and 1440' });
       }
     }
 
     try {
-      const widget = await createWidget(db, {
-        name,
-        type,
-        config,
-        refreshIntervalSeconds: refreshIntervalMinutes != null ? (refreshIntervalMinutes as number) * 60 : undefined,
-      }, previewRendererOptions);
+      const widget = await createWidget(
+        db,
+        {
+          name,
+          type,
+          config,
+          refreshIntervalSeconds:
+            refreshIntervalMinutes != null ? (refreshIntervalMinutes as number) * 60 : undefined,
+        },
+        previewRendererOptions,
+      );
       return reply.code(201).send(widget);
     } catch (error) {
       if (error instanceof WidgetTypeNotFoundError) {
@@ -423,49 +443,58 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
   });
 
   // PATCH /api/widgets/:id — update a widget
-  app.patch<{ Params: IdParams; Body: UpdateWidgetBody }>('/api/widgets/:id', async (request, reply) => {
-    const id = Number(request.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return reply.code(400).send({ error: 'Invalid widget ID' });
-    }
+  app.patch<{ Params: IdParams; Body: UpdateWidgetBody }>(
+    '/api/widgets/:id',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(400).send({ error: 'Invalid widget ID' });
+      }
 
-    const { name, type, config, refreshIntervalMinutes } = request.body ?? {};
+      const { name, type, config, refreshIntervalMinutes } = request.body ?? {};
 
-    const input: Record<string, unknown> = {};
-    if (name !== undefined) {
-      if (typeof name !== 'string' || name.trim().length === 0) {
-        return reply.code(400).send({ error: 'name must be a non-empty string' });
+      const input: Record<string, unknown> = {};
+      if (name !== undefined) {
+        if (typeof name !== 'string' || name.trim().length === 0) {
+          return reply.code(400).send({ error: 'name must be a non-empty string' });
+        }
+        input.name = name;
       }
-      input.name = name;
-    }
-    if (type !== undefined) {
-      if (typeof type !== 'string' || type.trim().length === 0) {
-        return reply.code(400).send({ error: 'type must be a non-empty string' });
+      if (type !== undefined) {
+        if (typeof type !== 'string' || type.trim().length === 0) {
+          return reply.code(400).send({ error: 'type must be a non-empty string' });
+        }
+        input.type = type;
       }
-      input.type = type;
-    }
-    if (config !== undefined) {
-      input.config = config;
-    }
-    if (refreshIntervalMinutes !== undefined) {
-      if (typeof refreshIntervalMinutes !== 'number' || refreshIntervalMinutes < 15 || refreshIntervalMinutes > 1440) {
-        return reply.code(400).send({ error: 'refreshIntervalMinutes must be a number between 15 and 1440' });
+      if (config !== undefined) {
+        input.config = config;
       }
-      input.refreshIntervalSeconds = refreshIntervalMinutes * 60;
-    }
+      if (refreshIntervalMinutes !== undefined) {
+        if (
+          typeof refreshIntervalMinutes !== 'number' ||
+          refreshIntervalMinutes < 15 ||
+          refreshIntervalMinutes > 1440
+        ) {
+          return reply
+            .code(400)
+            .send({ error: 'refreshIntervalMinutes must be a number between 15 and 1440' });
+        }
+        input.refreshIntervalSeconds = refreshIntervalMinutes * 60;
+      }
 
-    try {
-      return await updateWidget(db, id, input, previewRendererOptions);
-    } catch (error) {
-      if (error instanceof WidgetNotFoundError) {
-        return reply.code(404).send({ error: error.message });
+      try {
+        return await updateWidget(db, id, input, previewRendererOptions);
+      } catch (error) {
+        if (error instanceof WidgetNotFoundError) {
+          return reply.code(404).send({ error: error.message });
+        }
+        if (error instanceof WidgetTypeNotFoundError) {
+          return reply.code(400).send({ error: error.message });
+        }
+        throw error;
       }
-      if (error instanceof WidgetTypeNotFoundError) {
-        return reply.code(400).send({ error: error.message });
-      }
-      throw error;
-    }
-  });
+    },
+  );
 
   // DELETE /api/widgets/:id — delete a widget
   app.delete<{ Params: IdParams }>('/api/widgets/:id', async (request, reply) => {
@@ -563,39 +592,48 @@ export function registerWidgetRoutes(app: FastifyInstance, db: DbClient, options
   });
 
   // POST /api/widgets/:id/generate-preview — live-render a widget using unsaved config (Req 3.1, 3.3, 3.4, 3.5)
-  app.post<{ Params: IdParams; Body: { config?: unknown } }>('/api/widgets/:id/generate-preview', async (request, reply) => {
-    const id = Number(request.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return reply.code(400).send({ error: 'Invalid widget ID' });
-    }
+  app.post<{ Params: IdParams; Body: { config?: unknown } }>(
+    '/api/widgets/:id/generate-preview',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(400).send({ error: 'Invalid widget ID' });
+      }
 
-    const { config } = request.body ?? {};
-    if (config === undefined || config === null) {
-      return reply.code(400).send({ error: 'config is required' });
-    }
+      const { config } = request.body ?? {};
+      if (config === undefined || config === null) {
+        return reply.code(400).send({ error: 'config is required' });
+      }
 
-    if (!previewRendererOptions) {
-      return reply.code(503).send({ error: 'Render infrastructure not available' });
-    }
+      if (!previewRendererOptions) {
+        return reply.code(503).send({ error: 'Render infrastructure not available' });
+      }
 
-    // Look up the widget to get its type
-    const widget = await db.query.widgets.findFirst({
-      where: eq(schema.widgets.id, id),
-    });
-    if (!widget) {
-      return reply.code(404).send({ error: `Widget not found: ${id}` });
-    }
+      // Look up the widget to get its type
+      const widget = await db.query.widgets.findFirst({
+        where: eq(schema.widgets.id, id),
+      });
+      if (!widget) {
+        return reply.code(404).send({ error: `Widget not found: ${id}` });
+      }
 
-    const ctx = await getProviderContext(db);
+      const ctx = await getProviderContext(db);
 
-    try {
-      const png = await generateWidgetPreview(id, widget.type, config, ctx, previewRendererOptions);
-      return reply.header('Content-Type', 'image/png').send(png);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Preview generation failed';
-      return reply.code(500).send({ error: message });
-    }
-  });
+      try {
+        const png = await generateWidgetPreview(
+          id,
+          widget.type,
+          config,
+          ctx,
+          previewRendererOptions,
+        );
+        return reply.header('Content-Type', 'image/png').send(png);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Preview generation failed';
+        return reply.code(500).send({ error: message });
+      }
+    },
+  );
 
   // POST /api/widgets/:id/upload-image — upload an image file for a static_image widget
   app.post<{ Params: IdParams }>('/api/widgets/:id/upload-image', async (request, reply) => {

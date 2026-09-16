@@ -13,8 +13,10 @@ const props = defineProps<{
   widgetId: number;
 }>();
 
-const weatherProvider = ref<'openweathermap' | 'metno'>(
-  (props.initialConfig.provider as 'openweathermap' | 'metno') || 'openweathermap',
+type WeatherProvider = 'openweathermap' | 'metno' | 'openmeteo' | 'meteoam';
+
+const weatherProvider = ref<WeatherProvider>(
+  (props.initialConfig.provider as WeatherProvider) || 'openweathermap',
 );
 const weatherLat = ref(props.initialConfig.lat != null ? String(props.initialConfig.lat) : '');
 const weatherLon = ref(props.initialConfig.lon != null ? String(props.initialConfig.lon) : '');
@@ -94,12 +96,18 @@ const showTempGraph = ref<boolean>(Boolean(props.initialConfig.showTempGraph));
 const showAirQuality = ref<boolean>(Boolean(props.initialConfig.showAirQuality));
 
 const isMetno = computed(() => weatherProvider.value === 'metno');
+const isOpenMeteo = computed(() => weatherProvider.value === 'openmeteo');
+const isMeteoAm = computed(() => weatherProvider.value === 'meteoam');
+// True for providers that don't return a place name (need a manual label).
+const needsManualLocation = computed(() => isMetno.value || isMeteoAm.value);
 
 // Compact inline controls (AppSegmented) replace dropdowns/radio-cards to keep
 // the form short. The value/enum contract of every control is unchanged.
-const providerOptions: SegmentedOption<'openweathermap' | 'metno'>[] = [
+const providerOptions: SegmentedOption<WeatherProvider>[] = [
   { value: 'openweathermap', label: 'OpenWeatherMap' },
   { value: 'metno', label: 'MET Norway' },
+  { value: 'openmeteo', label: 'Open-Meteo' },
+  { value: 'meteoam', label: 'MeteoAM' },
 ];
 
 const forecastRangeOptions: SegmentedOption<ForecastRange>[] = [
@@ -356,12 +364,12 @@ defineExpose({ buildConfig });
       <div v-if="showLocationName" class="form-group">
         <label for="cfg-weather-location">Location Label</label>
         <p class="help-text">
-          <template v-if="isMetno">
-            MET Norway doesn't return a place name, so set one here (the city search
+          <template v-if="needsManualLocation">
+            This provider doesn't return a place name, so set one here (the city search
             fills it in for you).
           </template>
           <template v-else>
-            Optional. Leave blank to use the name OpenWeatherMap returns; set a value to
+            Optional. Leave blank to use the name the provider returns; set a value to
             override it.
           </template>
         </p>
@@ -379,6 +387,18 @@ defineExpose({ buildConfig });
           <strong>MET Norway supplies:</strong> current conditions, humidity, wind,
           pressure and the daily forecast. It does <strong>not</strong> supply a location
           name or sunrise/sunset (those sections stay hidden).
+        </template>
+        <template v-else-if="isOpenMeteo">
+          <strong>Open-Meteo supplies:</strong> current conditions, humidity, wind,
+          pressure, sunrise/sunset and the daily forecast. No API key is required. It does
+          <strong>not</strong> supply a location name (that section stays hidden). Free
+          for non-commercial use.
+        </template>
+        <template v-else-if="isMeteoAm">
+          <strong>MeteoAM (Aeronautica Militare) supplies:</strong> current conditions,
+          humidity, wind, pressure and the daily forecast, with Italy-focused coverage. No
+          API key is required. It does <strong>not</strong> supply a location name or
+          sunrise/sunset (those sections stay hidden).
         </template>
         <template v-else>
           <strong>OpenWeatherMap supplies:</strong> current conditions, humidity, wind,

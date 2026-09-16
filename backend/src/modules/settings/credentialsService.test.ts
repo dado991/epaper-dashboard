@@ -33,9 +33,16 @@ import {
  * `MIN_PASSWORD_LENGTH` characters.
  */
 
-const NUM_RUNS = 100;
-// Generous per-test timeout: ≥100 iterations of real argon2 hashing + DB I/O.
-const TEST_TIMEOUT_MS = 300_000;
+// Each iteration performs multiple real argon2 hashes (seed + update + verify),
+// which are deliberately slow. The argon2 primitive itself (hash format,
+// verification, random salt, malformed-hash handling) is covered directly and
+// cheaply in passwordHash.test.ts, so here we only need enough iterations to
+// exercise the service's round-trip / isolation / plaintext-safety logic across
+// varied inputs — not to re-prove argon2. A modest run count keeps these
+// properties meaningful while cutting runtime from minutes to seconds.
+const NUM_RUNS = 15;
+// Generous per-test timeout for real argon2 hashing + DB I/O across iterations.
+const TEST_TIMEOUT_MS = 60_000;
 
 /**
  * A non-empty username with no leading/trailing whitespace. At the service

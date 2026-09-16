@@ -27,12 +27,15 @@ export type WeatherDetailDensity = 'compact' | 'normal' | 'detailed';
 export type WeatherLayoutStyle = 'standard' | 'detailed-panel';
 
 export interface WeatherConfig {
-  provider: 'openweathermap' | 'metno';
+  provider: 'openweathermap' | 'metno' | 'openmeteo' | 'meteoam';
   lat: number;
   lon: number;
   /** OpenWeatherMap API key (required when provider === 'openweathermap'). */
   apiKey?: string;
-  /** Descriptive User-Agent for api.met.no (required by their TOS). */
+  /**
+   * Descriptive User-Agent, required by api.met.no's TOS and used as a courtesy
+   * for the keyless Open-Meteo and MeteoAM requests too.
+   */
   userAgent?: string;
   /**
    * Number of forecast days to render. Defaults to '5day' so widgets saved
@@ -204,6 +207,63 @@ export function normalizeMetNoCondition(symbolCode: string): string {
 }
 
 /**
+ * Normalizes an Open-Meteo WMO weather-interpretation code to a canonical
+ * condition string. Codes follow the WMO 4677 table Open-Meteo documents for
+ * its `weather_code` field (0 = clear … 95+ = thunderstorm).
+ */
+export function normalizeOpenMeteoCondition(code: number): string {
+  if (code === 0) return 'clear';
+  if (code === 1 || code === 2 || code === 3) return 'cloudy';
+  if (code === 45 || code === 48) return 'fog';
+  if (code >= 51 && code <= 57) return 'drizzle';
+  if (code >= 61 && code <= 67) return 'rain';
+  if (code >= 71 && code <= 77) return 'snow';
+  if (code >= 80 && code <= 82) return 'rain';
+  if (code === 85 || code === 86) return 'snow';
+  if (code >= 95 && code <= 99) return 'thunderstorm';
+  return 'cloudy';
+}
+
+/**
+ * Normalizes a MeteoAM 2-digit icon code (e.g. '01', '31') to a canonical
+ * condition string. Codes come from the Aeronautica Militare meteogram API;
+ * the groupings mirror the community Home Assistant integration's mapping.
+ */
+export function normalizeMeteoAmCondition(icon: string): string {
+  switch (icon) {
+    case '01':
+    case '02':
+    case '31': // clear night — canonical set has no night variant
+      return 'clear';
+    case '03':
+    case '13':
+    case '14':
+    case '32':
+      return 'fog';
+    case '04':
+    case '05':
+    case '06':
+    case '07':
+    case '34':
+    case '35':
+      return 'cloudy';
+    case '08':
+    case '09':
+    case '15':
+      return 'rain';
+    case '10':
+    case '17':
+      return 'thunderstorm';
+    case '11':
+    case '12':
+    case '16':
+      return 'snow';
+    default:
+      return 'cloudy';
+  }
+}
+
+/**
  * Language-keyed MET Norway condition descriptions, keyed by canonical
  * condition (the output of `normalizeMetNoCondition`).
  */
@@ -290,6 +350,101 @@ export function msToMph(ms: number): number {
   return Math.round(ms * 2.237 * 10) / 10;
 }
 
+// ─── Raw API Response Shapes ────────────────────────────────────────────────────
+// Minimal structural types for the provider JSON payloads. They cover only the
+// fields the parsers read; everything is optional so a missing/partial response
+// narrows safely rather than throwing.
+
+interface OwmWeatherItem {
+  id?: number;
+  description?: string;
+}
+interface OwmMain {
+  temp?: number;
+  feels_like?: number;
+  humidity?: number;
+  pressure?: number;
+}
+interface OwmCurrentResponse {
+  name?: string;
+  weather?: OwmWeatherItem[];
+  main?: OwmMain;
+  wind?: { speed?: number; deg?: number };
+  sys?: { sunrise?: number; sunset?: number };
+}
+interface OwmForecastEntry {
+  dt?: number;
+  dt_txt?: string;
+  main?: OwmMain;
+  weather?: OwmWeatherItem[];
+}
+interface OwmForecastResponse {
+  list?: OwmForecastEntry[];
+}
+interface OwmAirPollutionResponse {
+  list?: { main?: { aqi?: number } }[];
+}
+
+interface MetNoInstantDetails {
+  air_temperature?: number;
+  relative_humidity?: number;
+  wind_speed?: number;
+  wind_from_direction?: number;
+  air_pressure_at_sea_level?: number;
+}
+interface MetNoSummary {
+  symbol_code?: string;
+}
+interface MetNoTimeseriesEntry {
+  time?: string;
+  data?: {
+    instant?: { details?: MetNoInstantDetails };
+    next_1_hours?: { summary?: MetNoSummary };
+    next_6_hours?: { summary?: MetNoSummary };
+  };
+}
+interface MetNoResponse {
+  properties?: { timeseries?: MetNoTimeseriesEntry[] };
+}
+
+interface OpenMeteoResponse {
+  current?: {
+    temperature_2m?: number;
+    apparent_temperature?: number;
+    relative_humidity_2m?: number;
+    weather_code?: number;
+    wind_speed_10m?: number;
+    wind_direction_10m?: number;
+    surface_pressure?: number;
+  };
+  hourly?: {
+    time?: string[];
+    temperature_2m?: number[];
+    weather_code?: number[];
+  };
+  daily?: {
+    time?: string[];
+    weather_code?: number[];
+    temperature_2m_max?: number[];
+    temperature_2m_min?: number[];
+    sunrise?: string[];
+    sunset?: string[];
+  };
+}
+
+interface MeteoAmStat {
+  localDate?: string;
+  maxCelsius?: number;
+  minCelsius?: number;
+  icon?: string;
+}
+interface MeteoAmResponse {
+  timeseries?: string[];
+  paramlist?: string[];
+  datasets?: Record<string, Record<string, Record<string, unknown>>>;
+  extrainfo?: { stats?: MeteoAmStat[] };
+}
+
 // ─── OpenWeatherMap Sub-Provider ───────────────────────────────────────────────
 
 export const openWeatherMapSubProvider: WeatherSubProvider = {
@@ -309,7 +464,7 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
     if (!currentRes.ok) {
       throw new Error(`OpenWeatherMap current weather API error: ${currentRes.status}`);
     }
-    const current = (await currentRes.json()) as any;
+    const current = (await currentRes.json()) as OwmCurrentResponse;
 
     // Fetch forecast (5-day / 3-hour)
     const forecastUrl = `${baseUrl}/forecast?lat=${config.lat}&lon=${config.lon}&appid=${config.apiKey}&units=${units}&lang=${owmLang(ctx.language)}`;
@@ -317,7 +472,7 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
     if (!forecastRes.ok) {
       throw new Error(`OpenWeatherMap forecast API error: ${forecastRes.status}`);
     }
-    const forecastData = (await forecastRes.json()) as any;
+    const forecastData = (await forecastRes.json()) as OwmForecastResponse;
 
     // Parse current conditions
     const condition = normalizeOwmCondition(current.weather?.[0]?.id ?? 800);
@@ -371,7 +526,7 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
         const airUrl = `${baseUrl}/air_pollution?lat=${config.lat}&lon=${config.lon}&appid=${config.apiKey}`;
         const airRes = await fetch(airUrl);
         if (airRes.ok) {
-          const airData = (await airRes.json()) as any;
+          const airData = (await airRes.json()) as OwmAirPollutionResponse;
           const aqi = airData?.list?.[0]?.main?.aqi;
           if (typeof aqi === 'number' && Number.isInteger(aqi) && aqi >= 1 && aqi <= 5) {
             const categories = strings(ctx.language).weatherAqiCategories;
@@ -449,15 +604,15 @@ export const metNoSubProvider: WeatherSubProvider = {
     if (!res.ok) {
       throw new Error(`MET Norway API error: ${res.status}`);
     }
-    const data = (await res.json()) as any;
+    const data = (await res.json()) as MetNoResponse;
 
-    const timeseries: any[] = data.properties?.timeseries ?? [];
+    const timeseries: MetNoTimeseriesEntry[] = data.properties?.timeseries ?? [];
     if (timeseries.length === 0) {
       throw new Error('MET Norway returned no timeseries data');
     }
 
-    // Current conditions from first entry
-    const now = timeseries[0];
+    // Current conditions from first entry (length checked above, so index 0 exists).
+    const now = timeseries[0]!;
     const instant = now.data?.instant?.details ?? {};
     const next1h = now.data?.next_1_hours ?? {};
     const symbolCode: string = next1h?.summary?.symbol_code ?? now.data?.next_6_hours?.summary?.symbol_code ?? 'cloudy';
@@ -516,7 +671,7 @@ export const metNoSubProvider: WeatherSubProvider = {
       const entry = timeseries[i];
       const time = entry?.time;
       const tempC = entry?.data?.instant?.details?.air_temperature;
-      if (typeof time !== 'string' || tempC == null) continue;
+      if (!entry || typeof time !== 'string' || tempC == null) continue;
       const sym =
         entry.data?.next_1_hours?.summary?.symbol_code ??
         entry.data?.next_6_hours?.summary?.symbol_code ??
@@ -564,11 +719,266 @@ export const metNoSubProvider: WeatherSubProvider = {
   },
 };
 
+// ─── Open-Meteo Sub-Provider ────────────────────────────────────────────────────
+
+/**
+ * Localized description for a canonical condition string, reusing the
+ * canonical-keyed MET condition table (shared across keyless providers). Falls
+ * back to a capitalized form of the canonical key when unmapped.
+ */
+export function canonicalConditionDescription(canonical: string, language: Language): string {
+  const table = MET_CONDITION_STRINGS[language] ?? MET_CONDITION_STRINGS.en;
+  return table[canonical] ?? (canonical.charAt(0).toUpperCase() + canonical.slice(1));
+}
+
+/** Builds the localized labels block shared by every sub-provider. */
+function buildLabels(language: Language): WeatherData['labels'] {
+  const s = strings(language);
+  return {
+    feelsLike: s.weatherFeelsLike,
+    humidity: s.weatherHumidity,
+    wind: s.weatherWind,
+    today: s.weatherToday,
+    weekdaysShort: s.weatherWeekdaysShort,
+    sunrise: s.weatherSunrise,
+    sunset: s.weatherSunset,
+    pressure: s.weatherPressure,
+    compass: s.weatherCompass,
+    airQuality: s.weatherAirQuality,
+  };
+}
+
+export const openMeteoSubProvider: WeatherSubProvider = {
+  name: 'openmeteo',
+
+  async fetch(config: WeatherConfig, ctx: ProviderContext): Promise<WeatherData> {
+    const imperial = ctx.unitSystem === 'imperial';
+    // Request in the target unit system directly so no manual conversion is
+    // needed. Wind is always requested in m/s to match the internal convention;
+    // the render layer converts to mph for display when imperial.
+    const tempUnit = imperial ? 'fahrenheit' : 'celsius';
+    const params = new URLSearchParams({
+      latitude: String(config.lat),
+      longitude: String(config.lon),
+      current:
+        'temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure',
+      hourly: 'temperature_2m,weather_code',
+      daily: 'weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset',
+      temperature_unit: tempUnit,
+      wind_speed_unit: 'ms',
+      timezone: ctx.timezone || 'auto',
+      forecast_days: '6',
+    });
+    const url = `https://api.open-meteo.com/v1/forecast?${params.toString()}`;
+
+    const res = await fetch(url, {
+      headers: config.userAgent ? { 'User-Agent': config.userAgent } : {},
+    });
+    if (!res.ok) {
+      throw new Error(`Open-Meteo API error: ${res.status}`);
+    }
+    const data = (await res.json()) as OpenMeteoResponse;
+
+    const cur = data.current ?? {};
+    const condition = normalizeOpenMeteoCondition(Number(cur.weather_code ?? 0));
+
+    const windToDisplay = (ms: number): number =>
+      imperial ? msToMph(ms) : Math.round(ms * 10) / 10;
+
+    // ── Daily forecast (skip today; take the next up-to-5 days) ─────────────
+    const daily = data.daily ?? {};
+    const dTimes: string[] = daily.time ?? [];
+    const dMax: number[] = daily.temperature_2m_max ?? [];
+    const dMin: number[] = daily.temperature_2m_min ?? [];
+    const dCode: number[] = daily.weather_code ?? [];
+    const today = dTimes[0];
+    const forecast: WeatherForecastEntry[] = [];
+    for (let i = 0; i < dTimes.length && forecast.length < 5; i++) {
+      const date = dTimes[i];
+      if (!date || date === today) continue;
+      const cond = normalizeOpenMeteoCondition(Number(dCode[i] ?? 0));
+      forecast.push({
+        date,
+        tempMin: Math.round(dMin[i] ?? 0),
+        tempMax: Math.round(dMax[i] ?? 0),
+        condition: cond,
+        icon: conditionToIcon(cond),
+      });
+    }
+
+    // ── Rolling ~24h hourly strip: next 8 points at 3-hour steps ────────────
+    const hourlyBlock = data.hourly ?? {};
+    const hTimes: string[] = hourlyBlock.time ?? [];
+    const hTemp: number[] = hourlyBlock.temperature_2m ?? [];
+    const hCode: number[] = hourlyBlock.weather_code ?? [];
+    const nowMs = Date.now();
+    // Find the first future (or current) hour so the strip starts around "now".
+    let startIdx = hTimes.findIndex((t) => new Date(t).getTime() >= nowMs);
+    if (startIdx < 0) startIdx = 0;
+    const hourly: WeatherHourlyEntry[] = [];
+    for (let i = startIdx; i < hTimes.length && hourly.length < 8; i += 3) {
+      const time = hTimes[i];
+      if (!time) continue;
+      const cond = normalizeOpenMeteoCondition(Number(hCode[i] ?? 0));
+      hourly.push({
+        time: new Date(time).toISOString(),
+        temp: Math.round(hTemp[i] ?? 0),
+        condition: cond,
+        icon: conditionToIcon(cond),
+      });
+    }
+
+    return {
+      temperature: Math.round(cur.temperature_2m ?? 0),
+      feelsLike: Math.round(cur.apparent_temperature ?? cur.temperature_2m ?? 0),
+      humidity: Math.round(cur.relative_humidity_2m ?? 0),
+      windSpeed: windToDisplay(cur.wind_speed_10m ?? 0),
+      windDirection: Math.round(cur.wind_direction_10m ?? 0),
+      condition,
+      icon: conditionToIcon(condition),
+      description: canonicalConditionDescription(condition, ctx.language),
+      forecast,
+      hourly,
+      unitSystem: ctx.unitSystem,
+      generatedAt: new Date().toISOString(),
+      // Open-Meteo does not return a place name; sunrise/sunset come from the
+      // daily block (first entry = today).
+      ...(typeof daily.sunrise?.[0] === 'string'
+        ? { sunrise: new Date(daily.sunrise[0]).toISOString() }
+        : {}),
+      ...(typeof daily.sunset?.[0] === 'string'
+        ? { sunset: new Date(daily.sunset[0]).toISOString() }
+        : {}),
+      ...(typeof cur.surface_pressure === 'number'
+        ? { pressure: Math.round(cur.surface_pressure), pressureUnit: 'hPa' }
+        : {}),
+      labels: buildLabels(ctx.language),
+    };
+  },
+};
+
+// ─── MeteoAM (Aeronautica Militare) Sub-Provider ────────────────────────────────
+
+export const meteoAmSubProvider: WeatherSubProvider = {
+  name: 'meteoam',
+
+  async fetch(config: WeatherConfig, ctx: ProviderContext): Promise<WeatherData> {
+    const url = `https://api.meteoam.it/deda-meteograms/api/GetMeteogram/preset1/${config.lat},${config.lon}`;
+    const res = await fetch(url, {
+      headers: config.userAgent ? { 'User-Agent': config.userAgent } : {},
+    });
+    if (!res.ok) {
+      throw new Error(`MeteoAM API error: ${res.status}`);
+    }
+    const data = (await res.json()) as MeteoAmResponse;
+
+    // The API returns a column-oriented dataset: `paramlist` names each series,
+    // `timeseries` holds the ISO timestamps, and `datasets["0"][paramIdx][timeIdx]`
+    // holds the value. All temperatures are Celsius, wind (`wspd`) is m/s,
+    // pressure (`pmsl`) is hPa.
+    const paramlist: string[] = data.paramlist ?? [];
+    const timeseries: string[] = data.timeseries ?? [];
+    const dataset: Record<string, Record<string, unknown>> = data.datasets?.['0'] ?? {};
+    if (paramlist.length === 0 || timeseries.length === 0) {
+      throw new Error('MeteoAM returned no timeseries data');
+    }
+
+    const idx = (name: string): number => paramlist.indexOf(name);
+    const valueAt = (name: string, t: number): number | undefined => {
+      const pi = idx(name);
+      if (pi < 0) return undefined;
+      const raw = dataset[String(pi)]?.[String(t)];
+      const num = typeof raw === 'number' ? raw : Number(raw);
+      return Number.isFinite(num) ? num : undefined;
+    };
+    const iconAt = (t: number): string => {
+      const pi = idx('icon');
+      const raw = pi >= 0 ? dataset[String(pi)]?.[String(t)] : undefined;
+      return typeof raw === 'string' ? raw : String(raw ?? '');
+    };
+
+    // Current conditions: the entry at (or just before) "now"; fall back to the
+    // first timestep for stale/edge data.
+    const nowMs = Date.now();
+    let currentIdx = 0;
+    for (let t = 0; t < timeseries.length; t++) {
+      const ts = new Date(timeseries[t] ?? '').getTime();
+      if (Number.isFinite(ts) && ts <= nowMs) currentIdx = t;
+    }
+
+    const imperial = ctx.unitSystem === 'imperial';
+    const curTempC = valueAt('2t', currentIdx) ?? 0;
+    const curWindMs = valueAt('wspd', currentIdx) ?? 0;
+    const condition = normalizeMeteoAmCondition(iconAt(currentIdx));
+
+    // ── Rolling ~24h hourly strip: from "now", 3-hour steps, up to 8 points ──
+    const hourly: WeatherHourlyEntry[] = [];
+    for (let t = currentIdx; t < timeseries.length && hourly.length < 8; t += 3) {
+      const time = timeseries[t];
+      const tempC = valueAt('2t', t);
+      if (!time || tempC == null) continue;
+      const cond = normalizeMeteoAmCondition(iconAt(t));
+      hourly.push({
+        time: new Date(time).toISOString(),
+        temp: imperial ? celsiusToFahrenheit(tempC) : Math.round(tempC),
+        condition: cond,
+        icon: conditionToIcon(cond),
+      });
+    }
+
+    // ── Daily forecast from extrainfo.stats (skip today; up to 5 days) ──────
+    const stats: MeteoAmStat[] = data.extrainfo?.stats ?? [];
+    const todayDate = new Date().toISOString().slice(0, 10);
+    const forecast: WeatherForecastEntry[] = [];
+    for (const s of stats) {
+      if (forecast.length >= 5) break;
+      const date =
+        typeof s.localDate === 'string' ? s.localDate.slice(0, 10) : undefined;
+      if (!date || date === todayDate) continue;
+      const maxC = Number(s.maxCelsius);
+      const minC = Number(s.minCelsius);
+      // Skip days with missing/invalid min/max so the strip never shows NaN.
+      if (!Number.isFinite(maxC) || !Number.isFinite(minC)) continue;
+      const cond = normalizeMeteoAmCondition(String(s.icon ?? ''));
+      forecast.push({
+        date,
+        tempMin: imperial ? celsiusToFahrenheit(minC) : Math.round(minC),
+        tempMax: imperial ? celsiusToFahrenheit(maxC) : Math.round(maxC),
+        condition: cond,
+        icon: conditionToIcon(cond),
+      });
+    }
+
+    const pressure = valueAt('pmsl', currentIdx);
+
+    return {
+      temperature: imperial ? celsiusToFahrenheit(curTempC) : Math.round(curTempC),
+      feelsLike: imperial ? celsiusToFahrenheit(curTempC) : Math.round(curTempC),
+      humidity: Math.round(valueAt('r', currentIdx) ?? 0),
+      windSpeed: imperial ? msToMph(curWindMs) : Math.round(curWindMs * 10) / 10,
+      windDirection: Math.round(valueAt('wdir', currentIdx) ?? 0),
+      condition,
+      icon: conditionToIcon(condition),
+      description: canonicalConditionDescription(condition, ctx.language),
+      forecast,
+      hourly,
+      unitSystem: ctx.unitSystem,
+      generatedAt: new Date().toISOString(),
+      // MeteoAM does not return a place name or sunrise/sunset in this payload,
+      // so those sections auto-hide (same as MET Norway).
+      ...(pressure != null ? { pressure: Math.round(pressure), pressureUnit: 'hPa' } : {}),
+      labels: buildLabels(ctx.language),
+    };
+  },
+};
+
 // ─── Sub-Provider Registry ─────────────────────────────────────────────────────
 
 const subProviders = new Map<string, WeatherSubProvider>();
 subProviders.set('openweathermap', openWeatherMapSubProvider);
 subProviders.set('metno', metNoSubProvider);
+subProviders.set('openmeteo', openMeteoSubProvider);
+subProviders.set('meteoam', meteoAmSubProvider);
 
 // ─── Weather Widget Provider ───────────────────────────────────────────────────
 
