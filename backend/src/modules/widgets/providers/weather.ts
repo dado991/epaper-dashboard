@@ -725,7 +725,7 @@ function buildForecastStrip(
     })
     .join('');
   return (
-    `<div style="flex:1;display:flex;align-items:center;gap:4px;overflow:hidden;border-top:1px solid #ccc;padding-top:6px">` +
+    `<div style="flex:1;display:flex;align-items:flex-start;gap:4px;overflow:hidden;border-top:1px solid #ccc;padding-top:6px">` +
     items +
     `</div>`
   );
@@ -753,7 +753,7 @@ function buildHourlyStrip(
     )
     .join('');
   return (
-    `<div style="flex:1;display:flex;align-items:center;gap:2px;overflow:hidden;border-top:1px solid #ccc;padding-top:6px">` +
+    `<div style="flex:1;display:flex;align-items:flex-start;gap:2px;overflow:hidden;border-top:1px solid #ccc;padding-top:6px">` +
     items +
     `</div>`
   );
