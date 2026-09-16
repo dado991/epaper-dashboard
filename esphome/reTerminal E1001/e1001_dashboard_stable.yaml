@@ -208,13 +208,16 @@ globals:
 # Fonts
 # =============================================================================
 font:
-  # VT323 — a monospaced bitmap font modeled on the DEC VT320 terminal. Its
-  # fixed pixel grid thresholds cleanly to 1-bit e-paper (no anti-alias fuzz),
-  # and being monospaced the battery/temp/humidity/time values line up like a
-  # real LCD readout. Rendered at 18px to fit inside the ~20px status band.
-  - file: "gfonts://VT323"
+  # Silkscreen — a true dot-matrix / LCD-style pixel bitmap font (SIL OFL,
+  # served via Google Fonts). Its hard pixel grid thresholds cleanly to 1-bit
+  # e-paper with no anti-alias fuzz, giving the status readout a genuine
+  # dot-matrix LCD look. Rendered at 16px so the (slightly chunkier than VT323)
+  # glyphs still fit inside the ~20px status band. glyphs: covers the exact
+  # characters the status bar prints so the built font stays small.
+  - file: "gfonts://Silkscreen"
     id: font_status
-    size: 18
+    size: 16
+    glyphs: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz .,:%-"
 
 # =============================================================================
 # Buses
