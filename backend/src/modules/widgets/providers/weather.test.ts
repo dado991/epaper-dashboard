@@ -209,6 +209,26 @@ describe('openWeatherMapSubProvider', () => {
     expect(day1!.condition).toBe('rain'); // id 500
   });
 
+  it('builds a rolling hourly strip from the 3-hourly forecast list', async () => {
+    const responses = new Map<string, any>();
+    responses.set('/weather?', owmCurrentFixture);
+    responses.set('/forecast?', owmForecastFixture);
+    globalThis.fetch = mockFetchResponses(responses) as any;
+
+    const config = { provider: 'openweathermap' as const, lat: 43.77, lon: 11.25, apiKey: 'test-key' };
+    const result = await openWeatherMapSubProvider.fetch(config, metricCtx);
+
+    expect(result.hourly).toBeDefined();
+    expect(result.hourly!.length).toBeGreaterThanOrEqual(2);
+    expect(result.hourly!.length).toBeLessThanOrEqual(8);
+    // First list entry: dt 1700006400, temp 20.1, id 500 (rain)
+    const first = result.hourly![0]!;
+    expect(first.time).toBe(new Date(1700006400 * 1000).toISOString());
+    expect(first.temp).toBe(20); // Math.round(20.1)
+    expect(first.condition).toBe('rain');
+    expect(first.icon).toBe('rainy');
+  });
+
   it('throws when apiKey is missing', async () => {
     const config = { provider: 'openweathermap' as const, lat: 43.77, lon: 11.25 };
     await expect(openWeatherMapSubProvider.fetch(config, metricCtx)).rejects.toThrow('apiKey');
@@ -294,6 +314,36 @@ describe('metNoSubProvider', () => {
     expect(day16!.tempMin).toBe(12);
     expect(day16!.tempMax).toBe(20);
     expect(day16!.condition).toBe('rain'); // rain_day
+  });
+
+  it('builds a rolling hourly strip from the timeseries', async () => {
+    const responses = new Map<string, any>();
+    responses.set('api.met.no', metnoForecastFixture);
+    globalThis.fetch = mockFetchResponses(responses) as any;
+
+    const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'test-app/1.0' };
+    const result = await metNoSubProvider.fetch(config, metricCtx);
+
+    expect(result.hourly).toBeDefined();
+    expect(result.hourly!.length).toBeGreaterThanOrEqual(1);
+    // First timeseries entry: 2025-07-15T12:00:00Z, 18.5°C, partlycloudy_day → cloudy
+    const first = result.hourly![0]!;
+    expect(first.time).toBe('2025-07-15T12:00:00Z');
+    expect(first.temp).toBe(19); // Math.round(18.5)
+    expect(first.condition).toBe('cloudy');
+    expect(first.icon).toBe('cloud');
+  });
+
+  it('converts hourly temps to imperial when requested', async () => {
+    const responses = new Map<string, any>();
+    responses.set('api.met.no', metnoForecastFixture);
+    globalThis.fetch = mockFetchResponses(responses) as any;
+
+    const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'test-app/1.0' };
+    const result = await metNoSubProvider.fetch(config, imperialCtx);
+
+    // 18.5°C → 65°F
+    expect(result.hourly![0]!.temp).toBe(65);
   });
 
   it('sends User-Agent header', async () => {
@@ -404,5 +454,88 @@ describe('weatherProvider', () => {
     expect(html).toContain('Feels like 20°C');
     expect(html).toContain('Humidity 55%');
     expect(html).toContain('18/24');
+  });
+
+  it('renders the hourly strip when forecastRange is 24h', () => {
+    const data = {
+      temperature: 22,
+      feelsLike: 20,
+      humidity: 55,
+      windSpeed: 3.6,
+      windDirection: 210,
+      condition: 'cloudy',
+      icon: 'cloud',
+      description: 'few clouds',
+      forecast: [{ date: '2025-07-16', tempMin: 18, tempMax: 24, condition: 'clear', icon: 'sunny' }],
+      hourly: [
+        { time: '2025-07-15T12:00:00Z', temp: 21, condition: 'clear', icon: 'sunny' },
+        { time: '2025-07-15T15:00:00Z', temp: 23, condition: 'rain', icon: 'rainy' },
+      ],
+      unitSystem: 'metric' as const,
+      generatedAt: '2025-07-15T12:00:00Z',
+      labels: {
+        feelsLike: 'Feels like',
+        humidity: 'Humidity',
+        wind: 'Wind',
+        today: 'Today',
+        weekdaysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+        sunrise: 'Sunrise',
+        sunset: 'Sunset',
+        pressure: 'Pressure',
+        compass: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'],
+      },
+    };
+
+    const html = weatherProvider.render(data, {
+      provider: 'openweathermap',
+      lat: 0,
+      lon: 0,
+      apiKey: 'k',
+      forecastRange: '24h',
+    });
+
+    // Hourly temps are rendered with the unit label; the daily high/low is not.
+    expect(html).toContain('21°C');
+    expect(html).toContain('23°C');
+    expect(html).not.toContain('18/24');
+  });
+
+  it('legacy "today" range behaves like 24h (hourly strip)', () => {
+    const data = {
+      temperature: 22,
+      feelsLike: 20,
+      humidity: 55,
+      windSpeed: 3.6,
+      windDirection: 210,
+      condition: 'cloudy',
+      icon: 'cloud',
+      description: 'few clouds',
+      forecast: [{ date: '2025-07-16', tempMin: 18, tempMax: 24, condition: 'clear', icon: 'sunny' }],
+      hourly: [{ time: '2025-07-15T09:00:00Z', temp: 19, condition: 'clear', icon: 'sunny' }],
+      unitSystem: 'metric' as const,
+      generatedAt: '2025-07-15T12:00:00Z',
+      labels: {
+        feelsLike: 'Feels like',
+        humidity: 'Humidity',
+        wind: 'Wind',
+        today: 'Today',
+        weekdaysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+        sunrise: 'Sunrise',
+        sunset: 'Sunset',
+        pressure: 'Pressure',
+        compass: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'],
+      },
+    };
+
+    const html = weatherProvider.render(data, {
+      provider: 'openweathermap',
+      lat: 0,
+      lon: 0,
+      apiKey: 'k',
+      forecastRange: 'today',
+    });
+
+    expect(html).toContain('19°C');
+    expect(html).not.toContain('18/24');
   });
 });

@@ -23,6 +23,9 @@ import {
   _clearRegenerateInFlight,
   _clearGeneratePreviewInFlight,
   _getRegenerateInFlight,
+  getWidgetPreviewSize,
+  DEFAULT_PREVIEW_SIZE,
+  LARGE_PREVIEW_SIZE,
   type WidgetPreviewRendererOptions,
 } from './service.js';
 
@@ -529,7 +532,7 @@ describe('Widget preview pipeline', () => {
       await new Promise((r) => setTimeout(r, 50));
 
       expect(fetcher).toHaveBeenCalledWith(
-        `http://localhost:8082/internal/widget-preview/${widget.id}`,
+        `http://localhost:8082/internal/widget-preview/${widget.id}?w=400&h=300`,
         400,
         300,
       );
@@ -554,6 +557,49 @@ describe('Widget preview pipeline', () => {
       const calledUrl = (fetcher as ReturnType<typeof vi.fn>).mock.calls[0]![0] as string;
       const configParam = new URL(calledUrl).searchParams.get('config');
       expect(JSON.parse(configParam!)).toEqual(overrideConfig);
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // Preview size depends on layout (weather detailed-panel → larger)
+  // -----------------------------------------------------------------------
+
+  describe('preview size selection', () => {
+    it('uses the default size for non-weather widgets', () => {
+      expect(getWidgetPreviewSize('static_text', {})).toEqual(DEFAULT_PREVIEW_SIZE);
+      expect(getWidgetPreviewSize('immich', { layoutStyle: 'detailed-panel' })).toEqual(
+        DEFAULT_PREVIEW_SIZE,
+      );
+    });
+
+    it('uses the default size for a weather widget in the standard layout', () => {
+      expect(getWidgetPreviewSize('weather', {})).toEqual(DEFAULT_PREVIEW_SIZE);
+      expect(getWidgetPreviewSize('weather', { layoutStyle: 'standard' })).toEqual(
+        DEFAULT_PREVIEW_SIZE,
+      );
+    });
+
+    it('uses the large size for a weather widget in the detailed-panel layout', () => {
+      expect(getWidgetPreviewSize('weather', { layoutStyle: 'detailed-panel' })).toEqual(
+        LARGE_PREVIEW_SIZE,
+      );
+    });
+
+    it('generateWidgetPreview renders a detailed-panel weather widget at the large size', async () => {
+      const widget = await seedWidget(db);
+      const fetcher: RenderFetcher = vi.fn(async () => FAKE_PNG);
+      const options = makeOptions(fetcher);
+      const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
+      const overrideConfig = { provider: 'metno', lat: 0, lon: 0, layoutStyle: 'detailed-panel' };
+
+      await generateWidgetPreview(widget.id, 'weather', overrideConfig, ctx, options);
+
+      const [url, w, h] = (fetcher as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      expect(w).toBe(LARGE_PREVIEW_SIZE.width);
+      expect(h).toBe(LARGE_PREVIEW_SIZE.height);
+      const parsed = new URL(url as string);
+      expect(parsed.searchParams.get('w')).toBe(String(LARGE_PREVIEW_SIZE.width));
+      expect(parsed.searchParams.get('h')).toBe(String(LARGE_PREVIEW_SIZE.height));
     });
   });
 

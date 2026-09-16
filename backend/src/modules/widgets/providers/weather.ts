@@ -3,8 +3,16 @@ import { strings, type Language } from './i18n.js';
 
 // ─── Config & Data Types ───────────────────────────────────────────────────────
 
-/** How many days of forecast to show below the current conditions. */
-export type WeatherForecastRange = 'none' | 'today' | '3day' | '5day';
+/**
+ * What forecast to show below the current conditions.
+ * - `none`: current conditions only.
+ * - `24h`: a rolling 24-hour, 3-hourly strip (time + icon + temp).
+ * - `3day` / `5day`: daily strips (weekday/date + icon + high/low).
+ *
+ * `today` is a legacy alias for `24h`, kept so widgets saved before the rename
+ * keep working; it is treated identically to `24h`.
+ */
+export type WeatherForecastRange = 'none' | '24h' | 'today' | '3day' | '5day';
 
 /** How much per-item detail to render. */
 export type WeatherDetailDensity = 'compact' | 'normal' | 'detailed';
@@ -82,6 +90,16 @@ export interface WeatherForecastEntry {
   icon: string;
 }
 
+/** A single point in the rolling hourly (3-hourly) forecast strip. */
+export interface WeatherHourlyEntry {
+  /** ISO 8601 timestamp of this forecast point. */
+  time: string;
+  /** Temperature at this time, in the fetched unit system (already rounded). */
+  temp: number;
+  condition: string;
+  icon: string;
+}
+
 export interface WeatherData {
   temperature: number;
   feelsLike: number;
@@ -92,6 +110,13 @@ export interface WeatherData {
   icon: string;
   description: string;
   forecast: WeatherForecastEntry[];
+  /**
+   * Rolling hourly (3-hourly) forecast, ~next 24h. Built from data the
+   * providers already return (OWM 3-hourly `/forecast`, MET hourly timeseries)
+   * — no extra network calls. Empty/undefined for stale cached data that
+   * predates this field; the render falls back to the daily strip.
+   */
+  hourly?: WeatherHourlyEntry[];
   unitSystem: 'metric' | 'imperial';
   generatedAt: string;
   /**
@@ -303,6 +328,22 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
       forecast.push({ date, tempMin, tempMax, condition: cond, icon: conditionToIcon(cond) });
     }
 
+    // Rolling ~24h hourly strip. OWM's /forecast is already 3-hourly, so the
+    // first 8 entries cover the next 24 hours. No extra network call.
+    const hourly: WeatherHourlyEntry[] = [];
+    for (const entry of forecastData.list ?? []) {
+      if (hourly.length >= 8) break;
+      const time = typeof entry.dt === 'number' ? new Date(entry.dt * 1000).toISOString() : undefined;
+      if (!time) continue;
+      const cond = normalizeOwmCondition(entry.weather?.[0]?.id ?? 800);
+      hourly.push({
+        time,
+        temp: Math.round(entry.main?.temp ?? 0),
+        condition: cond,
+        icon: conditionToIcon(cond),
+      });
+    }
+
     return {
       temperature: Math.round(current.main?.temp ?? 0),
       feelsLike: Math.round(current.main?.feels_like ?? 0),
@@ -315,6 +356,7 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
       icon: conditionToIcon(condition),
       description: current.weather?.[0]?.description ?? '',
       forecast,
+      hourly,
       unitSystem: ctx.unitSystem,
       generatedAt: new Date().toISOString(),
       // Phase A extras (no extra network calls — all from the current payload).
@@ -423,6 +465,23 @@ export const metNoSubProvider: WeatherSubProvider = {
       forecast.push({ date, tempMin, tempMax, condition: cond, icon: conditionToIcon(cond) });
     }
 
+    // Rolling ~24h hourly strip. MET's timeseries is hourly, so take every 3rd
+    // entry to get 3-hourly steps (8 steps = 24h). No extra network call.
+    const hourly: WeatherHourlyEntry[] = [];
+    for (let i = 0; i < timeseries.length && hourly.length < 8; i += 3) {
+      const entry = timeseries[i];
+      const time = entry?.time;
+      const tempC = entry?.data?.instant?.details?.air_temperature;
+      if (typeof time !== 'string' || tempC == null) continue;
+      const sym =
+        entry.data?.next_1_hours?.summary?.symbol_code ??
+        entry.data?.next_6_hours?.summary?.symbol_code ??
+        'cloudy';
+      const cond = normalizeMetNoCondition(sym);
+      const temp = ctx.unitSystem === 'imperial' ? celsiusToFahrenheit(tempC) : Math.round(tempC);
+      hourly.push({ time, temp, condition: cond, icon: conditionToIcon(cond) });
+    }
+
     return {
       temperature,
       feelsLike,
@@ -433,6 +492,7 @@ export const metNoSubProvider: WeatherSubProvider = {
       icon: conditionToIcon(condition),
       description: metConditionDescription(symbolCode, ctx.language),
       forecast,
+      hourly,
       unitSystem: ctx.unitSystem,
       generatedAt: new Date().toISOString(),
       // Phase A extra: pressure (hPa). MET does not return a place name, and
@@ -511,13 +571,12 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
     const density: WeatherDetailDensity = config?.detailDensity ?? 'normal';
     const layout: WeatherLayoutStyle = config?.layoutStyle ?? 'standard';
 
-    const rangeToCount: Record<WeatherForecastRange, number> = {
-      none: 0,
-      today: 1,
-      '3day': 3,
-      '5day': 5,
-    };
-    const forecastDays = data.forecast.slice(0, rangeToCount[range]);
+    // '24h' (and legacy 'today') → rolling 3-hourly strip; '3day'/'5day' →
+    // that many daily cards; 'none' → no strip.
+    const isHourlyRange = range === '24h' || range === 'today';
+    const dayCount = range === '3day' ? 3 : range === '5day' ? 5 : 0;
+    const forecastDays = data.forecast.slice(0, dayCount);
+    const hourlyPoints = data.hourly ?? [];
 
     // ── Header (icon + big temp + optional location/date) ──────────────────
     const tempFontSize = density === 'compact' ? '40px' : '32px';
@@ -591,8 +650,16 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
         ? buildTempGraph(data.forecast, unitLabel)
         : '';
 
-    // ── Forecast strip ──────────────────────────────────────────────────────
-    const forecastHtml = buildForecastStrip(forecastDays, density, labels);
+    // ── Forecast strip (hourly for the 24h range, else daily) ───────────────
+    // The strip grows to fill the remaining vertical space so it doesn't leave
+    // a large empty gap at the bottom of a big slot. When the 24h range is
+    // selected but no hourly data is available (e.g. stale cache), fall back to
+    // a single daily card so the widget still shows something.
+    const forecastHtml = isHourlyRange
+      ? hourlyPoints.length > 0
+        ? buildHourlyStrip(hourlyPoints, unitLabel, labels)
+        : buildForecastStrip(data.forecast.slice(0, 1), density, labels)
+      : buildForecastStrip(forecastDays, density, labels);
 
     // ── Compose by layout ────────────────────────────────────────────────────
     if (layout === 'detailed-panel') {
@@ -641,21 +708,52 @@ function buildForecastStrip(
   labels: WeatherData['labels'],
 ): string {
   if (forecastDays.length === 0) return '';
-  const dayFontSize = density === 'compact' ? '16px' : '18px';
+  // Larger icons here (and the flex:1 wrapper below) let the strip grow to fill
+  // the remaining vertical space instead of leaving a big empty gap on a large
+  // slot. 'compact' stays a touch smaller.
+  const dayIconSize = density === 'compact' ? '24px' : '32px';
   const items = forecastDays
     .map((f) => {
       const dayLabel = density === 'detailed' ? weekdayLabel(f.date, labels) : f.date.slice(5);
       return (
-        `<div style="text-align:center;min-width:60px">` +
-        `<div style="font-size:11px">${escapeHtml(dayLabel)}</div>` +
-        `<span class="material-symbols" style="font-size:${dayFontSize}">${escapeHtml(f.icon)}</span>` +
-        `<div style="font-size:11px">${f.tempMin}/${f.tempMax}</div>` +
+        `<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:52px">` +
+        `<div style="font-size:12px">${escapeHtml(dayLabel)}</div>` +
+        `<span class="material-symbols" style="font-size:${dayIconSize}">${escapeHtml(f.icon)}</span>` +
+        `<div style="font-size:13px">${f.tempMin}/${f.tempMax}</div>` +
         `</div>`
       );
     })
     .join('');
   return (
-    `<div style="display:flex;gap:4px;overflow:hidden;border-top:1px solid #ccc;padding-top:6px">` +
+    `<div style="flex:1;display:flex;align-items:center;gap:4px;overflow:hidden;border-top:1px solid #ccc;padding-top:6px">` +
+    items +
+    `</div>`
+  );
+}
+
+/**
+ * Builds the rolling hourly (3-hourly) strip used for the '24h' forecast range:
+ * a row of columns each showing the local time (HH:MM), a condition icon, and
+ * the temperature. Grows to fill the remaining vertical space.
+ */
+function buildHourlyStrip(
+  hourly: WeatherHourlyEntry[],
+  unitLabel: string,
+  _labels: WeatherData['labels'],
+): string {
+  if (hourly.length === 0) return '';
+  const items = hourly
+    .map(
+      (h) =>
+        `<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:44px">` +
+        `<div style="font-size:12px">${escapeHtml(formatTime(h.time))}</div>` +
+        `<span class="material-symbols" style="font-size:28px">${escapeHtml(h.icon)}</span>` +
+        `<div style="font-size:13px">${h.temp}${escapeHtml(unitLabel)}</div>` +
+        `</div>`,
+    )
+    .join('');
+  return (
+    `<div style="flex:1;display:flex;align-items:center;gap:2px;overflow:hidden;border-top:1px solid #ccc;padding-top:6px">` +
     items +
     `</div>`
   );

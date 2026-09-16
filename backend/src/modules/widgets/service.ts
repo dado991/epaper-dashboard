@@ -12,6 +12,37 @@ import type { Logger } from '../../logger.js';
 import type { RenderFetcher } from '../render/dashboardRenderer.js';
 import { applyConversionToPng, normalizeConversionMode } from '../render/conversion.js';
 
+/** Widget preview canvas size in device pixels. */
+export interface PreviewSize {
+  width: number;
+  height: number;
+}
+
+/** The default (small) widget preview size used for most widget types. */
+export const DEFAULT_PREVIEW_SIZE: PreviewSize = { width: 400, height: 300 };
+
+/**
+ * A larger landscape preview used for widgets whose layout is designed to fill
+ * a big slot. Matches the reTerminal E1001's 800×480 panel so the preview shows
+ * the layout at its intended proportions instead of squeezing it into 400×300.
+ */
+export const LARGE_PREVIEW_SIZE: PreviewSize = { width: 800, height: 480 };
+
+/**
+ * Chooses the preview canvas size for a widget from its type and config. The
+ * weather widget's `detailed-panel` layout is meant for large slots, so it
+ * previews at {@link LARGE_PREVIEW_SIZE}; everything else uses the default.
+ */
+export function getWidgetPreviewSize(widgetType: string, config: unknown): PreviewSize {
+  if (widgetType === 'weather') {
+    const cfg = (config ?? {}) as Record<string, unknown>;
+    if (cfg.layoutStyle === 'detailed-panel') {
+      return LARGE_PREVIEW_SIZE;
+    }
+  }
+  return DEFAULT_PREVIEW_SIZE;
+}
+
 /**
  * Extracts the conversion mode and threshold value from a widget config object
  * so a preview screenshot can be quantized the same way the widget will appear
@@ -263,9 +294,13 @@ async function doRegenerateWidgetPreview(
       }
     }
 
-    // Step 2: Render the preview via the render service
-    const previewUrl = `${options.internalRenderBaseUrl}/internal/widget-preview/${widgetId}`;
-    const screenshot = await options.fetcher(previewUrl, 400, 300);
+    // Step 2: Render the preview via the render service. Size can depend on the
+    // config (e.g. the weather 'detailed-panel' layout previews larger); pass
+    // it to the render-target so its HTML canvas matches the screenshot.
+    const { width, height } = getWidgetPreviewSize(widgetType, config);
+    const previewUrl =
+      `${options.internalRenderBaseUrl}/internal/widget-preview/${widgetId}?w=${width}&h=${height}`;
+    const screenshot = await options.fetcher(previewUrl, width, height);
 
     // Step 2b: Apply the widget's configured conversion so the persisted
     // preview matches the e-paper appearance (Requirement: preview reflects
@@ -339,14 +374,18 @@ export function generateWidgetPreview(
   if (existing) return existing;
 
   const work = (async (): Promise<Buffer> => {
+    // The preview size can depend on the (possibly unsaved) config — e.g. the
+    // weather widget's 'detailed-panel' layout previews larger. The size is
+    // passed to the render-target so its HTML canvas matches the screenshot.
+    const { width, height } = getWidgetPreviewSize(_widgetType, overrideConfig);
+
     // Build the internal preview URL with the config override as a query param
     const configJson = JSON.stringify(overrideConfig);
     const previewUrl =
       `${options.internalRenderBaseUrl}/internal/widget-preview/${widgetId}` +
-      `?config=${encodeURIComponent(configJson)}`;
+      `?config=${encodeURIComponent(configJson)}&w=${width}&h=${height}`;
 
-    // Render at the standard 400×300 widget preview size
-    const screenshot = await options.fetcher(previewUrl, 400, 300);
+    const screenshot = await options.fetcher(previewUrl, width, height);
 
     // Apply the conversion selected in the (possibly unsaved) override config
     // so the live preview reflects the e-paper appearance. 'none' passes the

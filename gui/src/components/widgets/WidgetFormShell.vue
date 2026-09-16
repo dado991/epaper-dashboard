@@ -2,7 +2,7 @@
 import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { updateWidget, ApiError } from '../../api';
-import { AppRadioGroup, AppSlider } from '../controls';
+import { AppRadioGroup, AppSlider, AppCollapsible } from '../controls';
 import type { RadioOption } from '../controls/AppRadioGroup.vue';
 
 export interface TypeFormExposed {
@@ -75,6 +75,12 @@ const showRefreshInterval = computed(() => {
   if (props.widgetType === 'static_image' && !childShowRefreshInterval.value) return false;
   return true;
 });
+
+// Label of the currently selected conversion mode, shown in the collapsed
+// section's summary so users see the choice without expanding.
+const conversionLabel = computed(
+  () => conversionOptions.find((o) => o.value === conversionMode.value)?.label ?? conversionMode.value,
+);
 
 function onUpdateShowRefreshInterval(show: boolean) {
   childShowRefreshInterval.value = show;
@@ -163,8 +169,11 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
       </p>
     </div>
 
-    <div class="form-group">
-      <label id="widget-conversion-label">Grayscale Conversion Method</label>
+    <AppCollapsible
+      title="Grayscale Conversion"
+      :hint="conversionLabel"
+      data-testid="widget-conversion-collapsible"
+    >
       <p class="help-text">Choose how colors and grays are converted for the display.</p>
       <AppRadioGroup
         v-model="conversionMode"
@@ -173,23 +182,23 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
         aria-label="Grayscale Conversion Method"
         data-testid="widget-conversion-mode"
       />
-    </div>
 
-    <div v-if="conversionMode === 'threshold'" class="form-group">
-      <label for="widget-threshold">Brightness Cutoff (0–255)</label>
-      <p class="help-text">
-        Pixels brighter than this value turn white; darker ones turn black. Default 128 is a
-        balanced midpoint.
-      </p>
-      <AppSlider
-        v-model="thresholdValue"
-        :min="0"
-        :max="255"
-        :step="1"
-        aria-label="Brightness cutoff"
-        data-testid="widget-threshold-value"
-      />
-    </div>
+      <div v-if="conversionMode === 'threshold'" class="form-group threshold-group">
+        <label for="widget-threshold">Brightness Cutoff (0–255)</label>
+        <p class="help-text">
+          Pixels brighter than this value turn white; darker ones turn black. Default 128 is a
+          balanced midpoint.
+        </p>
+        <AppSlider
+          v-model="thresholdValue"
+          :min="0"
+          :max="255"
+          :step="1"
+          aria-label="Brightness cutoff"
+          data-testid="widget-threshold-value"
+        />
+      </div>
+    </AppCollapsible>
     <!-- Type-specific form slot -->
     <slot
       :set-type-form-ref="setTypeFormRef"
@@ -239,6 +248,10 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
 
 .form-actions {
   margin-top: var(--space-4);
+}
+
+.threshold-group {
+  margin-top: var(--space-3);
 }
 
 .success-msg {

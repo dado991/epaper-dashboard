@@ -108,7 +108,7 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
     },
   );
 
-  app.get<{ Params: { id: string }; Querystring: { config?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { config?: string; w?: string; h?: string } }>(
     '/internal/widget-preview/:id',
     async (request, reply) => {
       const widgetId = Number.parseInt(request.params.id, 10);
@@ -207,9 +207,22 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
         }
       }
 
+      // Preview canvas size. Defaults to 400×300; callers (the preview
+      // pipeline) may request a larger size via w/h for layouts meant for big
+      // slots (e.g. the weather 'detailed-panel'). Values are clamped to a
+      // sane range so a bad query param can't produce a huge/zero canvas.
+      const query = request.query as { w?: string; h?: string };
+      const clampDim = (raw: string | undefined, fallback: number): number => {
+        const n = Number.parseInt(raw ?? '', 10);
+        if (!Number.isFinite(n)) return fallback;
+        return Math.min(2000, Math.max(100, n));
+      };
+      const width = clampDim(query.w, 400);
+      const height = clampDim(query.h, 300);
+
       const html = renderWidgetPreviewHtml(widget.type, config, data, {
-        width: 400,
-        height: 300,
+        width,
+        height,
       });
 
       return reply.type('text/html; charset=utf-8').send(html);
