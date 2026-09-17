@@ -532,7 +532,7 @@ display:
       // COLOR_OFF as "on", COLOR_ON as "off" — to correct it. The status bar
       // below draws with its own explicit colors and is unaffected.
       if (id(dashboard_image).get_width() > 0) {
-        it.image(0, 0, id(dashboard_image), COLOR_OFF, COLOR_ON);
+        it.image(0, 0, id(dashboard_image), COLOR_ON, COLOR_OFF);
       } else {
         it.printf(400, 220, id(font_status), TextAlign::CENTER,
                   "Waiting for dashboard image...");
@@ -545,11 +545,11 @@ display:
       const int bar_w = 360;                // right-side width only (not full)
       const int bar_x = 800 - bar_w;        // left edge of the band (440)
       const int bar_y = 0;                  // top edge of the band
-      const int text_y = bar_y + 2;         // small top padding for the text
+      const int text_y = bar_y;             // small top padding for the text
       const int text_x = 800 - 4;           // right edge minus small padding
 
-      it.filled_rectangle(bar_x, bar_y, bar_w, bar_h, COLOR_ON);  // white fill
-      it.rectangle(bar_x, bar_y, bar_w, bar_h, COLOR_OFF);        // thin black border
+      it.filled_rectangle(bar_x, bar_y, bar_w, bar_h, COLOR_OFF);  // white fill
+      it.rectangle(bar_x, bar_y, bar_w, bar_h, COLOR_ON);        // thin black border
 
       // Battery
       char batt[24];
@@ -585,10 +585,10 @@ display:
       }
 
       if (id(last_download_failed)) {
-        it.printf(text_x, text_y, id(font_status), COLOR_OFF, TextAlign::TOP_RIGHT,
+        it.printf(text_x, text_y, id(font_status), COLOR_ON, TextAlign::TOP_RIGHT,
                   "Batt %s  %s  %s  fetch failed", batt, temp, hum);
       } else {
-        it.printf(text_x, text_y, id(font_status), COLOR_OFF, TextAlign::TOP_RIGHT,
+        it.printf(text_x, text_y, id(font_status), COLOR_ON, TextAlign::TOP_RIGHT,
                   "Batt %s  %s  %s  Upd %s", batt, temp, hum, upd);
       }
 
