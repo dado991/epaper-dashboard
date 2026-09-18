@@ -80,13 +80,8 @@ onMounted(async () => {
     device.value = dev;
     schedules.value = entries;
 
-    compatibleDashboards.value = allDashboards.filter(
-      (d) =>
-        d.resolutionWidth === dev.resolutionWidth &&
-        d.resolutionHeight === dev.resolutionHeight &&
-        d.orientation === dev.orientation &&
-        d.colorMode === dev.colorMode,
-    );
+    // Orientation-only compatibility match (Req 1.6).
+    compatibleDashboards.value = allDashboards.filter((d) => d.orientation === dev.orientation);
 
     if (dev.activeDashboardId) {
       selectedDefaultId.value = dev.activeDashboardId;

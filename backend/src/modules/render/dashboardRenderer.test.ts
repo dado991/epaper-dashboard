@@ -10,10 +10,12 @@
  * - Fetch failure preserves prior widget data (Req 10.2)
  * - Screenshot failure leaves render_cache untouched
  * - Independent dashboardIds render concurrently without blocking each other
+ * - In-flight guard keyed by (dashboardId, deviceId): same dashboard on
+ *   different devices renders concurrently and produces independent cache rows
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import sharp from 'sharp';
 import { createTestDb } from '../../db/testHelpers.js';
 import type { DbClient } from '../../db/client.js';
@@ -37,21 +39,56 @@ async function fakePng(): Promise<Buffer> {
     .toBuffer();
 }
 
-/** Inserts a minimal dashboard and returns its id. */
+/**
+ * Inserts a minimal dashboard and returns its row. Dashboards no longer carry
+ * resolution/color — those live on the device profile (Req 1.7).
+ */
 async function seedDashboard(db: DbClient, overrides: Partial<typeof schema.dashboards.$inferInsert> = {}) {
   const [row] = await db
     .insert(schema.dashboards)
     .values({
       name: 'Test Dashboard',
       layoutTemplate: 'single',
-      resolutionWidth: 4,
-      resolutionHeight: 4,
       orientation: 'landscape',
-      colorMode: 'monochrome',
       ...overrides,
     })
     .returning();
   return row!;
+}
+
+/**
+ * Inserts a device carrying the Device_Profile fields the render pipeline
+ * needs (resolution/orientation drive the screenshot size; colorModel /
+ * conversionAlgorithm drive the whole-screen conversion). Defaults to a 4x4
+ * mono screen matching {@link fakePng}; override resolution for the URL test.
+ */
+async function seedDevice(db: DbClient, overrides: Partial<typeof schema.devices.$inferInsert> = {}) {
+  const [row] = await db
+    .insert(schema.devices)
+    .values({
+      name: 'Test Device',
+      deviceTokenHash: `hash-${Math.random().toString(36).slice(2)}`,
+      resolutionWidth: 4,
+      resolutionHeight: 4,
+      orientation: 'landscape',
+      colorModel: '1bit-mono',
+      conversionAlgorithm: 'threshold',
+      conversionThreshold: 128,
+      imageFormat: 'png',
+      ...overrides,
+    })
+    .returning();
+  return row!;
+}
+
+/** Reads the render_cache row for a (dashboardId, deviceId) pair. */
+async function findCache(db: DbClient, dashboardId: number, deviceId: number) {
+  return db.query.renderCache.findFirst({
+    where: and(
+      eq(schema.renderCache.dashboardId, dashboardId),
+      eq(schema.renderCache.deviceId, deviceId),
+    ),
+  });
 }
 
 /** Inserts a minimal widget and returns its id. */
@@ -198,13 +235,14 @@ describe('DashboardRenderer', () => {
      * and the render fetcher is invoked at most once.
      */
 
-    it('two concurrent renderNow(sameId) calls coalesce into one fetch', async () => {
+    it('two concurrent renderNow(sameId, sameDevice) calls coalesce into one fetch', async () => {
       const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
       const renderer = createRenderer();
 
-      // Issue two calls without awaiting the first
-      const p1 = renderer.renderNow(dashboard.id);
-      const p2 = renderer.renderNow(dashboard.id);
+      // Issue two calls for the SAME (dashboard, device) without awaiting the first
+      const p1 = renderer.renderNow(dashboard.id, device.id);
+      const p2 = renderer.renderNow(dashboard.id, device.id);
 
       const [r1, r2] = await Promise.all([p1, p2]);
 
@@ -215,8 +253,65 @@ describe('DashboardRenderer', () => {
       expect(mockFetcher).toHaveBeenCalledTimes(1);
     });
 
+    it('same dashboard, different devices do NOT coalesce (device-keyed guard)', async () => {
+      // Key new property (Req 8.3): the in-flight guard is keyed by
+      // (dashboardId, deviceId), so two devices rendering the SAME dashboard
+      // run concurrently — both fetchers fire, both are in-flight at once, and
+      // two independent render_cache rows are produced.
+      const dashboard = await seedDashboard(db);
+      const devA = await seedDevice(db, { name: 'Device A' });
+      const devB = await seedDevice(db, { name: 'Device B' });
+
+      let resolveA!: (buf: Buffer) => void;
+      let resolveB!: (buf: Buffer) => void;
+      let fetcherAInvoked!: () => void;
+      let fetcherBInvoked!: () => void;
+      const fetcherACalledPromise = new Promise<void>((r) => { fetcherAInvoked = r; });
+      const fetcherBCalledPromise = new Promise<void>((r) => { fetcherBInvoked = r; });
+
+      // Both devices share the same dashboardId, so distinguish by the
+      // `?device=` query param rather than the dashboard path segment.
+      const controlledFetcher: RenderFetcher = vi.fn((url: string) => {
+        if (url.includes(`device=${devA.id}`)) {
+          fetcherAInvoked();
+          return new Promise<Buffer>((resolve) => { resolveA = resolve; });
+        }
+        fetcherBInvoked();
+        return new Promise<Buffer>((resolve) => { resolveB = resolve; });
+      });
+
+      const renderer = createRenderer(controlledFetcher);
+
+      const pA = renderer.renderNow(dashboard.id, devA.id);
+      const pB = renderer.renderNow(dashboard.id, devB.id);
+
+      // Both fetchers invoked — the renders did NOT coalesce
+      await Promise.all([fetcherACalledPromise, fetcherBCalledPromise]);
+
+      // Both in-flight simultaneously for the same dashboard, distinct devices
+      expect(renderer.isInFlight(dashboard.id, devA.id)).toBe(true);
+      expect(renderer.isInFlight(dashboard.id, devB.id)).toBe(true);
+
+      resolveB(pngBuf);
+      resolveA(pngBuf);
+
+      const [rA, rB] = await Promise.all([pA, pB]);
+      expect(rA).not.toBeNull();
+      expect(rB).not.toBeNull();
+
+      // Two independent fetches, one per device
+      expect(controlledFetcher).toHaveBeenCalledTimes(2);
+
+      // Two independent render_cache rows, one per (dashboard, device)
+      const cacheA = await findCache(db, dashboard.id, devA.id);
+      const cacheB = await findCache(db, dashboard.id, devB.id);
+      expect(cacheA).not.toBeNull();
+      expect(cacheB).not.toBeNull();
+    });
+
     it('isInFlight reports true while a render is in progress', async () => {
       const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
 
       let resolveFetch!: (buf: Buffer) => void;
       let fetcherInvoked!: () => void;
@@ -228,26 +323,27 @@ describe('DashboardRenderer', () => {
       });
       const renderer = createRenderer(slowFetcher);
 
-      const promise = renderer.renderNow(dashboard.id);
+      const promise = renderer.renderNow(dashboard.id, device.id);
 
       // Wait for the fetcher to actually be invoked (after internal DB queries)
       await fetcherCalledPromise;
-      expect(renderer.isInFlight(dashboard.id)).toBe(true);
+      expect(renderer.isInFlight(dashboard.id, device.id)).toBe(true);
 
       resolveFetch(pngBuf);
       await promise;
-      expect(renderer.isInFlight(dashboard.id)).toBe(false);
+      expect(renderer.isInFlight(dashboard.id, device.id)).toBe(false);
     });
 
     it('after the first render resolves, a new call starts a fresh render', async () => {
       const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
       const renderer = createRenderer();
 
-      await renderer.renderNow(dashboard.id);
+      await renderer.renderNow(dashboard.id, device.id);
       expect(mockFetcher).toHaveBeenCalledTimes(1);
 
       // A second call after completion should start a new render
-      await renderer.renderNow(dashboard.id);
+      await renderer.renderNow(dashboard.id, device.id);
       expect(mockFetcher).toHaveBeenCalledTimes(2);
     });
   });
@@ -267,6 +363,7 @@ describe('DashboardRenderer', () => {
 
     it('does not re-fetch a widget that was recently fetched', async () => {
       const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
       const widget = await seedWidget(db, {
         refreshIntervalSeconds: 3600,
         lastFetchedAt: new Date().toISOString(),
@@ -276,7 +373,7 @@ describe('DashboardRenderer', () => {
       await assignWidget(db, dashboard.id, widget.id);
 
       const renderer = createRenderer();
-      await renderer.renderNow(dashboard.id);
+      await renderer.renderNow(dashboard.id, device.id);
 
       // Verify widget data was NOT updated (lastDataJson unchanged)
       const after = await db.query.widgets.findFirst({
@@ -303,6 +400,7 @@ describe('DashboardRenderer', () => {
 
     it('fetches a widget that has never been fetched (null lastFetchedAt)', async () => {
       const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
       // Use a *live* widget type (datetime): static widgets are never fetched.
       const widget = await seedWidget(db, {
         type: 'datetime',
@@ -315,7 +413,7 @@ describe('DashboardRenderer', () => {
       await assignWidget(db, dashboard.id, widget.id);
 
       const renderer = createRenderer();
-      await renderer.renderNow(dashboard.id);
+      await renderer.renderNow(dashboard.id, device.id);
 
       const after = await db.query.widgets.findFirst({
         where: eq(schema.widgets.id, widget.id),
@@ -328,6 +426,7 @@ describe('DashboardRenderer', () => {
 
     it('fetches a widget whose data is stale (elapsed > interval)', async () => {
       const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
       const staleTime = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
       // Use a *live* widget type (datetime): static widgets are never fetched.
       const widget = await seedWidget(db, {
@@ -341,7 +440,7 @@ describe('DashboardRenderer', () => {
       await assignWidget(db, dashboard.id, widget.id);
 
       const renderer = createRenderer();
-      await renderer.renderNow(dashboard.id);
+      await renderer.renderNow(dashboard.id, device.id);
 
       const after = await db.query.widgets.findFirst({
         where: eq(schema.widgets.id, widget.id),
@@ -354,6 +453,7 @@ describe('DashboardRenderer', () => {
 
     it('preserves lastDataJson on fetch failure but updates status/timestamp (Req 10.2)', async () => {
       const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
       // Use a widget type whose provider will throw (google_calendar with invalid URL)
       const widget = await seedWidget(db, {
         type: 'google_calendar',
@@ -366,7 +466,7 @@ describe('DashboardRenderer', () => {
       await assignWidget(db, dashboard.id, widget.id);
 
       const renderer = createRenderer();
-      await renderer.renderNow(dashboard.id);
+      await renderer.renderNow(dashboard.id, device.id);
 
       const after = await db.query.widgets.findFirst({
         where: eq(schema.widgets.id, widget.id),
@@ -381,6 +481,7 @@ describe('DashboardRenderer', () => {
 
     it('skips fetching when widget type has no registered provider', async () => {
       const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
       const widget = await seedWidget(db, {
         type: 'nonexistent_provider',
         config: '{}',
@@ -393,7 +494,7 @@ describe('DashboardRenderer', () => {
 
       const renderer = createRenderer();
       // Should not throw — the renderer logs a warning and skips
-      await renderer.renderNow(dashboard.id);
+      await renderer.renderNow(dashboard.id, device.id);
 
       const after = await db.query.widgets.findFirst({
         where: eq(schema.widgets.id, widget.id),
@@ -419,6 +520,7 @@ describe('DashboardRenderer', () => {
 
     it('runs the screenshot even when no widget data changed', async () => {
       const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
       // Widget whose data is fresh (not due) — won't be re-fetched
       const widget = await seedWidget(db, {
         refreshIntervalSeconds: 3600,
@@ -429,24 +531,23 @@ describe('DashboardRenderer', () => {
       await assignWidget(db, dashboard.id, widget.id);
 
       const renderer = createRenderer();
-      const result = await renderer.renderNow(dashboard.id);
+      const result = await renderer.renderNow(dashboard.id, device.id);
 
       // Screenshot was taken despite no widget data change
       expect(mockFetcher).toHaveBeenCalledTimes(1);
       expect(result).not.toBeNull();
 
-      // render_cache was populated
-      const cached = await db.query.renderCache.findFirst({
-        where: eq(schema.renderCache.dashboardId, dashboard.id),
-      });
+      // render_cache was populated for this (dashboard, device)
+      const cached = await findCache(db, dashboard.id, device.id);
       expect(cached).not.toBeNull();
       expect(cached!.imageData).not.toBeNull();
     });
 
     it('runs the screenshot even when dashboard has no assigned widgets', async () => {
       const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
       const renderer = createRenderer();
-      const result = await renderer.renderNow(dashboard.id);
+      const result = await renderer.renderNow(dashboard.id, device.id);
 
       expect(mockFetcher).toHaveBeenCalledTimes(1);
       expect(result).not.toBeNull();
@@ -454,13 +555,12 @@ describe('DashboardRenderer', () => {
 
     it('persists to render_cache after every successful render', async () => {
       const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
       const renderer = createRenderer();
 
       // First render
-      await renderer.renderNow(dashboard.id);
-      const cached1 = await db.query.renderCache.findFirst({
-        where: eq(schema.renderCache.dashboardId, dashboard.id),
-      });
+      await renderer.renderNow(dashboard.id, device.id);
+      const cached1 = await findCache(db, dashboard.id, device.id);
       expect(cached1).not.toBeNull();
       const generatedAt1 = cached1!.generatedAt;
 
@@ -468,10 +568,8 @@ describe('DashboardRenderer', () => {
       await new Promise((r) => setTimeout(r, 10));
 
       // Second render
-      await renderer.renderNow(dashboard.id);
-      const cached2 = await db.query.renderCache.findFirst({
-        where: eq(schema.renderCache.dashboardId, dashboard.id),
-      });
+      await renderer.renderNow(dashboard.id, device.id);
+      const cached2 = await findCache(db, dashboard.id, device.id);
       expect(cached2).not.toBeNull();
       // generatedAt should have been updated (second render persists a new row)
       expect(cached2!.generatedAt).not.toBe(generatedAt1);
@@ -485,10 +583,12 @@ describe('DashboardRenderer', () => {
   describe('screenshot failure handling', () => {
     it('returns null and does not touch render_cache on screenshot failure', async () => {
       const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
 
-      // Seed an existing cache entry
+      // Seed an existing cache entry keyed by (dashboard, device)
       await db.insert(schema.renderCache).values({
         dashboardId: dashboard.id,
+        deviceId: device.id,
         imageData: Buffer.from('existing'),
         dataHash: 'existing-hash',
         generatedAt: '2024-01-01T00:00:00.000Z',
@@ -498,22 +598,29 @@ describe('DashboardRenderer', () => {
         throw new Error('render service unreachable');
       });
       const renderer = createRenderer(failingFetcher);
-      const result = await renderer.renderNow(dashboard.id);
+      const result = await renderer.renderNow(dashboard.id, device.id);
 
       expect(result).toBeNull();
 
       // Existing cache entry is untouched
-      const cached = await db.query.renderCache.findFirst({
-        where: eq(schema.renderCache.dashboardId, dashboard.id),
-      });
+      const cached = await findCache(db, dashboard.id, device.id);
       expect(cached!.imageData).toEqual(Buffer.from('existing'));
       expect(cached!.dataHash).toBe('existing-hash');
       expect(cached!.generatedAt).toBe('2024-01-01T00:00:00.000Z');
     });
 
     it('returns null for a non-existent dashboard', async () => {
+      const device = await seedDevice(db);
       const renderer = createRenderer();
-      const result = await renderer.renderNow(9999);
+      const result = await renderer.renderNow(9999, device.id);
+      expect(result).toBeNull();
+      expect(mockFetcher).not.toHaveBeenCalled();
+    });
+
+    it('returns null for a non-existent device', async () => {
+      const dashboard = await seedDashboard(db);
+      const renderer = createRenderer();
+      const result = await renderer.renderNow(dashboard.id, 9999);
       expect(result).toBeNull();
       expect(mockFetcher).not.toHaveBeenCalled();
     });
@@ -527,6 +634,7 @@ describe('DashboardRenderer', () => {
     it('different dashboardIds render concurrently without blocking each other', async () => {
       const dashA = await seedDashboard(db, { name: 'Dashboard A' });
       const dashB = await seedDashboard(db, { name: 'Dashboard B' });
+      const device = await seedDevice(db);
 
       let resolveA!: (buf: Buffer) => void;
       let resolveB!: (buf: Buffer) => void;
@@ -536,7 +644,7 @@ describe('DashboardRenderer', () => {
       const fetcherBCalledPromise = new Promise<void>((r) => { fetcherBInvoked = r; });
 
       const controlledFetcher: RenderFetcher = vi.fn((url: string) => {
-        if (url.includes(`/${dashA.id}`)) {
+        if (url.includes(`/internal/render/${dashA.id}?`)) {
           fetcherAInvoked();
           return new Promise<Buffer>((resolve) => { resolveA = resolve; });
         }
@@ -546,15 +654,15 @@ describe('DashboardRenderer', () => {
 
       const renderer = createRenderer(controlledFetcher);
 
-      const pA = renderer.renderNow(dashA.id);
-      const pB = renderer.renderNow(dashB.id);
+      const pA = renderer.renderNow(dashA.id, device.id);
+      const pB = renderer.renderNow(dashB.id, device.id);
 
       // Wait for both fetchers to be invoked (both started concurrently)
       await Promise.all([fetcherACalledPromise, fetcherBCalledPromise]);
 
       // Both should be in-flight simultaneously
-      expect(renderer.isInFlight(dashA.id)).toBe(true);
-      expect(renderer.isInFlight(dashB.id)).toBe(true);
+      expect(renderer.isInFlight(dashA.id, device.id)).toBe(true);
+      expect(renderer.isInFlight(dashB.id, device.id)).toBe(true);
 
       // Resolve them
       resolveB(pngBuf);
@@ -572,8 +680,10 @@ describe('DashboardRenderer', () => {
   // -----------------------------------------------------------------------
 
   describe('render URL construction', () => {
-    it('calls the fetcher with the correct internal render URL and resolution', async () => {
-      const dashboard = await seedDashboard(db, {
+    it('calls the fetcher with the correct internal render URL and device resolution', async () => {
+      const dashboard = await seedDashboard(db);
+      // Resolution now comes from the DEVICE profile, not the dashboard.
+      const device = await seedDevice(db, {
         resolutionWidth: 800,
         resolutionHeight: 480,
       });
@@ -586,10 +696,10 @@ describe('DashboardRenderer', () => {
       const exactFetcher: RenderFetcher = vi.fn(async () => largePng);
       const renderer = createRenderer(exactFetcher);
 
-      await renderer.renderNow(dashboard.id);
+      await renderer.renderNow(dashboard.id, device.id);
 
       expect(exactFetcher).toHaveBeenCalledWith(
-        `http://localhost:8082/internal/render/${dashboard.id}`,
+        `http://localhost:8082/internal/render/${dashboard.id}?device=${device.id}`,
         800,
         480,
       );

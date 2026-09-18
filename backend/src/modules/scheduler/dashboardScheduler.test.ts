@@ -34,24 +34,64 @@ async function seedDashboard(
     .values({
       name: 'Test Dashboard',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
       ...overrides,
     })
     .returning();
   return row!;
 }
 
-/** Inserts a render_cache row for a given dashboard. */
+let deviceTokenCounter = 0;
+
+/**
+ * Inserts a minimal device whose active dashboard is `activeDashboardId`, so
+ * the scheduler treats it as a render target. Renders are device-scoped now.
+ */
+async function seedDevice(
+  db: DbClient,
+  activeDashboardId: number,
+  overrides: Partial<typeof schema.devices.$inferInsert> = {},
+) {
+  const [row] = await db
+    .insert(schema.devices)
+    .values({
+      name: `Device ${deviceTokenCounter}`,
+      deviceTokenHash: `token-hash-${deviceTokenCounter++}`,
+      resolutionWidth: 800,
+      resolutionHeight: 480,
+      orientation: 'landscape',
+      colorModel: '1bit-mono',
+      conversionAlgorithm: 'threshold',
+      activeDashboardId,
+      ...overrides,
+    })
+    .returning();
+  return row!;
+}
+
+/**
+ * Seeds a dashboard plus a device that has it as its active dashboard, and
+ * returns both. This is the common render-target shape the scheduler iterates.
+ */
+async function seedTarget(
+  db: DbClient,
+  overrides: Partial<typeof schema.dashboards.$inferInsert> = {},
+) {
+  const dashboard = await seedDashboard(db, overrides);
+  const device = await seedDevice(db, dashboard.id);
+  return { dashboard, device };
+}
+
+/** Inserts a render_cache row for a given (dashboard, device) target. */
 async function seedRenderCache(
   db: DbClient,
   dashboardId: number,
+  deviceId: number,
   generatedAt: string,
 ) {
   await db.insert(schema.renderCache).values({
     dashboardId,
+    deviceId,
     imageData: Buffer.from('fake-png'),
     dataHash: 'fake-hash',
     generatedAt,
@@ -60,7 +100,7 @@ async function seedRenderCache(
 
 /** Creates a mock DashboardRenderer with a controllable renderNow. */
 function createMockRenderer(
-  renderNowImpl?: (id: number) => Promise<Buffer | null>,
+  renderNowImpl?: (dashboardId: number, deviceId: number) => Promise<Buffer | null>,
 ): DashboardRenderer {
   const fn = renderNowImpl ?? (async () => Buffer.from('ok'));
   return {
@@ -142,16 +182,16 @@ describe('DashboardScheduler', () => {
   // -----------------------------------------------------------------------
 
   describe('tick()', () => {
-    it('calls renderNow once per due dashboard', async () => {
-      const d1 = await seedDashboard(db, {
+    it('calls renderNow once per due (dashboard, device) target', async () => {
+      const t1 = await seedTarget(db, {
         name: 'Due 1',
         refreshIntervalSeconds: 3600,
       });
-      const d2 = await seedDashboard(db, {
+      const t2 = await seedTarget(db, {
         name: 'Due 2',
         refreshIntervalSeconds: 3600,
       });
-      // Both dashboards have no cache → both due
+      // Both targets have no cache → both due
 
       const renderer = createMockRenderer();
       const scheduler = new DashboardScheduler({
@@ -163,23 +203,23 @@ describe('DashboardScheduler', () => {
       const rendered = await scheduler.tick();
       expect(rendered).toBe(2);
       expect(renderer.renderNow).toHaveBeenCalledTimes(2);
-      expect(renderer.renderNow).toHaveBeenCalledWith(d1.id);
-      expect(renderer.renderNow).toHaveBeenCalledWith(d2.id);
+      expect(renderer.renderNow).toHaveBeenCalledWith(t1.dashboard.id, t1.device.id);
+      expect(renderer.renderNow).toHaveBeenCalledWith(t2.dashboard.id, t2.device.id);
     });
 
-    it('skips dashboards that are not due', async () => {
-      const d1 = await seedDashboard(db, {
+    it('skips targets that are not due', async () => {
+      const t1 = await seedTarget(db, {
         name: 'Due',
         refreshIntervalSeconds: 3600,
       });
-      const d2 = await seedDashboard(db, {
+      const t2 = await seedTarget(db, {
         name: 'Not Due',
         refreshIntervalSeconds: 3600,
       });
 
-      // d1: no cache row → due
-      // d2: recently rendered → not due
-      await seedRenderCache(db, d2.id, new Date().toISOString());
+      // t1: no cache row → due
+      // t2: recently rendered → not due
+      await seedRenderCache(db, t2.dashboard.id, t2.device.id, new Date().toISOString());
 
       const renderer = createMockRenderer();
       const scheduler = new DashboardScheduler({
@@ -191,11 +231,11 @@ describe('DashboardScheduler', () => {
       const rendered = await scheduler.tick();
       expect(rendered).toBe(1);
       expect(renderer.renderNow).toHaveBeenCalledTimes(1);
-      expect(renderer.renderNow).toHaveBeenCalledWith(d1.id);
+      expect(renderer.renderNow).toHaveBeenCalledWith(t1.dashboard.id, t1.device.id);
     });
 
-    it('treats a dashboard with no render_cache row as due', async () => {
-      await seedDashboard(db, { refreshIntervalSeconds: 3600 });
+    it('treats a target with no render_cache row as due', async () => {
+      await seedTarget(db, { refreshIntervalSeconds: 3600 });
 
       const renderer = createMockRenderer();
       const scheduler = new DashboardScheduler({
@@ -209,7 +249,7 @@ describe('DashboardScheduler', () => {
       expect(renderer.renderNow).toHaveBeenCalledTimes(1);
     });
 
-    it('returns 0 when no dashboards exist', async () => {
+    it('returns 0 when no devices exist', async () => {
       const renderer = createMockRenderer();
       const scheduler = new DashboardScheduler({
         db,
@@ -222,12 +262,28 @@ describe('DashboardScheduler', () => {
       expect(renderer.renderNow).not.toHaveBeenCalled();
     });
 
-    it('returns 0 when all dashboards are not due', async () => {
-      const d1 = await seedDashboard(db, { refreshIntervalSeconds: 3600 });
-      const d2 = await seedDashboard(db, { refreshIntervalSeconds: 3600 });
+    it('skips a dashboard that no device points at', async () => {
+      // Dashboard exists but no device has it active → not a render target.
+      await seedDashboard(db, { refreshIntervalSeconds: 3600 });
 
-      await seedRenderCache(db, d1.id, new Date().toISOString());
-      await seedRenderCache(db, d2.id, new Date().toISOString());
+      const renderer = createMockRenderer();
+      const scheduler = new DashboardScheduler({
+        db,
+        renderer,
+        intervalMs: 60_000,
+      });
+
+      const rendered = await scheduler.tick();
+      expect(rendered).toBe(0);
+      expect(renderer.renderNow).not.toHaveBeenCalled();
+    });
+
+    it('returns 0 when all targets are not due', async () => {
+      const t1 = await seedTarget(db, { refreshIntervalSeconds: 3600 });
+      const t2 = await seedTarget(db, { refreshIntervalSeconds: 3600 });
+
+      await seedRenderCache(db, t1.dashboard.id, t1.device.id, new Date().toISOString());
+      await seedRenderCache(db, t2.dashboard.id, t2.device.id, new Date().toISOString());
 
       const renderer = createMockRenderer();
       const scheduler = new DashboardScheduler({
@@ -255,13 +311,13 @@ describe('DashboardScheduler', () => {
      * in that same tick SHALL still have renderNow invoked.
      */
 
-    it('one dashboard render failure does not block others in the same tick', async () => {
-      const d1 = await seedDashboard(db, { name: 'Fails' });
-      const d2 = await seedDashboard(db, { name: 'Succeeds' });
+    it('one target render failure does not block others in the same tick', async () => {
+      const t1 = await seedTarget(db, { name: 'Fails' });
+      const t2 = await seedTarget(db, { name: 'Succeeds' });
       // Both due (no cache rows)
 
-      const renderer = createMockRenderer(async (id: number) => {
-        if (id === d1.id) {
+      const renderer = createMockRenderer(async (dashboardId: number) => {
+        if (dashboardId === t1.dashboard.id) {
           throw new Error('render service exploded');
         }
         return Buffer.from('ok');
@@ -273,19 +329,19 @@ describe('DashboardScheduler', () => {
         intervalMs: 60_000,
       });
 
-      // tick should NOT throw, even though d1's render fails
+      // tick should NOT throw, even though t1's render fails
       const rendered = await scheduler.tick();
 
-      // Both dashboards were attempted (both due)
+      // Both targets were attempted (both due)
       expect(rendered).toBe(2);
       expect(renderer.renderNow).toHaveBeenCalledTimes(2);
-      expect(renderer.renderNow).toHaveBeenCalledWith(d1.id);
-      expect(renderer.renderNow).toHaveBeenCalledWith(d2.id);
+      expect(renderer.renderNow).toHaveBeenCalledWith(t1.dashboard.id, t1.device.id);
+      expect(renderer.renderNow).toHaveBeenCalledWith(t2.dashboard.id, t2.device.id);
     });
 
-    it('all failures still returns the count of due dashboards attempted', async () => {
-      const d1 = await seedDashboard(db, { name: 'Fails A' });
-      const d2 = await seedDashboard(db, { name: 'Fails B' });
+    it('all failures still returns the count of due targets attempted', async () => {
+      await seedTarget(db, { name: 'Fails A' });
+      await seedTarget(db, { name: 'Fails B' });
 
       const renderer = createMockRenderer(async () => {
         throw new Error('everything broke');
@@ -310,7 +366,7 @@ describe('DashboardScheduler', () => {
   describe('overlap guard', () => {
     it('a second concurrent tick() returns 0 immediately', async () => {
       vi.useRealTimers(); // need real timers for promise scheduling
-      await seedDashboard(db, { name: 'Due Dashboard' });
+      await seedTarget(db, { name: 'Due Dashboard' });
 
       let resolveRender!: (buf: Buffer) => void;
       const renderer = createMockRenderer(
@@ -344,7 +400,7 @@ describe('DashboardScheduler', () => {
     });
 
     it('after first tick completes, a new tick proceeds normally', async () => {
-      await seedDashboard(db, { name: 'Dashboard' });
+      const target = await seedTarget(db, { name: 'Dashboard' });
 
       const renderer = createMockRenderer();
       const scheduler = new DashboardScheduler({
@@ -358,8 +414,12 @@ describe('DashboardScheduler', () => {
 
       // Seed fresh cache so second tick sees it as not-due
       // (this confirms the second tick actually ran its evaluation)
-      const dashboards = await db.select().from(schema.dashboards);
-      await seedRenderCache(db, dashboards[0]!.id, new Date().toISOString());
+      await seedRenderCache(
+        db,
+        target.dashboard.id,
+        target.device.id,
+        new Date().toISOString(),
+      );
 
       const second = await scheduler.tick();
       expect(second).toBe(0);
@@ -398,7 +458,7 @@ describe('DashboardScheduler', () => {
     });
 
     it('start() fires an immediate first tick', async () => {
-      await seedDashboard(db);
+      await seedTarget(db);
 
       const renderer = createMockRenderer();
       const scheduler = new DashboardScheduler({
@@ -447,7 +507,7 @@ describe('DashboardScheduler', () => {
     });
 
     it('periodic ticks fire at the configured interval', async () => {
-      await seedDashboard(db);
+      await seedTarget(db);
 
       const renderer = createMockRenderer();
       const scheduler = new DashboardScheduler({
@@ -487,11 +547,11 @@ describe('DashboardScheduler', () => {
      * A dashboard with no render_cache row is always due.
      */
 
-    it('renders a dashboard whose cache is older than its refresh interval', async () => {
-      const d = await seedDashboard(db, { refreshIntervalSeconds: 3600 });
+    it('renders a target whose cache is older than its refresh interval', async () => {
+      const t = await seedTarget(db, { refreshIntervalSeconds: 3600 });
       // Cache was generated 2 hours ago
       const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
-      await seedRenderCache(db, d.id, twoHoursAgo);
+      await seedRenderCache(db, t.dashboard.id, t.device.id, twoHoursAgo);
 
       const renderer = createMockRenderer();
       const scheduler = new DashboardScheduler({
@@ -502,14 +562,14 @@ describe('DashboardScheduler', () => {
 
       const rendered = await scheduler.tick();
       expect(rendered).toBe(1);
-      expect(renderer.renderNow).toHaveBeenCalledWith(d.id);
+      expect(renderer.renderNow).toHaveBeenCalledWith(t.dashboard.id, t.device.id);
     });
 
-    it('skips a dashboard whose cache is fresher than its refresh interval', async () => {
-      const d = await seedDashboard(db, { refreshIntervalSeconds: 3600 });
+    it('skips a target whose cache is fresher than its refresh interval', async () => {
+      const t = await seedTarget(db, { refreshIntervalSeconds: 3600 });
       // Cache was generated 5 minutes ago — not due yet
       const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
-      await seedRenderCache(db, d.id, fiveMinutesAgo);
+      await seedRenderCache(db, t.dashboard.id, t.device.id, fiveMinutesAgo);
 
       const renderer = createMockRenderer();
       const scheduler = new DashboardScheduler({
@@ -524,19 +584,19 @@ describe('DashboardScheduler', () => {
     });
 
     it('uses each dashboard own refreshIntervalSeconds independently', async () => {
-      const frequent = await seedDashboard(db, {
+      const frequent = await seedTarget(db, {
         name: 'Frequent',
         refreshIntervalSeconds: 900,  // 15 min
       });
-      const infrequent = await seedDashboard(db, {
+      const infrequent = await seedTarget(db, {
         name: 'Infrequent',
         refreshIntervalSeconds: 7200, // 2 hours
       });
 
       // Both rendered 30 minutes ago
       const thirtyMinAgo = new Date(Date.now() - 30 * 60 * 1000).toISOString();
-      await seedRenderCache(db, frequent.id, thirtyMinAgo);
-      await seedRenderCache(db, infrequent.id, thirtyMinAgo);
+      await seedRenderCache(db, frequent.dashboard.id, frequent.device.id, thirtyMinAgo);
+      await seedRenderCache(db, infrequent.dashboard.id, infrequent.device.id, thirtyMinAgo);
 
       const renderer = createMockRenderer();
       const scheduler = new DashboardScheduler({
@@ -549,8 +609,8 @@ describe('DashboardScheduler', () => {
       // 'Frequent' (15min interval, 30min elapsed) → due
       // 'Infrequent' (2h interval, 30min elapsed) → not due
       expect(rendered).toBe(1);
-      expect(renderer.renderNow).toHaveBeenCalledWith(frequent.id);
-      expect(renderer.renderNow).not.toHaveBeenCalledWith(infrequent.id);
+      expect(renderer.renderNow).toHaveBeenCalledWith(frequent.dashboard.id, frequent.device.id);
+      expect(renderer.renderNow).not.toHaveBeenCalledWith(infrequent.dashboard.id, infrequent.device.id);
     });
   });
 });

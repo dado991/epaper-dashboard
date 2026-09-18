@@ -11,7 +11,6 @@
  * Reuses the existing `SCHEDULER_INTERVAL_MS` env var (default 60 000 ms).
  */
 
-import { eq } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
@@ -106,12 +105,20 @@ export class DashboardScheduler {
   }
 
   /**
-   * Runs one tick: loads all dashboards, joins against `render_cache` for
-   * `generatedAt`, filters to due ones via `isDashboardDue`, and calls
-   * `renderer.renderNow()` for each with per-dashboard try/catch.
+   * Runs one tick: loads all devices that have an active dashboard, joins
+   * against `render_cache` (keyed by the composite (dashboardId, deviceId))
+   * for `generatedAt`, filters to due (dashboard, device) pairs via
+   * `isDashboardDue`, and calls `renderer.renderNow(dashboardId, deviceId)`
+   * for each with per-target try/catch.
    *
-   * Returns the count of dashboards that were due and had `renderNow`
-   * invoked (regardless of whether the render itself succeeded).
+   * Renders are device-scoped now — the Device_Profile drives resolution and
+   * conversion — so the scheduler iterates the devices that reference a
+   * dashboard rather than dashboards in isolation. NOTE (Phase 1): a dashboard
+   * with no device pointing at it is never rendered here; Phase 3 (task 18)
+   * will introduce the scheduled/lazy/floor selection logic.
+   *
+   * Returns the count of (dashboard, device) targets that were due and had
+   * `renderNow` invoked (regardless of whether the render itself succeeded).
    *
    * If a tick is already running, returns 0 immediately (overlap guard).
    */
@@ -124,34 +131,48 @@ export class DashboardScheduler {
     let renderedCount = 0;
 
     try {
-      // Load all dashboards
+      // Load all dashboards so we can resolve each one's refresh interval.
       const allDashboards = await this.db.select().from(schema.dashboards);
+      const dashboardById = new Map(allDashboards.map((d) => [d.id, d]));
 
-      // Load all render_cache rows so we can look up generatedAt per dashboard
+      // Load all devices with an active dashboard — these are the render targets.
+      const allDevices = await this.db.select().from(schema.devices);
+
+      // Load all render_cache rows so we can look up generatedAt per
+      // (dashboardId, deviceId) target.
       const cacheRows = await this.db.select().from(schema.renderCache);
-      const cacheByDashboardId = new Map(
-        cacheRows.map((row) => [row.dashboardId, row]),
+      const cacheByTarget = new Map(
+        cacheRows.map((row) => [`${row.dashboardId}:${row.deviceId}`, row]),
       );
 
       const now = new Date();
 
-      for (const dashboard of allDashboards) {
-        const cacheRow = cacheByDashboardId.get(dashboard.id);
+      for (const device of allDevices) {
+        const dashboardId = device.activeDashboardId;
+        if (dashboardId == null) {
+          continue;
+        }
+        const dashboard = dashboardById.get(dashboardId);
+        if (!dashboard) {
+          continue;
+        }
+
+        const cacheRow = cacheByTarget.get(`${dashboardId}:${device.id}`);
         const lastGeneratedAt = cacheRow?.generatedAt ?? null;
 
         if (!isDashboardDue(lastGeneratedAt, dashboard.refreshIntervalSeconds, now)) {
           continue;
         }
 
-        // Due — render with per-dashboard error isolation (Property 5)
+        // Due — render with per-target error isolation (Property 5)
         renderedCount++;
         try {
-          await this.renderer.renderNow(dashboard.id);
+          await this.renderer.renderNow(dashboardId, device.id);
         } catch (err) {
           this.logger?.error(
-            `Dashboard ${dashboard.id} render failed during scheduler tick: ${err}`,
+            `Dashboard ${dashboardId} render failed for device ${device.id} during scheduler tick: ${err}`,
           );
-          // Continue to next dashboard — do NOT rethrow
+          // Continue to next target — do NOT rethrow
         }
       }
     } catch (err) {

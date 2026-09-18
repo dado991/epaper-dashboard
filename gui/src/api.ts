@@ -130,13 +130,32 @@ export interface Schedule {
 }
 
 // --- Devices ---
+
+/** Device_Profile enums (mirror the backend device service unions). */
+export type ColorModel = '1bit-mono' | 'gray-4' | 'gray-16' | '7-color' | 'full-color';
+export type ConversionAlgorithm =
+  | 'none'
+  | 'threshold'
+  | 'dither'
+  | 'grayscale4'
+  | 'dither4'
+  | 'grayscale16'
+  | 'dither16'
+  | 'palette7';
+export type ImageFormat = 'png' | 'bmp' | 'jpeg' | 'raw';
+export type ScreenType = 'epaper' | 'eink' | 'oled' | 'lcd';
+
 export interface Device {
   id: number;
   name: string;
   resolutionWidth: number;
   resolutionHeight: number;
   orientation: string;
-  colorMode: string;
+  colorModel: string;
+  conversionAlgorithm: string;
+  conversionThreshold: number;
+  imageFormat: string;
+  screenType?: string | null;
   activeDashboardId: number | null;
   createdAt: string;
 }
@@ -158,7 +177,12 @@ export function createDevice(data: {
   resolutionWidth: number;
   resolutionHeight: number;
   orientation: string;
-  colorMode: string;
+  // Profile fields are optional on create — presets fill them server-side.
+  colorModel?: string;
+  conversionAlgorithm?: string;
+  conversionThreshold?: number;
+  imageFormat?: string;
+  screenType?: string;
 }) {
   return request<DeviceWithKey>('POST', '/api/devices', data);
 }
@@ -170,7 +194,11 @@ export function updateDevice(
     resolutionWidth?: number;
     resolutionHeight?: number;
     orientation?: string;
-    colorMode?: string;
+    colorModel?: string;
+    conversionAlgorithm?: string;
+    conversionThreshold?: number;
+    imageFormat?: string;
+    screenType?: string;
   },
 ) {
   return request<Device>('PATCH', `/api/devices/${id}`, data);

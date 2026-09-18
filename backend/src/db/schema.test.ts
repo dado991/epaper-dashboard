@@ -39,10 +39,7 @@ describe('schema CRUD round-trips', () => {
       .values({
         name: 'Kitchen',
         layoutTemplate: '2x2',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
       })
       .returning();
     expect(inserted).toBeDefined();
@@ -77,10 +74,7 @@ describe('schema CRUD round-trips', () => {
       .values({
         name: 'Hallway',
         layoutTemplate: 'single',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
       })
       .returning();
 
@@ -92,7 +86,8 @@ describe('schema CRUD round-trips', () => {
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
+        colorModel: '1bit-mono',
+        conversionAlgorithm: 'threshold',
         activeDashboardId: dashboard!.id,
       })
       .returning();
@@ -129,7 +124,8 @@ describe('schema CRUD round-trips', () => {
       resolutionWidth: 800,
       resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
+      colorModel: '1bit-mono',
+      conversionAlgorithm: 'threshold',
     });
 
     await expect(
@@ -139,7 +135,8 @@ describe('schema CRUD round-trips', () => {
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
+        colorModel: '1bit-mono',
+        conversionAlgorithm: 'threshold',
       }),
     ).rejects.toThrow();
   });
@@ -187,10 +184,7 @@ describe('schema CRUD round-trips', () => {
       .values({
         name: 'Office',
         layoutTemplate: '2x1',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
       })
       .returning();
     const [widgetA] = await client
@@ -240,10 +234,7 @@ describe('schema CRUD round-trips', () => {
       .values({
         name: 'Living Room',
         layoutTemplate: 'single',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
       })
       .returning();
     const [device] = await client
@@ -254,7 +245,8 @@ describe('schema CRUD round-trips', () => {
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
+        colorModel: '1bit-mono',
+        conversionAlgorithm: 'threshold',
       })
       .returning();
 
@@ -298,15 +290,28 @@ describe('schema CRUD round-trips', () => {
       .values({
         name: 'Cache Target',
         layoutTemplate: 'single',
+        orientation: 'landscape',
+      })
+      .returning();
+
+    // render_cache is keyed by the composite (dashboardId, deviceId), so a
+    // device row must exist for the cache entry to reference.
+    const [device] = await client
+      .insert(schema.devices)
+      .values({
+        name: 'Cache Device',
+        deviceTokenHash: 'hash-cache',
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
+        colorModel: '1bit-mono',
+        conversionAlgorithm: 'threshold',
       })
       .returning();
 
     await client.insert(schema.renderCache).values({
       dashboardId: dashboard!.id,
+      deviceId: device!.id,
       imageData: Buffer.from([1, 2, 3]),
       dataHash: 'hash-1',
       generatedAt: new Date().toISOString(),
@@ -318,8 +323,8 @@ describe('schema CRUD round-trips', () => {
     expect(found?.dataHash).toBe('hash-1');
     expect(Buffer.from(found!.imageData).equals(Buffer.from([1, 2, 3]))).toBe(true);
 
-    // Replacing the cache row for the same dashboard (per design: "replacing
-    // any prior row for that dashboard").
+    // Replacing the cache row for the same (dashboard, device) target (per
+    // design: "replacing any prior row for that target").
     await client
       .update(schema.renderCache)
       .set({

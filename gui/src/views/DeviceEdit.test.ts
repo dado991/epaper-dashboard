@@ -76,7 +76,11 @@ function makeDevice(overrides: Partial<Device> = {}): Device {
     resolutionWidth: 800,
     resolutionHeight: 480,
     orientation: 'landscape',
-    colorMode: 'monochrome',
+    colorModel: '1bit-mono',
+    conversionAlgorithm: 'dither',
+    conversionThreshold: 128,
+    imageFormat: 'png',
+    screenType: null,
     activeDashboardId: null,
     createdAt: new Date().toISOString(),
     ...overrides,
@@ -142,10 +146,8 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
     });
   });
 
-  it('submits a string name, numeric resolutions, and string enums for orientation/colorMode (Req 6.5, 7.3)', async () => {
-    getDeviceMock.mockResolvedValue(
-      makeDevice({ orientation: 'landscape', colorMode: 'monochrome' }),
-    );
+  it('submits a string name, numeric resolutions, and string enums for orientation + profile (Req 6.5, 7.3)', async () => {
+    getDeviceMock.mockResolvedValue(makeDevice({ orientation: 'landscape' }));
     const wrapper = mount(DeviceEdit);
     await settle();
 
@@ -154,7 +156,8 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
     await get(wrapper, 'device-width').setValue(1024);
     await get(wrapper, 'device-height').setValue(600);
     await selectSegmented(wrapper, 'device-orientation', /portrait/i);
-    await selectSegmented(wrapper, 'device-color-mode', /color/i);
+    await get(wrapper, 'device-color-model').setValue('full-color');
+    await get(wrapper, 'device-image-format').setValue('jpeg');
 
     await wrapper.get('form').trigger('submit.prevent');
     await flushPromises();
@@ -176,13 +179,15 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
     expect(patch.resolutionWidth).toBe(1024);
     expect(patch.resolutionHeight).toBe(600);
 
-    // Enums are strings drawn from the backend-accepted union.
+    // Enums are strings drawn from the backend-accepted unions.
     expect(typeof patch.orientation).toBe('string');
     expect(['landscape', 'portrait']).toContain(patch.orientation);
     expect(patch.orientation).toBe('portrait');
-    expect(typeof patch.colorMode).toBe('string');
-    expect(['monochrome', 'color']).toContain(patch.colorMode);
-    expect(patch.colorMode).toBe('color');
+    expect(typeof patch.colorModel).toBe('string');
+    expect(patch.colorModel).toBe('full-color');
+    expect(typeof patch.imageFormat).toBe('string');
+    expect(patch.imageFormat).toBe('jpeg');
+    expect(typeof patch.conversionThreshold).toBe('number');
   });
 
   it('preserves the loaded value-type/enum contract when saving without edits (Req 9.3)', async () => {
@@ -192,7 +197,10 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
         resolutionWidth: 480,
         resolutionHeight: 800,
         orientation: 'portrait',
-        colorMode: 'color',
+        colorModel: 'gray-16',
+        conversionAlgorithm: 'dither16',
+        conversionThreshold: 96,
+        imageFormat: 'bmp',
       }),
     );
     const wrapper = mount(DeviceEdit);
@@ -211,9 +219,11 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
     expect(patch.resolutionWidth).toBe(480);
     expect(patch.resolutionHeight).toBe(800);
     expect(['landscape', 'portrait']).toContain(patch.orientation);
-    expect(['monochrome', 'color']).toContain(patch.colorMode);
     expect(patch.orientation).toBe('portrait');
-    expect(patch.colorMode).toBe('color');
+    expect(patch.colorModel).toBe('gray-16');
+    expect(patch.conversionAlgorithm).toBe('dither16');
+    expect(patch.conversionThreshold).toBe(96);
+    expect(patch.imageFormat).toBe('bmp');
   });
 
   it('dashboard assignment (AppSelect) calls assignDashboardToDevice with a numeric dashboard id (Req 7.3)', async () => {
@@ -243,31 +253,27 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
   });
 
   // Property 4 (Control value contract round-trips) at the view level. The
-  // enum input space (orientation × colorMode) is small and fully enumerable,
-  // so we drive fast-check across the exhaustive set rather than mounting the
-  // whole view hundreds of times. Each case asserts the emitted patch preserves
-  // the value TYPE/enum contract the backend accepts (Property 4 — Validates:
+  // orientation × colorModel enum space is small and fully enumerable, so we
+  // drive fast-check across the exhaustive set rather than mounting the whole
+  // view hundreds of times. Each case asserts the emitted patch preserves the
+  // value TYPE/enum contract the backend accepts (Property 4 — Validates:
   // Requirements 6.5, 7.3).
-  it('Property 4: any chosen orientation/colorMode enum round-trips as the correct string enum', async () => {
+  it('Property 4: any chosen orientation/colorModel enum round-trips as the correct string enum', async () => {
     const orientations = [
       { value: 'landscape', re: /landscape/i },
       { value: 'portrait', re: /portrait/i },
     ] as const;
-    const colorModes = [
-      { value: 'monochrome', re: /monochrome/i },
-      { value: 'color', re: /color/i },
-    ] as const;
+    const colorModels = ['1bit-mono', 'gray-4', 'gray-16', '7-color', 'full-color'] as const;
 
     await fc.assert(
       fc.asyncProperty(
         fc.constantFrom(...orientations),
-        fc.constantFrom(...colorModes),
-        async (orientation, colorMode) => {
-          // Seed opposite values so every selection changes state.
+        fc.constantFrom(...colorModels),
+        async (orientation, colorModel) => {
+          // Seed the opposite orientation so the selection changes state.
           getDeviceMock.mockResolvedValue(
             makeDevice({
               orientation: orientation.value === 'landscape' ? 'portrait' : 'landscape',
-              colorMode: colorMode.value === 'monochrome' ? 'color' : 'monochrome',
             }),
           );
           updateDeviceMock.mockClear();
@@ -276,28 +282,30 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
           const wrapper = mount(DeviceEdit);
           await settle();
 
-          // Orientation/color-mode segmented controls live inside the
-          // collapsible Hardware Settings section, collapsed by default.
+          // Orientation + profile controls live inside the collapsible
+          // Hardware Settings section, collapsed by default.
           await expandHardware(wrapper);
           await selectSegmented(wrapper, 'device-orientation', orientation.re);
-          await selectSegmented(wrapper, 'device-color-mode', colorMode.re);
+          await get(wrapper, 'device-color-model').setValue(colorModel);
 
           await wrapper.get('form').trigger('submit.prevent');
           await flushPromises();
 
           const patch = updateDeviceMock.mock.calls[0]![1];
           expect(patch.orientation).toBe(orientation.value);
-          expect(patch.colorMode).toBe(colorMode.value);
-          // Contract: emitted enums are strings from the backend union.
+          expect(patch.colorModel).toBe(colorModel);
+          // Contract: emitted enums are strings from the backend unions.
           expect(['landscape', 'portrait']).toContain(patch.orientation);
-          expect(['monochrome', 'color']).toContain(patch.colorMode);
+          expect(['1bit-mono', 'gray-4', 'gray-16', '7-color', 'full-color']).toContain(
+            patch.colorModel,
+          );
           expect(typeof patch.resolutionWidth).toBe('number');
           expect(typeof patch.resolutionHeight).toBe('number');
           wrapper.unmount();
         },
       ),
-      // Only four distinct enum combinations exist; exhaust them.
-      { numRuns: orientations.length * colorModes.length },
+      // Two orientations × five color models.
+      { numRuns: orientations.length * colorModels.length },
     );
   }, 20000);
 });

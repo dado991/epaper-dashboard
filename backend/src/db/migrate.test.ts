@@ -39,6 +39,12 @@ const MIGRATIONS_BEFORE_0008 = [
   '0007_broken_crusher_hogan',
 ];
 
+/** Migration tags applied before 0009 adds the device-profile columns. */
+const MIGRATIONS_BEFORE_0009 = [...MIGRATIONS_BEFORE_0008, '0008_keen_madame_masque'];
+
+/** Migration tags applied before 0010 adds device_pages + schedule re-parenting. */
+const MIGRATIONS_BEFORE_0010 = [...MIGRATIONS_BEFORE_0009, '0009_bent_captain_cross'];
+
 describe('runMigrations', () => {
   let dir: string;
   let dbPath: string;
@@ -73,6 +79,7 @@ describe('runMigrations', () => {
         'app_config',
         'dashboard_widgets',
         'dashboards',
+        'device_pages',
         'devices',
         'events',
         'render_cache',
@@ -257,5 +264,339 @@ describe('migration 0008: theme column backfill on an existing settings row', ()
     sqlite.close();
 
     expect(row.theme).toBe('light');
+  });
+});
+
+// Migration 0009 adds the Device_Profile columns (color_model,
+// conversion_algorithm, conversion_threshold, image_format, screen_type) to a
+// `devices` table that already holds rows in production. SQLite refuses to add
+// a NOT NULL column with no default to a populated table, so color_model and
+// conversion_algorithm must carry NOT NULL DEFAULTs. This regression test
+// seeds device + dashboard rows at the pre-0009 (0008) state, then applies
+// 0009 and asserts it succeeds and backfills the new NOT NULL columns to the
+// epaper-profile defaults. It also exercises the render_cache rebuild, which
+// must NOT copy the old (device_id-less) render_cache rows.
+describe('migration 0009: device-profile columns apply cleanly on a DB with existing device rows', () => {
+  let dir: string;
+  let dbPath: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'epaper-dashboard-migrate-0009-'));
+    dbPath = path.join(dir, 'test.sqlite');
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('backfills color_model/conversion_algorithm defaults on device rows seeded before 0009', () => {
+    // 1. Bring the DB to the pre-0009 state (devices still has color_mode and
+    //    no device-profile columns yet; render_cache is keyed by dashboard_id).
+    const sqlite = new Database(dbPath);
+    for (const tag of MIGRATIONS_BEFORE_0009) {
+      applyMigrationSql(sqlite, tag);
+    }
+
+    // Sanity: the pre-0009 devices table has color_mode but none of the new
+    // profile columns.
+    const preColumns = (
+      sqlite.prepare(`PRAGMA table_info('devices')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(preColumns).toContain('color_mode');
+    expect(preColumns).not.toContain('color_model');
+    expect(preColumns).not.toContain('conversion_algorithm');
+
+    // 2. Seed a dashboard (pre-0009 columns include resolution/color_mode) and
+    //    two device rows using ONLY pre-0009 columns. This is the state the
+    //    live dev DB was in when the backend crash-looped.
+    sqlite
+      .prepare(
+        `INSERT INTO dashboards (id, name, layout_template, resolution_width, resolution_height, orientation, color_mode)
+         VALUES (1, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run('Kitchen', 'single', 800, 480, 'landscape', 'mono');
+
+    sqlite
+      .prepare(
+        `INSERT INTO devices (id, name, device_token_hash, resolution_width, resolution_height, orientation, color_mode, active_dashboard_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(1, 'reTerminal-A', 'hash-a', 800, 480, 'landscape', 'mono', 1);
+    sqlite
+      .prepare(
+        `INSERT INTO devices (id, name, device_token_hash, resolution_width, resolution_height, orientation, color_mode, active_dashboard_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(2, 'reTerminal-B', 'hash-b', 480, 800, 'portrait', 'mono', null);
+
+    // 3. Apply migration 0009 (the migration under test). Must NOT throw — a
+    //    NOT NULL column with no default would fail here on the populated table.
+    expect(() => applyMigrationSql(sqlite, '0009_bent_captain_cross')).not.toThrow();
+
+    // 4. The new NOT NULL profile columns were backfilled to the epaper
+    //    defaults on both existing rows; color_mode is gone.
+    const postColumns = (
+      sqlite.prepare(`PRAGMA table_info('devices')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(postColumns).toContain('color_model');
+    expect(postColumns).toContain('conversion_algorithm');
+    expect(postColumns).toContain('conversion_threshold');
+    expect(postColumns).toContain('image_format');
+    expect(postColumns).toContain('screen_type');
+    expect(postColumns).not.toContain('color_mode');
+
+    const devicesRows = sqlite
+      .prepare(`SELECT id, name, color_model, conversion_algorithm, conversion_threshold, image_format, screen_type FROM devices ORDER BY id`)
+      .all() as Array<{
+      id: number;
+      name: string;
+      color_model: string;
+      conversion_algorithm: string;
+      conversion_threshold: number;
+      image_format: string;
+      screen_type: string | null;
+    }>;
+
+    expect(devicesRows).toHaveLength(2);
+    for (const row of devicesRows) {
+      expect(row.color_model).toBe('1bit-mono');
+      expect(row.conversion_algorithm).toBe('dither');
+      expect(row.conversion_threshold).toBe(128);
+      expect(row.image_format).toBe('png');
+      expect(row.screen_type).toBeNull();
+    }
+    // Pre-existing fields retained.
+    expect(devicesRows[0]?.name).toBe('reTerminal-A');
+    expect(devicesRows[1]?.name).toBe('reTerminal-B');
+
+    // 5. render_cache was rebuilt with the composite (dashboard_id, device_id)
+    //    primary key and now carries a device_id column.
+    const renderCacheColumns = (
+      sqlite.prepare(`PRAGMA table_info('render_cache')`).all() as Array<{
+        name: string;
+        pk: number;
+      }>
+    );
+    const rcNames = renderCacheColumns.map((c) => c.name);
+    expect(rcNames).toContain('device_id');
+    expect(rcNames).toContain('dashboard_id');
+    const pkColumns = renderCacheColumns.filter((c) => c.pk > 0).map((c) => c.name);
+    expect(pkColumns.sort()).toEqual(['dashboard_id', 'device_id']);
+
+    // 6. dashboards dropped its device-level rendering columns.
+    const dashboardColumns = (
+      sqlite.prepare(`PRAGMA table_info('dashboards')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(dashboardColumns).not.toContain('resolution_width');
+    expect(dashboardColumns).not.toContain('resolution_height');
+    expect(dashboardColumns).not.toContain('color_mode');
+
+    sqlite.close();
+  });
+
+  it('applies the full migration set (through 0009) cleanly on a fresh DB', () => {
+    // End-state check: running the whole migration set from empty must succeed
+    // and inserting a device without the profile columns yields the defaults.
+    expect(() => runMigrations(dbPath)).not.toThrow();
+
+    const sqlite = new Database(dbPath);
+    sqlite
+      .prepare(
+        `INSERT INTO devices (name, device_token_hash, resolution_width, resolution_height, orientation)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run('reTerminal', 'hash', 800, 480, 'landscape');
+
+    const row = sqlite
+      .prepare(`SELECT color_model, conversion_algorithm, image_format FROM devices`)
+      .get() as { color_model: string; conversion_algorithm: string; image_format: string };
+    sqlite.close();
+
+    expect(row.color_model).toBe('1bit-mono');
+    expect(row.conversion_algorithm).toBe('dither');
+    expect(row.image_format).toBe('png');
+  });
+});
+
+// Migration 0010 (device-profile-rendering Phase 2) introduces `device_pages`,
+// re-parents `schedules` from `device_id` to `page_id`, and drops
+// `devices.active_dashboard_id`. Unlike the earlier ADD-COLUMN backfills, this
+// migration must PRESERVE existing data across tables (Requirement 2.5):
+//   - every device with a default dashboard gets a page 0 whose
+//     default_dashboard_id equals the old active_dashboard_id;
+//   - a device with NO default but WITH schedules still gets a page 0 (default =
+//     its lowest-id schedule's dashboard) so its schedules can be re-parented;
+//   - a device with neither a default nor schedules gets NO page 0 (nothing to
+//     preserve; NOT NULL forbids a null default — the CRUD layer backfills later);
+//   - every schedule is re-parented to its device's page 0.
+// This is exactly the cross-table data copy drizzle-kit cannot express, so the
+// generated migration was augmented with hand-written, ordered data steps.
+describe('migration 0010: device_pages creation + schedule re-parenting on a populated DB', () => {
+  let dir: string;
+  let dbPath: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'epaper-dashboard-migrate-0010-'));
+    dbPath = path.join(dir, 'test.sqlite');
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('creates page 0 per device from active_dashboard_id and re-parents schedules', () => {
+    // 1. Bring the DB to the pre-0010 state (0009): devices still have
+    //    active_dashboard_id and the profile columns; schedules keyed by device_id.
+    const sqlite = new Database(dbPath);
+    for (const tag of MIGRATIONS_BEFORE_0010) {
+      applyMigrationSql(sqlite, tag);
+    }
+
+    // Sanity: pre-0010 shape.
+    const preDeviceCols = (
+      sqlite.prepare(`PRAGMA table_info('devices')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(preDeviceCols).toContain('active_dashboard_id');
+    const preScheduleCols = (
+      sqlite.prepare(`PRAGMA table_info('schedules')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(preScheduleCols).toContain('device_id');
+    expect(preScheduleCols).not.toContain('page_id');
+    const preTables = (
+      sqlite
+        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
+        .all() as Array<{ name: string }>
+    ).map((r) => r.name);
+    expect(preTables).not.toContain('device_pages');
+
+    // 2. Seed dashboards + three devices covering every case, plus schedules.
+    //    (post-0009 dashboards have no resolution/color_mode columns.)
+    sqlite
+      .prepare(`INSERT INTO dashboards (id, name, layout_template, orientation) VALUES (?, ?, ?, ?)`)
+      .run(1, 'Kitchen', 'single', 'landscape');
+    sqlite
+      .prepare(`INSERT INTO dashboards (id, name, layout_template, orientation) VALUES (?, ?, ?, ?)`)
+      .run(2, 'Office', '2x2', 'landscape');
+
+    const insertDevice = sqlite.prepare(
+      `INSERT INTO devices (id, name, device_token_hash, resolution_width, resolution_height, orientation, active_dashboard_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    // Device 1: HAS a default dashboard (dashboard 1) + two schedules.
+    insertDevice.run(1, 'has-default', 'hash-1', 800, 480, 'landscape', 1);
+    // Device 2: NULL default but HAS a schedule (dashboard 2) — page 0 derived
+    //           from the schedule's dashboard.
+    insertDevice.run(2, 'null-default-with-schedule', 'hash-2', 480, 800, 'portrait', null);
+    // Device 3: NULL default and NO schedules — gets NO page 0.
+    insertDevice.run(3, 'null-default-no-schedule', 'hash-3', 800, 480, 'landscape', null);
+
+    const insertSchedule = sqlite.prepare(
+      `INSERT INTO schedules (id, device_id, dashboard_id, days_of_week, start_time, end_time, priority, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    // Device 1 schedules.
+    insertSchedule.run(10, 1, 1, null, '08:00', '12:00', 5, 1);
+    insertSchedule.run(11, 1, 2, '[1,2,3]', '12:00', '18:00', 3, 1);
+    // Device 2 schedule (lowest-id = 20, dashboard 2 → becomes its page-0 default).
+    insertSchedule.run(20, 2, 2, null, null, null, 0, 1);
+
+    // 3. Apply migration 0010 (the migration under test). Must NOT throw on the
+    //    populated DB (NOT NULL page defaults + NOT NULL page_id must be satisfied).
+    expect(() => applyMigrationSql(sqlite, '0010_device_pages_and_schedule_pageid')).not.toThrow();
+
+    // 4. Structure changed as expected.
+    const postDeviceCols = (
+      sqlite.prepare(`PRAGMA table_info('devices')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(postDeviceCols).not.toContain('active_dashboard_id');
+
+    const postScheduleCols = (
+      sqlite.prepare(`PRAGMA table_info('schedules')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(postScheduleCols).toContain('page_id');
+    expect(postScheduleCols).not.toContain('device_id');
+
+    // 5. device_pages: page 0 for device 1 (default 1) and device 2 (default 2);
+    //    NONE for device 3.
+    const pages = sqlite
+      .prepare(`SELECT id, device_id, page_order, default_dashboard_id FROM device_pages ORDER BY device_id`)
+      .all() as Array<{ id: number; device_id: number; page_order: number; default_dashboard_id: number }>;
+    expect(pages).toHaveLength(2);
+
+    const page1 = pages.find((p) => p.device_id === 1);
+    const page2 = pages.find((p) => p.device_id === 2);
+    expect(page1).toBeDefined();
+    expect(page1?.page_order).toBe(0);
+    expect(page1?.default_dashboard_id).toBe(1); // = old active_dashboard_id
+    expect(page2).toBeDefined();
+    expect(page2?.page_order).toBe(0);
+    expect(page2?.default_dashboard_id).toBe(2); // derived from its schedule's dashboard
+    expect(pages.find((p) => p.device_id === 3)).toBeUndefined(); // no default, no schedule → no page
+
+    // 6. Schedules re-parented to the correct device's page 0, all other columns
+    //    preserved.
+    const schedules = sqlite
+      .prepare(`SELECT id, page_id, dashboard_id, days_of_week, start_time, end_time, priority, is_active FROM schedules ORDER BY id`)
+      .all() as Array<{
+      id: number;
+      page_id: number;
+      dashboard_id: number;
+      days_of_week: string | null;
+      start_time: string | null;
+      end_time: string | null;
+      priority: number;
+      is_active: number;
+    }>;
+    expect(schedules).toHaveLength(3);
+
+    const s10 = schedules.find((s) => s.id === 10);
+    const s11 = schedules.find((s) => s.id === 11);
+    const s20 = schedules.find((s) => s.id === 20);
+    // Device 1's schedules → device 1's page 0.
+    expect(s10?.page_id).toBe(page1?.id);
+    expect(s11?.page_id).toBe(page1?.id);
+    // Device 2's schedule → device 2's page 0.
+    expect(s20?.page_id).toBe(page2?.id);
+    // Non-key columns preserved verbatim.
+    expect(s10?.dashboard_id).toBe(1);
+    expect(s10?.start_time).toBe('08:00');
+    expect(s10?.end_time).toBe('12:00');
+    expect(s10?.priority).toBe(5);
+    expect(s11?.days_of_week).toBe('[1,2,3]');
+    expect(s20?.dashboard_id).toBe(2);
+    expect(s20?.priority).toBe(0);
+
+    // 7. No page_id points outside device_pages (FK integrity).
+    for (const s of schedules) {
+      expect(pages.some((p) => p.id === s.page_id)).toBe(true);
+    }
+
+    sqlite.close();
+  });
+
+  it('applies the full migration set (through 0010) cleanly on a fresh DB', () => {
+    // End-state check: whole migration set from empty succeeds and the new
+    // page-scoped shape is present.
+    expect(() => runMigrations(dbPath)).not.toThrow();
+
+    const sqlite = new Database(dbPath);
+    const tables = (
+      sqlite
+        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
+        .all() as Array<{ name: string }>
+    ).map((r) => r.name);
+    expect(tables).toContain('device_pages');
+
+    const deviceCols = (
+      sqlite.prepare(`PRAGMA table_info('devices')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(deviceCols).not.toContain('active_dashboard_id');
+
+    const scheduleCols = (
+      sqlite.prepare(`PRAGMA table_info('schedules')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(scheduleCols).toContain('page_id');
+    expect(scheduleCols).not.toContain('device_id');
+    sqlite.close();
   });
 });

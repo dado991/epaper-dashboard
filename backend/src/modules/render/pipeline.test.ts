@@ -1,239 +1,241 @@
 /**
- * Integration tests for the monochrome conversion pipeline.
+ * Tests for the whole-screen conversion pipeline (Requirements 1.3, 1.4, 1.7, 1.9).
  *
- * Tests the full flow: creating a synthetic PNG screenshot, running it through
- * the region-based conversion with mixed per-widget conversion modes, and
- * verifying that the correct mode was applied per region and that the render
- * cache is persisted correctly.
+ * Covers:
+ * - `applyConversionPipeline`: whole-screen conversion for a few algorithms
+ *   (`none` passes through; threshold/dither produce valid 1-bit rasters at the
+ *   requested resolution).
+ * - `encodeImage`: each output format (png returns input; jpeg/bmp/raw produce
+ *   non-empty buffers; bmp starts with the 'BM' magic).
+ * - `computeDataHash`: determinism + collision-avoidance basics.
+ * - `persistRenderCache` / `processAndCacheRender`: per-device render cache keyed
+ *   by the composite `(dashboardId, deviceId)`, including the property that two
+ *   devices rendering the same dashboard produce two independent cache rows.
  */
 
-import { describe, expect, it, afterEach } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import fc from 'fast-check';
 import sharp from 'sharp';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { createTestDb } from '../../db/testHelpers.js';
 import * as schema from '../../db/schema.js';
 import type { DbClient } from '../../db/client.js';
 import {
   applyConversionPipeline,
   computeDataHash,
-  computeSlotBounds,
+  encodeImage,
   persistRenderCache,
   processAndCacheRender,
-  type SlotConversionConfig,
+  type DeviceRenderProfile,
 } from './pipeline.js';
 
-describe('computeSlotBounds', () => {
-  it('computes correct bounds for a single-slot layout', () => {
-    const bounds = computeSlotBounds(
-      { colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 2 },
-      1, // columns
-      1, // rows
-      800,
-      480,
-    );
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
 
-    expect(bounds).toEqual({ left: 0, top: 0, width: 800, height: 480 });
-  });
+/**
+ * Creates a synthetic single-channel grayscale PNG filled with a constant value.
+ */
+async function createSolidPng(width: number, height: number, grayValue: number): Promise<Buffer> {
+  const raw = Buffer.alloc(width * height, grayValue);
+  return sharp(raw, { raw: { width, height, channels: 1 } })
+    .png()
+    .toBuffer();
+}
 
-  it('computes correct bounds for a 2x1 layout (two columns)', () => {
-    // Left slot
-    const left = computeSlotBounds(
-      { colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 2 },
-      2,
-      1,
-      800,
-      480,
-    );
-    expect(left).toEqual({ left: 0, top: 0, width: 400, height: 480 });
+/**
+ * Creates a synthetic horizontal grayscale gradient PNG (0..255 left to right).
+ */
+async function createGradientPng(width: number, height: number): Promise<Buffer> {
+  const raw = Buffer.alloc(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      raw[y * width + x] = Math.round((x / (width - 1)) * 255);
+    }
+  }
+  return sharp(raw, { raw: { width, height, channels: 1 } })
+    .png()
+    .toBuffer();
+}
 
-    // Right slot
-    const right = computeSlotBounds(
-      { colStart: 2, colEnd: 3, rowStart: 1, rowEnd: 2 },
-      2,
-      1,
-      800,
-      480,
-    );
-    expect(right).toEqual({ left: 400, top: 0, width: 400, height: 480 });
-  });
+/**
+ * Inserts a device row satisfying the schema's NOT-NULL profile columns
+ * (`colorModel`, `conversionAlgorithm`). Returns the created device id.
+ */
+async function insertDevice(
+  db: DbClient,
+  overrides: Partial<typeof schema.devices.$inferInsert> = {},
+): Promise<number> {
+  const suffix = Math.random().toString(36).slice(2);
+  const [device] = await db
+    .insert(schema.devices)
+    .values({
+      name: `Device ${suffix}`,
+      deviceTokenHash: `hash-${suffix}`,
+      resolutionWidth: 100,
+      resolutionHeight: 60,
+      orientation: 'landscape',
+      colorModel: '1bit-mono',
+      conversionAlgorithm: 'threshold',
+      conversionThreshold: 128,
+      imageFormat: 'png',
+      ...overrides,
+    })
+    .returning();
+  return device!.id;
+}
 
-  it('computes correct bounds for a 2x2 layout', () => {
-    // Top-left
-    const topLeft = computeSlotBounds(
-      { colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 2 },
-      2,
-      2,
-      800,
-      480,
-    );
-    expect(topLeft).toEqual({ left: 0, top: 0, width: 400, height: 240 });
+/**
+ * Inserts a dashboard row using the current schema (no resolution/colorMode).
+ */
+async function insertDashboard(db: DbClient): Promise<number> {
+  const [dashboard] = await db
+    .insert(schema.dashboards)
+    .values({
+      name: 'Test Dashboard',
+      layoutTemplate: 'single',
+      orientation: 'landscape',
+    })
+    .returning();
+  return dashboard!.id;
+}
 
-    // Bottom-right
-    const bottomRight = computeSlotBounds(
-      { colStart: 2, colEnd: 3, rowStart: 2, rowEnd: 3 },
-      2,
-      2,
-      800,
-      480,
-    );
-    expect(bottomRight).toEqual({ left: 400, top: 240, width: 400, height: 240 });
-  });
+function monoProfile(overrides: Partial<DeviceRenderProfile> = {}): DeviceRenderProfile {
+  return {
+    colorModel: '1bit-mono',
+    conversionAlgorithm: 'threshold',
+    conversionThreshold: 128,
+    imageFormat: 'png',
+    resolutionWidth: 100,
+    resolutionHeight: 60,
+    orientation: 'landscape',
+    ...overrides,
+  };
+}
 
-  it('computes correct bounds for 1large2small layout (spanning rows)', () => {
-    // Large slot spans both rows in col 1
-    const large = computeSlotBounds(
-      { colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 3 },
-      2,
-      2,
-      800,
-      480,
-    );
-    expect(large).toEqual({ left: 0, top: 0, width: 400, height: 480 });
-  });
-});
+// ---------------------------------------------------------------------------
+// applyConversionPipeline — whole-screen conversion
+// ---------------------------------------------------------------------------
 
 describe('applyConversionPipeline', () => {
-  // Use smaller images (100x60) for fast tests while still exercising the logic.
   const W = 100;
   const H = 60;
 
-  /**
-   * Creates a synthetic PNG with a left half gray (128) and right half
-   * white (255). Uses a '2x1' layout so each half is one slot.
-   */
-  async function createTestScreenshot(): Promise<Buffer> {
-    const raw = Buffer.alloc(W * H);
-    for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
-        raw[y * W + x] = x < W / 2 ? 128 : 255;
-      }
-    }
-    return sharp(raw, { raw: { width: W, height: H, channels: 1 } })
-      .png()
-      .toBuffer();
-  }
-
-  it('passes screenshot through unchanged for color dashboards', async () => {
-    const screenshot = await createTestScreenshot();
-    const result = await applyConversionPipeline(
-      screenshot,
-      '2x1',
-      W,
-      H,
-      'color',
-      [{ slotIndex: 0, conversionMode: 'threshold' }],
-    );
-
-    // For color mode, output should be identical to input
+  it("passes the screenshot through unchanged for the 'none' algorithm", async () => {
+    const screenshot = await createSolidPng(W, H, 128);
+    const result = await applyConversionPipeline(screenshot, W, H, 'full-color', 'none');
     expect(result).toEqual(screenshot);
   });
 
-  it('applies threshold conversion to monochrome dashboard', async () => {
-    const screenshot = await createTestScreenshot();
-    const slotConfigs: SlotConversionConfig[] = [
-      { slotIndex: 0, conversionMode: 'threshold', thresholdValue: 128 },
-      { slotIndex: 1, conversionMode: 'threshold', thresholdValue: 128 },
-    ];
+  it('produces a valid 1-bit raster at the requested resolution for threshold', async () => {
+    const screenshot = await createGradientPng(W, H);
+    const result = await applyConversionPipeline(screenshot, W, H, '1bit-mono', 'threshold', 128);
 
-    const result = await applyConversionPipeline(
-      screenshot,
-      '2x1',
-      W,
-      H,
-      'monochrome',
-      slotConfigs,
-    );
+    const { data, info } = await sharp(result)
+      .grayscale()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
 
-    // Decode the result and check that all pixels are 0 or 255
-    const { data, info } = await sharp(result).grayscale().raw().toBuffer({ resolveWithObject: true });
+    // Dimensions match the requested resolution.
     expect(info.width).toBe(W);
     expect(info.height).toBe(H);
 
+    // Every output pixel is pure black or pure white.
     for (let i = 0; i < data.length; i++) {
       expect(data[i] === 0 || data[i] === 255).toBe(true);
     }
   });
 
-  it('applies mixed conversion modes (threshold on slot 0, dither on slot 1)', async () => {
-    const screenshot = await createTestScreenshot();
-    const halfW = W / 2;
-    const slotConfigs: SlotConversionConfig[] = [
-      { slotIndex: 0, conversionMode: 'threshold', thresholdValue: 128 },
-      { slotIndex: 1, conversionMode: 'dither' },
-    ];
+  it('produces a valid 1-bit raster for dither, with both black and white on a gradient', async () => {
+    const screenshot = await createGradientPng(W, H);
+    const result = await applyConversionPipeline(screenshot, W, H, '1bit-mono', 'dither');
 
-    const result = await applyConversionPipeline(
-      screenshot,
-      '2x1',
-      W,
-      H,
-      'monochrome',
-      slotConfigs,
-    );
+    const { data, info } = await sharp(result)
+      .grayscale()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
 
-    // Decode the result
-    const { data } = await sharp(result).grayscale().raw().toBuffer({ resolveWithObject: true });
+    expect(info.width).toBe(W);
+    expect(info.height).toBe(H);
 
-    // Left region (slot 0, threshold, 128 gray input with cutoff 128):
-    // 128 >= 128 -> all white (255)
-    for (let y = 0; y < H; y++) {
-      for (let x = 0; x < halfW; x++) {
-        expect(data[y * W + x]).toBe(255);
-      }
-    }
-
-    // Right region (slot 1, dither, 255 white input):
-    // All-white input through dithering should remain all-white
-    for (let y = 0; y < H; y++) {
-      for (let x = halfW; x < W; x++) {
-        expect(data[y * W + x]).toBe(255);
-      }
-    }
-
-    // All output pixels should be 0 or 255
-    for (let i = 0; i < data.length; i++) {
-      expect(data[i] === 0 || data[i] === 255).toBe(true);
-    }
-  });
-
-  it('dither produces non-uniform output for a gradient input', async () => {
-    const width = 100;
-    const height = 50;
-    const raw = Buffer.alloc(width * height);
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        raw[y * width + x] = Math.round((x / (width - 1)) * 255);
-      }
-    }
-    const screenshot = await sharp(raw, { raw: { width, height, channels: 1 } })
-      .png()
-      .toBuffer();
-
-    const result = await applyConversionPipeline(
-      screenshot,
-      'single',
-      width,
-      height,
-      'monochrome',
-      [{ slotIndex: 0, conversionMode: 'dither' }],
-    );
-
-    // The output should have a mix of 0 and 255 (not all one value)
-    const { data } = await sharp(result).grayscale().raw().toBuffer({ resolveWithObject: true });
     let blackCount = 0;
     let whiteCount = 0;
     for (let i = 0; i < data.length; i++) {
+      expect(data[i] === 0 || data[i] === 255).toBe(true);
       if (data[i] === 0) blackCount++;
-      else if (data[i] === 255) whiteCount++;
+      else whiteCount++;
     }
 
-    // Both black and white should be present in a gradient
+    // A full gradient must dither into a mix of black and white.
     expect(blackCount).toBeGreaterThan(0);
     expect(whiteCount).toBeGreaterThan(0);
-    // All pixels should be 0 or 255
     expect(blackCount + whiteCount).toBe(data.length);
   });
+
+  it('resizes a mismatched screenshot to the requested resolution', async () => {
+    // Screenshot is larger than the target resolution; pipeline should resize.
+    const screenshot = await createSolidPng(200, 120, 200);
+    const result = await applyConversionPipeline(screenshot, W, H, '1bit-mono', 'threshold', 128);
+
+    const meta = await sharp(result).metadata();
+    expect(meta.width).toBe(W);
+    expect(meta.height).toBe(H);
+  });
 });
+
+// ---------------------------------------------------------------------------
+// encodeImage — output formats
+// ---------------------------------------------------------------------------
+
+describe('encodeImage', () => {
+  const W = 40;
+  const H = 20;
+
+  async function makeRaster(): Promise<Buffer> {
+    // A converted 1-bit raster (black/white) encoded as PNG, as the pipeline
+    // would hand it to encodeImage.
+    return applyConversionPipeline(
+      await createGradientPng(W, H),
+      W,
+      H,
+      '1bit-mono',
+      'threshold',
+      128,
+    );
+  }
+
+  it('returns the input unchanged for png', async () => {
+    const raster = await makeRaster();
+    const encoded = await encodeImage(raster, 'png');
+    expect(encoded).toBe(raster);
+  });
+
+  it('produces a non-empty JPEG buffer with the JPEG magic', async () => {
+    const raster = await makeRaster();
+    const encoded = await encodeImage(raster, 'jpeg');
+    expect(encoded.length).toBeGreaterThan(0);
+    // JPEG SOI marker.
+    expect(encoded[0]).toBe(0xff);
+    expect(encoded[1]).toBe(0xd8);
+  });
+
+  it("produces a non-empty BMP buffer starting with 'BM'", async () => {
+    const raster = await makeRaster();
+    const encoded = await encodeImage(raster, 'bmp');
+    expect(encoded.length).toBeGreaterThan(0);
+    expect(encoded.toString('ascii', 0, 2)).toBe('BM');
+  });
+
+  it('produces a non-empty raw RGB buffer sized width*height*3', async () => {
+    const raster = await makeRaster();
+    const encoded = await encodeImage(raster, 'raw');
+    expect(encoded.length).toBe(W * H * 3);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// computeDataHash
+// ---------------------------------------------------------------------------
 
 describe('computeDataHash', () => {
   it('produces a consistent hash for the same input', () => {
@@ -242,16 +244,19 @@ describe('computeDataHash', () => {
   });
 
   it('produces different hashes for different input', () => {
-    const data1 = Buffer.from('image A');
-    const data2 = Buffer.from('image B');
-    expect(computeDataHash(data1)).not.toBe(computeDataHash(data2));
+    expect(computeDataHash(Buffer.from('image A'))).not.toBe(
+      computeDataHash(Buffer.from('image B')),
+    );
   });
 
   it('returns a 64-character hex string (SHA-256)', () => {
-    const hash = computeDataHash(Buffer.from('test'));
-    expect(hash).toMatch(/^[a-f0-9]{64}$/);
+    expect(computeDataHash(Buffer.from('test'))).toMatch(/^[a-f0-9]{64}$/);
   });
 });
+
+// ---------------------------------------------------------------------------
+// persistRenderCache — per (dashboardId, deviceId)
+// ---------------------------------------------------------------------------
 
 describe('persistRenderCache', () => {
   let cleanup: (() => void) | undefined;
@@ -261,73 +266,61 @@ describe('persistRenderCache', () => {
     cleanup = undefined;
   });
 
-  it('inserts a new cache row when none exists', async () => {
+  it('inserts a new cache row keyed by (dashboardId, deviceId)', async () => {
     const { db, cleanup: c } = createTestDb();
     cleanup = c;
 
-    // Create a dashboard to reference
-    const [dashboard] = await db
-      .insert(schema.dashboards)
-      .values({
-        name: 'Test',
-        layoutTemplate: 'single',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
-        orientation: 'landscape',
-        colorMode: 'monochrome',
-      })
-      .returning();
+    const dashboardId = await insertDashboard(db);
+    const deviceId = await insertDevice(db);
 
     const imageData = Buffer.from('fake png data');
     const dataHash = computeDataHash(imageData);
 
-    const result = await persistRenderCache(db, dashboard!.id, imageData, dataHash);
-    expect(result).toBe(true);
+    const ok = await persistRenderCache(db, dashboardId, deviceId, imageData, dataHash);
+    expect(ok).toBe(true);
 
-    // Verify the row was inserted
     const cached = await db.query.renderCache.findFirst({
-      where: eq(schema.renderCache.dashboardId, dashboard!.id),
+      where: and(
+        eq(schema.renderCache.dashboardId, dashboardId),
+        eq(schema.renderCache.deviceId, deviceId),
+      ),
     });
-    expect(cached).not.toBeNull();
+    expect(cached).toBeTruthy();
     expect(cached!.dataHash).toBe(dataHash);
     expect(cached!.imageData).toEqual(imageData);
     expect(cached!.generatedAt).toBeTruthy();
   });
 
-  it('updates an existing cache row (replacing prior)', async () => {
+  it('updates the existing row for the same (dashboardId, deviceId) pair', async () => {
     const { db, cleanup: c } = createTestDb();
     cleanup = c;
 
-    const [dashboard] = await db
-      .insert(schema.dashboards)
-      .values({
-        name: 'Test',
-        layoutTemplate: 'single',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
-        orientation: 'landscape',
-        colorMode: 'monochrome',
-      })
-      .returning();
+    const dashboardId = await insertDashboard(db);
+    const deviceId = await insertDevice(db);
 
-    // Insert initial cache
     const img1 = Buffer.from('image v1');
-    await persistRenderCache(db, dashboard!.id, img1, computeDataHash(img1));
+    await persistRenderCache(db, dashboardId, deviceId, img1, computeDataHash(img1));
 
-    // Update with new data
     const img2 = Buffer.from('image v2');
     const hash2 = computeDataHash(img2);
-    const result = await persistRenderCache(db, dashboard!.id, img2, hash2);
-    expect(result).toBe(true);
+    const ok = await persistRenderCache(db, dashboardId, deviceId, img2, hash2);
+    expect(ok).toBe(true);
 
-    // Verify only one row exists with the new data
-    const cached = await db.query.renderCache.findFirst({
-      where: eq(schema.renderCache.dashboardId, dashboard!.id),
+    const rows = await db.query.renderCache.findMany({
+      where: and(
+        eq(schema.renderCache.dashboardId, dashboardId),
+        eq(schema.renderCache.deviceId, deviceId),
+      ),
     });
-    expect(cached!.imageData).toEqual(img2);
-    expect(cached!.dataHash).toBe(hash2);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.imageData).toEqual(img2);
+    expect(rows[0]!.dataHash).toBe(hash2);
   });
 });
+
+// ---------------------------------------------------------------------------
+// processAndCacheRender — end-to-end + per-device independence
+// ---------------------------------------------------------------------------
 
 describe('processAndCacheRender (end-to-end)', () => {
   let cleanup: (() => void) | undefined;
@@ -337,186 +330,184 @@ describe('processAndCacheRender (end-to-end)', () => {
     cleanup = undefined;
   });
 
-  async function createSyntheticPng(
-    width: number,
-    height: number,
-    grayValue: number,
-  ): Promise<Buffer> {
-    const raw = Buffer.alloc(width * height, grayValue);
-    return sharp(raw, { raw: { width, height, channels: 1 } })
-      .png()
-      .toBuffer();
-  }
-
-  async function seedDashboardWithWidgets(db: DbClient) {
-    // Create a 2x1 dashboard (monochrome) with small resolution for fast tests
-    const [dashboard] = await db
-      .insert(schema.dashboards)
-      .values({
-        name: 'Pipeline Test',
-        layoutTemplate: '2x1',
-        resolutionWidth: 100,
-        resolutionHeight: 60,
-        orientation: 'landscape',
-        colorMode: 'monochrome',
-      })
-      .returning();
-
-    // Widget with threshold mode
-    const [threshWidget] = await db
-      .insert(schema.widgets)
-      .values({
-        name: 'Threshold Widget',
-        type: 'static_text',
-        config: JSON.stringify({ text: 'Hello', conversionMode: 'threshold', thresholdValue: 128 }),
-        lastDataJson: JSON.stringify({ text: 'Hello' }),
-        lastFetchStatus: 'ok',
-      })
-      .returning();
-
-    // Widget with dither mode
-    const [ditherWidget] = await db
-      .insert(schema.widgets)
-      .values({
-        name: 'Dither Widget',
-        type: 'static_text',
-        config: JSON.stringify({ text: 'World', conversionMode: 'dither' }),
-        lastDataJson: JSON.stringify({ text: 'World' }),
-        lastFetchStatus: 'ok',
-      })
-      .returning();
-
-    // Assign to slots
-    await db.insert(schema.dashboardWidgets).values([
-      { dashboardId: dashboard!.id, widgetId: threshWidget!.id, slotIndex: 0 },
-      { dashboardId: dashboard!.id, widgetId: ditherWidget!.id, slotIndex: 1 },
-    ]);
-
-    return dashboard!;
-  }
-
-  it('processes a monochrome dashboard with mixed conversion modes and caches result', async () => {
+  it('converts, encodes, and caches the result keyed by (dashboardId, deviceId)', async () => {
     const { db, cleanup: c } = createTestDb();
     cleanup = c;
 
-    const dashboard = await seedDashboardWithWidgets(db);
-    const screenshot = await createSyntheticPng(100, 60, 100); // mid-dark gray
+    const dashboardId = await insertDashboard(db);
+    const deviceId = await insertDevice(db);
+    const screenshot = await createSolidPng(100, 60, 100);
 
-    const result = await processAndCacheRender(db, dashboard.id, screenshot);
+    const result = await processAndCacheRender(
+      db,
+      dashboardId,
+      deviceId,
+      monoProfile(),
+      screenshot,
+    );
 
     expect(result).not.toBeNull();
     expect(result!.length).toBeGreaterThan(0);
 
-    // Verify it was cached
     const cached = await db.query.renderCache.findFirst({
-      where: eq(schema.renderCache.dashboardId, dashboard.id),
+      where: and(
+        eq(schema.renderCache.dashboardId, dashboardId),
+        eq(schema.renderCache.deviceId, deviceId),
+      ),
     });
-    expect(cached).not.toBeNull();
+    expect(cached).toBeTruthy();
     expect(cached!.imageData).toEqual(result);
-    expect(cached!.dataHash).toBeTruthy();
-    expect(cached!.generatedAt).toBeTruthy();
+    expect(cached!.dataHash).toBe(computeDataHash(result!));
 
-    // Verify output is valid PNG with correct dimensions
+    // Output is a valid PNG at the device resolution with a 1-bit raster.
     const meta = await sharp(result!).metadata();
     expect(meta.width).toBe(100);
     expect(meta.height).toBe(60);
-
-    // Verify all pixels are 0 or 255 (monochrome)
     const { data } = await sharp(result!).grayscale().raw().toBuffer({ resolveWithObject: true });
     for (let i = 0; i < data.length; i++) {
       expect(data[i] === 0 || data[i] === 255).toBe(true);
     }
   });
 
-  it('passes through unchanged for a color dashboard', async () => {
+  it('returns null and writes nothing when persistence fails (non-existent device FK)', async () => {
     const { db, cleanup: c } = createTestDb();
     cleanup = c;
 
-    // Create a color dashboard
-    const [dashboard] = await db
-      .insert(schema.dashboards)
-      .values({
-        name: 'Color Dashboard',
-        layoutTemplate: 'single',
-        resolutionWidth: 100,
-        resolutionHeight: 60,
-        orientation: 'landscape',
-        colorMode: 'color',
-      })
-      .returning();
+    const dashboardId = await insertDashboard(db);
+    const screenshot = await createSolidPng(100, 60, 128);
 
-    const [widget] = await db
-      .insert(schema.widgets)
-      .values({
-        name: 'Color Widget',
-        type: 'static_text',
-        config: JSON.stringify({ text: 'Color' }),
-        lastDataJson: JSON.stringify({ text: 'Color' }),
-        lastFetchStatus: 'ok',
-      })
-      .returning();
-
-    await db.insert(schema.dashboardWidgets).values({
-      dashboardId: dashboard!.id,
-      widgetId: widget!.id,
-      slotIndex: 0,
-    });
-
-    const screenshot = await createSyntheticPng(100, 60, 128);
-    const result = await processAndCacheRender(db, dashboard!.id, screenshot);
-
-    expect(result).not.toBeNull();
-    // For color mode, output should be the same as input
-    expect(result).toEqual(screenshot);
-  });
-
-  it('leaves cache untouched on failure (non-existent dashboard)', async () => {
-    const { db, cleanup: c } = createTestDb();
-    cleanup = c;
-
-    const screenshot = await createSyntheticPng(100, 60, 128);
-    const result = await processAndCacheRender(db, 9999, screenshot);
+    // deviceId 9999 does not exist → the FK insert fails, persistRenderCache
+    // returns false, and processAndCacheRender returns null.
+    const result = await processAndCacheRender(
+      db,
+      dashboardId,
+      9999,
+      monoProfile(),
+      screenshot,
+    );
 
     expect(result).toBeNull();
+    const rows = await db.query.renderCache.findMany();
+    expect(rows).toHaveLength(0);
   });
 
-  it('preserves existing cache on pipeline failure', async () => {
+  it('returns null on a malformed screenshot without touching an existing cache row', async () => {
     const { db, cleanup: c } = createTestDb();
     cleanup = c;
 
-    // Create a dashboard with a valid cache entry
-    const [dashboard] = await db
-      .insert(schema.dashboards)
-      .values({
-        name: 'Cached Dashboard',
-        layoutTemplate: 'single',
-        resolutionWidth: 100,
-        resolutionHeight: 60,
-        orientation: 'landscape',
-        colorMode: 'monochrome',
-      })
-      .returning();
+    const dashboardId = await insertDashboard(db);
+    const deviceId = await insertDevice(db);
 
-    // Insert a pre-existing cache
+    // Pre-existing valid cache row.
     const existingImage = Buffer.from('existing cached image');
     await db.insert(schema.renderCache).values({
-      dashboardId: dashboard!.id,
+      dashboardId,
+      deviceId,
       imageData: existingImage,
       dataHash: 'existing-hash',
       generatedAt: '2024-01-01T00:00:00.000Z',
     });
 
-    // Try to process with invalid PNG data (should fail internally)
-    const result = await processAndCacheRender(db, dashboard!.id, Buffer.from('not a png'));
+    const result = await processAndCacheRender(
+      db,
+      dashboardId,
+      deviceId,
+      monoProfile(),
+      Buffer.from('not a png'),
+    );
 
     expect(result).toBeNull();
 
-    // Verify the existing cache is untouched
     const cached = await db.query.renderCache.findFirst({
-      where: eq(schema.renderCache.dashboardId, dashboard!.id),
+      where: and(
+        eq(schema.renderCache.dashboardId, dashboardId),
+        eq(schema.renderCache.deviceId, deviceId),
+      ),
     });
     expect(cached!.imageData).toEqual(existingImage);
     expect(cached!.dataHash).toBe('existing-hash');
     expect(cached!.generatedAt).toBe('2024-01-01T00:00:00.000Z');
+  });
+
+  // Property (Requirements 1.7.1, 1.7.2): two devices rendering the same
+  // dashboard produce two independent cache rows keyed by (dashboardId,
+  // deviceId), each with its own imageData/dataHash.
+  it('produces two independent cache rows for two devices on the same dashboard', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        // Two different device profiles produce different conversions of the
+        // same screenshot, so the two rows must differ in their cached bytes.
+        fc.constantFrom<DeviceRenderProfile['conversionAlgorithm']>('threshold', 'dither'),
+        fc.constantFrom<DeviceRenderProfile['imageFormat']>('png', 'bmp', 'raw'),
+        async (algoA, formatB) => {
+          const { db, cleanup: c } = createTestDb();
+          try {
+            const dashboardId = await insertDashboard(db);
+
+            // Device A: mono, algoA, png.
+            const deviceA = await insertDevice(db, {
+              colorModel: '1bit-mono',
+              conversionAlgorithm: algoA,
+              imageFormat: 'png',
+            });
+            // Device B: full-color pass-through, format B — a clearly different
+            // profile so the encoded bytes differ from device A's.
+            const deviceB = await insertDevice(db, {
+              colorModel: 'full-color',
+              conversionAlgorithm: 'none',
+              imageFormat: formatB,
+            });
+
+            const screenshot = await createGradientPng(100, 60);
+
+            const resultA = await processAndCacheRender(
+              db,
+              dashboardId,
+              deviceA,
+              monoProfile({ conversionAlgorithm: algoA, imageFormat: 'png' }),
+              screenshot,
+            );
+            const resultB = await processAndCacheRender(
+              db,
+              dashboardId,
+              deviceB,
+              monoProfile({
+                colorModel: 'full-color',
+                conversionAlgorithm: 'none',
+                imageFormat: formatB,
+              }),
+              screenshot,
+            );
+
+            expect(resultA).not.toBeNull();
+            expect(resultB).not.toBeNull();
+
+            // Exactly two rows for this dashboard, one per device.
+            const rows = await db.query.renderCache.findMany({
+              where: eq(schema.renderCache.dashboardId, dashboardId),
+            });
+            expect(rows).toHaveLength(2);
+
+            const rowA = rows.find((r) => r.deviceId === deviceA);
+            const rowB = rows.find((r) => r.deviceId === deviceB);
+            expect(rowA).toBeTruthy();
+            expect(rowB).toBeTruthy();
+
+            // Each row carries its own image bytes + hash.
+            expect(rowA!.imageData).toEqual(resultA);
+            expect(rowB!.imageData).toEqual(resultB);
+            expect(rowA!.dataHash).toBe(computeDataHash(resultA!));
+            expect(rowB!.dataHash).toBe(computeDataHash(resultB!));
+
+            // The two devices' cached renders are genuinely independent.
+            expect(rowA!.imageData).not.toEqual(rowB!.imageData);
+            expect(rowA!.dataHash).not.toBe(rowB!.dataHash);
+          } finally {
+            c();
+          }
+        },
+      ),
+      { numRuns: 6 },
+    );
   });
 });

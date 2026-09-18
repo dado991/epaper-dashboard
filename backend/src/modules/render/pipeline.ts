@@ -1,213 +1,253 @@
 /**
- * Region-based monochrome conversion pipeline (Requirements 5.5, 5.6, 5.7, 11.3).
+ * Whole-screen conversion pipeline (Requirements 1.3, 1.4, 1.7, 1.9).
  *
- * Given a raw PNG screenshot and a dashboard's layout/slot geometry, this module:
- * 1. For color dashboards: passes the screenshot through unchanged.
- * 2. For monochrome dashboards:
- *    a. Crops each widget's region based on slot geometry.
- *    b. Applies that widget's configured conversion mode (threshold or dither).
- *    c. Composites all converted regions back into a single output image.
- * 3. Persists the final image, a data hash, and a timestamp into render_cache.
+ * Given a full-color PNG screenshot and a device's render profile, this module:
+ * 1. Converts the whole raster once according to the device's conversion
+ *    algorithm (no per-slot cropping — the device owns screen-specific
+ *    rendering decisions, not individual widgets).
+ * 2. Encodes the converted raster into the device's configured image format
+ *    (png/jpeg via sharp; a small bmp/raw encoder for bmp/raw).
+ * 3. Hashes the encoded bytes and persists the image, hash, and timestamp into
+ *    render_cache, keyed by the composite `(dashboardId, deviceId)`.
  * 4. On failure, leaves any existing cache row untouched and logs the error.
+ *
+ * Layout geometry still lives in `dashboards/layoutTemplates.ts` for the HTML
+ * template engine; it is no longer consulted during conversion.
  */
 
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import {
-  LAYOUT_TEMPLATES,
-  type LayoutTemplateKey,
-  type SlotGeometry,
-} from '../dashboards/layoutTemplates.js';
-import {
   applyFloydSteinbergDither,
   applyGrayscale4,
+  applyGrayscale16,
+  applyPalette7,
   applyThreshold,
-  normalizeConversionMode,
-  type ConversionMode,
 } from './conversion.js';
 
 /**
- * Per-slot conversion configuration, derived from the widget's config JSON.
+ * Whole-screen conversion algorithm applied to a device's screenshot. Sourced
+ * from `devices.conversionAlgorithm`.
  */
-export interface SlotConversionConfig {
-  slotIndex: number;
-  conversionMode: ConversionMode;
-  /** Optional threshold cutoff value (only used when mode is 'threshold'). Defaults to 128. */
-  thresholdValue?: number;
+export type ConversionAlgorithm =
+  | 'none'
+  | 'threshold'
+  | 'dither'
+  | 'grayscale4'
+  | 'dither4'
+  | 'grayscale16'
+  | 'dither16'
+  | 'palette7';
+
+/** Output encoding for the converted raster. Sourced from `devices.imageFormat`. */
+export type ImageFormat = 'png' | 'jpeg' | 'bmp' | 'raw';
+
+/**
+ * The subset of a device's profile the render pipeline needs to convert and
+ * encode a screenshot for that device.
+ */
+export interface DeviceRenderProfile {
+  /** '1bit-mono' | 'gray-4' | 'gray-16' | '7-color' | 'full-color' */
+  colorModel: string;
+  conversionAlgorithm: ConversionAlgorithm;
+  /** Cutoff used only when the algorithm is 'threshold'. */
+  conversionThreshold: number;
+  imageFormat: ImageFormat;
+  resolutionWidth: number;
+  resolutionHeight: number;
+  /** 'landscape' | 'portrait' — recorded on the profile; not used for conversion. */
+  orientation: string;
 }
 
 /**
- * Computes the pixel bounding box (left, top, width, height) for a given slot
- * in a layout template at a specific dashboard resolution.
+ * Applies the whole-screen conversion pipeline to a raw PNG screenshot.
  *
- * The layout template uses CSS-grid-style 1-based line numbers. Each slot's
- * position is determined by its column/row start/end relative to the template's
- * total columns/rows.
- */
-export function computeSlotBounds(
-  slotGeo: SlotGeometry,
-  templateColumns: number,
-  templateRows: number,
-  resolutionWidth: number,
-  resolutionHeight: number,
-): { left: number; top: number; width: number; height: number } {
-  // CSS grid lines are 1-based. Column 1 to 2 means the first column,
-  // spanning columns/templateColumns of the width.
-  const colWidth = resolutionWidth / templateColumns;
-  const rowHeight = resolutionHeight / templateRows;
-
-  const left = Math.round((slotGeo.colStart - 1) * colWidth);
-  const top = Math.round((slotGeo.rowStart - 1) * rowHeight);
-  const right = Math.round((slotGeo.colEnd - 1) * colWidth);
-  const bottom = Math.round((slotGeo.rowEnd - 1) * rowHeight);
-
-  return {
-    left,
-    top,
-    width: right - left,
-    height: bottom - top,
-  };
-}
-
-/**
- * Applies the monochrome conversion pipeline to a raw PNG screenshot.
+ * The entire raster is converted once according to the device's conversion
+ * algorithm — there is no per-slot cropping and no dependency on the layout
+ * template or widget assignments. Grayscale algorithms decode the screenshot to
+ * a single-channel grayscale buffer; `palette7` decodes to a 3-channel RGB
+ * buffer. `none` is a pass-through (used for full-color panels).
  *
- * For each widget slot region:
- * - Crops the region from the source image.
- * - Converts to grayscale.
- * - Applies the slot's configured quantization (threshold, dither, grayscale4, dither4).
- * - The result is composited back into the final output.
+ * The result is re-encoded as a PNG raster buffer. Format encoding to the
+ * device's `imageFormat` is a separate step ({@link encodeImage}) so the hash
+ * covers the final on-the-wire bytes.
  *
- * If the dashboard's colorMode is 'color', the screenshot is returned unchanged.
+ * Algorithm mapping:
+ * - `none`        → pass the screenshot through unchanged (full color).
+ * - `threshold`   → grayscale, then fixed-cutoff 1-bit.
+ * - `dither`      → grayscale, then Floyd-Steinberg 2-level.
+ * - `grayscale4`  → grayscale, then nearest 4-level.
+ * - `dither4`     → grayscale, then Floyd-Steinberg 4-level.
+ * - `grayscale16` → grayscale, then nearest 16-level.
+ * - `dither16`    → grayscale, then Floyd-Steinberg 16-level.
+ * - `palette7`    → RGB, then nearest-color to the ACeP palette (dithered).
  *
- * @param screenshotPng - The raw PNG buffer from the render container.
- * @param layoutTemplate - The layout template key (e.g. '2x1', '2x2').
- * @param resolutionWidth - Dashboard width in pixels.
- * @param resolutionHeight - Dashboard height in pixels.
- * @param colorMode - 'monochrome' or 'color'.
- * @param slotConfigs - Conversion settings per occupied slot.
- * @returns The final PNG image buffer (1-bit for monochrome, original for color).
+ * @param screenshotPng - The raw full-color PNG buffer from the render container.
+ * @param resolutionWidth - Device width in pixels.
+ * @param resolutionHeight - Device height in pixels.
+ * @param colorModel - The device's color model (informational; conversion is
+ *   driven by `conversionAlgorithm`).
+ * @param conversionAlgorithm - The whole-screen conversion algorithm.
+ * @param conversionThreshold - Threshold cutoff (only used for 'threshold').
+ * @returns A PNG raster buffer with the conversion applied.
  */
 export async function applyConversionPipeline(
   screenshotPng: Buffer,
-  layoutTemplate: LayoutTemplateKey,
   resolutionWidth: number,
   resolutionHeight: number,
-  colorMode: string,
-  slotConfigs: SlotConversionConfig[],
+  colorModel: string,
+  conversionAlgorithm: ConversionAlgorithm,
+  conversionThreshold = 128,
 ): Promise<Buffer> {
-  // For color dashboards, skip the entire conversion (Requirement 11.3).
-  if (colorMode === 'color') {
+  // 'none' → no quantization; pass the full-color screenshot through unchanged.
+  if (conversionAlgorithm === 'none') {
     return screenshotPng;
   }
-
-  const template = LAYOUT_TEMPLATES[layoutTemplate];
-  if (!template) {
-    throw new Error(`Unknown layout template: ${layoutTemplate}`);
-  }
-
-  // Get the full grayscale raw pixel buffer
-  const grayscaleBuffer = await sharp(screenshotPng)
-    .grayscale()
-    .resize(resolutionWidth, resolutionHeight, { fit: 'fill' })
-    .raw()
-    .toBuffer();
 
   const width = resolutionWidth;
   const height = resolutionHeight;
 
-  // Build a map of slot configs by index for quick lookup
-  const configMap = new Map<number, SlotConversionConfig>();
-  for (const sc of slotConfigs) {
-    configMap.set(sc.slotIndex, sc);
+  // `palette7` is color-based: decode to a 3-channel RGB raw buffer, quantize
+  // to the ACeP palette (palette-aware dithering), then re-encode as RGB PNG.
+  if (conversionAlgorithm === 'palette7') {
+    const rgbBuffer = await sharp(screenshotPng)
+      .removeAlpha()
+      .toColorspace('srgb')
+      .resize(width, height, { fit: 'fill' })
+      .raw()
+      .toBuffer();
+
+    const converted = applyPalette7(rgbBuffer, width, height, true);
+
+    return sharp(converted, { raw: { width, height, channels: 3 } })
+      .png()
+      .toBuffer();
   }
 
-  // Start with a white output buffer (all 255)
-  const outputBuffer = Buffer.alloc(width * height, 255);
-
-  // Process each slot region: extract, convert, write back into output buffer
-  for (let i = 0; i < template.slots.length; i++) {
-    const slotGeo = template.slots[i]!;
-    const bounds = computeSlotBounds(slotGeo, template.columns, template.rows, width, height);
-
-    // Extract the region from the grayscale buffer
-    const regionPixels = extractRegion(grayscaleBuffer, width, bounds);
-
-    // Determine conversion mode for this slot
-    const config = configMap.get(i);
-    const mode: ConversionMode = config?.conversionMode ?? 'dither';
-    const thresholdValue = config?.thresholdValue ?? 128;
-
-    // Apply the conversion
-    let convertedPixels: Buffer;
-    switch (mode) {
-      case 'none':
-        // No quantization — pass the grayscale region through unchanged.
-        convertedPixels = regionPixels;
-        break;
-      case 'dither':
-        convertedPixels = applyFloydSteinbergDither(regionPixels, bounds.width, bounds.height, 2);
-        break;
-      case 'grayscale4':
-        convertedPixels = applyGrayscale4(regionPixels, bounds.width, bounds.height);
-        break;
-      case 'dither4':
-        convertedPixels = applyFloydSteinbergDither(regionPixels, bounds.width, bounds.height, 4);
-        break;
-      case 'threshold':
-      default:
-        convertedPixels = applyThreshold(regionPixels, bounds.width, bounds.height, thresholdValue);
-        break;
-    }
-
-    // Write the converted region back into the output buffer
-    writeRegion(outputBuffer, width, bounds, convertedPixels);
-  }
-
-  // Encode the final raw buffer as a grayscale PNG
-  const result = await sharp(outputBuffer, {
-    raw: { width, height, channels: 1 },
-  })
-    .png()
+  // All remaining algorithms operate on a single-channel grayscale buffer.
+  const grayscaleBuffer = await sharp(screenshotPng)
+    .grayscale()
+    .resize(width, height, { fit: 'fill' })
+    .raw()
     .toBuffer();
 
-  return result;
+  let converted: Buffer;
+  switch (conversionAlgorithm) {
+    case 'dither':
+      converted = applyFloydSteinbergDither(grayscaleBuffer, width, height, 2);
+      break;
+    case 'grayscale4':
+      converted = applyGrayscale4(grayscaleBuffer, width, height);
+      break;
+    case 'dither4':
+      converted = applyFloydSteinbergDither(grayscaleBuffer, width, height, 4);
+      break;
+    case 'grayscale16':
+      converted = applyGrayscale16(grayscaleBuffer, width, height);
+      break;
+    case 'dither16':
+      converted = applyFloydSteinbergDither(grayscaleBuffer, width, height, 16);
+      break;
+    case 'threshold':
+    default:
+      converted = applyThreshold(grayscaleBuffer, width, height, conversionThreshold);
+      break;
+  }
+
+  // Re-encode the single-channel result as a grayscale PNG raster.
+  return sharp(converted, { raw: { width, height, channels: 1 } })
+    .png()
+    .toBuffer();
 }
 
 /**
- * Extracts a rectangular region from a flat row-major single-channel pixel buffer.
+ * Encodes a PNG raster buffer into the device's configured image format.
+ *
+ * - `png`  → returned unchanged (the raster is already a PNG).
+ * - `jpeg` → re-encoded via sharp.
+ * - `bmp`  → a small uncompressed BMP encoder (BITMAPINFOHEADER, 24-bit BGR,
+ *            bottom-up rows padded to 4-byte boundaries).
+ * - `raw`  → the decoded raw pixel bytes (3-channel RGB, row-major, no header).
+ *
+ * @param pngRaster - The converted image as a PNG buffer.
+ * @param format - The target image format from the device profile.
+ * @returns The encoded image bytes in the requested format.
  */
-function extractRegion(
-  buffer: Buffer,
-  fullWidth: number,
-  bounds: { left: number; top: number; width: number; height: number },
-): Buffer {
-  const region = Buffer.alloc(bounds.width * bounds.height);
-  for (let y = 0; y < bounds.height; y++) {
-    const srcOffset = (bounds.top + y) * fullWidth + bounds.left;
-    const dstOffset = y * bounds.width;
-    buffer.copy(region, dstOffset, srcOffset, srcOffset + bounds.width);
+export async function encodeImage(pngRaster: Buffer, format: ImageFormat): Promise<Buffer> {
+  switch (format) {
+    case 'png':
+      return pngRaster;
+    case 'jpeg':
+      return sharp(pngRaster).jpeg().toBuffer();
+    case 'bmp': {
+      const { data, info } = await sharp(pngRaster)
+        .removeAlpha()
+        .toColorspace('srgb')
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      return encodeBmp(data, info.width, info.height);
+    }
+    case 'raw':
+      return sharp(pngRaster).removeAlpha().toColorspace('srgb').raw().toBuffer();
+    default:
+      return pngRaster;
   }
-  return region;
 }
 
 /**
- * Writes a rectangular region back into a flat row-major single-channel pixel buffer.
+ * Encodes a row-major 3-channel RGB pixel buffer as an uncompressed 24-bit BMP.
+ *
+ * BMP stores rows bottom-up, pixels as BGR, and each row padded to a multiple
+ * of 4 bytes. This is a minimal encoder (no palette, no compression) suitable
+ * for panels/firmware that decode raw BMP.
  */
-function writeRegion(
-  buffer: Buffer,
-  fullWidth: number,
-  bounds: { left: number; top: number; width: number; height: number },
-  regionPixels: Buffer,
-): void {
-  for (let y = 0; y < bounds.height; y++) {
-    const srcOffset = y * bounds.width;
-    const dstOffset = (bounds.top + y) * fullWidth + bounds.left;
-    regionPixels.copy(buffer, dstOffset, srcOffset, srcOffset + bounds.width);
+function encodeBmp(rgb: Buffer, width: number, height: number): Buffer {
+  const rowStride = width * 3;
+  const paddedRowStride = (rowStride + 3) & ~3; // round up to multiple of 4
+  const pixelDataSize = paddedRowStride * height;
+  const fileHeaderSize = 14;
+  const infoHeaderSize = 40;
+  const pixelDataOffset = fileHeaderSize + infoHeaderSize;
+  const fileSize = pixelDataOffset + pixelDataSize;
+
+  const buffer = Buffer.alloc(fileSize);
+
+  // BITMAPFILEHEADER (14 bytes)
+  buffer.write('BM', 0, 'ascii');
+  buffer.writeUInt32LE(fileSize, 2);
+  buffer.writeUInt32LE(0, 6); // reserved
+  buffer.writeUInt32LE(pixelDataOffset, 10);
+
+  // BITMAPINFOHEADER (40 bytes)
+  buffer.writeUInt32LE(infoHeaderSize, 14);
+  buffer.writeInt32LE(width, 18);
+  buffer.writeInt32LE(height, 22); // positive → bottom-up
+  buffer.writeUInt16LE(1, 26); // color planes
+  buffer.writeUInt16LE(24, 28); // bits per pixel
+  buffer.writeUInt32LE(0, 30); // BI_RGB, no compression
+  buffer.writeUInt32LE(pixelDataSize, 34);
+  buffer.writeInt32LE(2835, 38); // ~72 DPI horizontal (pixels/meter)
+  buffer.writeInt32LE(2835, 42); // ~72 DPI vertical
+  buffer.writeUInt32LE(0, 46); // palette colors
+  buffer.writeUInt32LE(0, 50); // important colors
+
+  // Pixel data: bottom-up rows, BGR order, padded to 4-byte boundaries.
+  for (let y = 0; y < height; y++) {
+    const srcRow = (height - 1 - y) * rowStride;
+    let dst = pixelDataOffset + y * paddedRowStride;
+    for (let x = 0; x < width; x++) {
+      const src = srcRow + x * 3;
+      buffer[dst++] = rgb[src + 2]!; // B
+      buffer[dst++] = rgb[src + 1]!; // G
+      buffer[dst++] = rgb[src]!; // R
+    }
+    // remaining bytes in the padded row stay zero (already alloc'd to 0)
   }
+
+  return buffer;
 }
 
 /**
@@ -219,14 +259,16 @@ export function computeDataHash(data: Buffer): string {
 }
 
 /**
- * Stores the converted image in render_cache (upsert). On failure, leaves
- * any existing cache row untouched and logs the error (Requirement 5.7).
+ * Stores the encoded image in render_cache (upsert), keyed by the composite
+ * `(dashboardId, deviceId)`. On failure, leaves any existing cache row
+ * untouched and logs the error (Requirement 1.7).
  *
  * @returns true on success, false on failure.
  */
 export async function persistRenderCache(
   db: DbClient,
   dashboardId: number,
+  deviceId: number,
   imageData: Buffer,
   dataHash: string,
   logger?: { error: (msg: string, err?: unknown) => void },
@@ -234,19 +276,28 @@ export async function persistRenderCache(
   try {
     const generatedAt = new Date().toISOString();
 
-    // Check if a row exists
+    // Check if a row exists for this (dashboardId, deviceId) pair.
     const existing = await db.query.renderCache.findFirst({
-      where: eq(schema.renderCache.dashboardId, dashboardId),
+      where: and(
+        eq(schema.renderCache.dashboardId, dashboardId),
+        eq(schema.renderCache.deviceId, deviceId),
+      ),
     });
 
     if (existing) {
       await db
         .update(schema.renderCache)
         .set({ imageData, dataHash, generatedAt })
-        .where(eq(schema.renderCache.dashboardId, dashboardId));
+        .where(
+          and(
+            eq(schema.renderCache.dashboardId, dashboardId),
+            eq(schema.renderCache.deviceId, deviceId),
+          ),
+        );
     } else {
       await db.insert(schema.renderCache).values({
         dashboardId,
+        deviceId,
         imageData,
         dataHash,
         generatedAt,
@@ -255,99 +306,66 @@ export async function persistRenderCache(
 
     return true;
   } catch (err) {
-    logger?.error(`Failed to persist render cache for dashboard ${dashboardId}`, err);
+    logger?.error(
+      `Failed to persist render cache for dashboard ${dashboardId}, device ${deviceId}`,
+      err,
+    );
     return false;
   }
 }
 
 /**
- * Full render-and-cache pipeline: takes a raw screenshot, applies the
- * monochrome conversion (if needed), and persists the result.
+ * Full render-and-cache pipeline: takes a raw full-color screenshot, applies
+ * the device's whole-screen conversion, encodes it to the device's image
+ * format, and persists the result keyed by `(dashboardId, deviceId)`.
  *
  * This is the main entry point called after the render container returns a
- * screenshot. It reads the dashboard's config and widget assignments from the
- * DB to determine the slot conversion settings.
+ * screenshot. All screen-specific decisions (resolution, color model,
+ * conversion, format) come from the supplied device profile — no dashboard or
+ * widget assignment lookup is performed here.
  *
- * @returns The final image buffer, or null if the pipeline fails.
+ * @returns The final encoded image buffer, or null if the pipeline fails.
  */
 export async function processAndCacheRender(
   db: DbClient,
   dashboardId: number,
+  deviceId: number,
+  deviceProfile: DeviceRenderProfile,
   screenshotPng: Buffer,
   logger?: { error: (msg: string, err?: unknown) => void },
 ): Promise<Buffer | null> {
   try {
-    // Fetch dashboard info
-    const dashboard = await db.query.dashboards.findFirst({
-      where: eq(schema.dashboards.id, dashboardId),
-    });
-
-    if (!dashboard) {
-      logger?.error(`Dashboard ${dashboardId} not found during render pipeline`);
-      return null;
-    }
-
-    // Fetch widget slot assignments
-    const assignments = await db.query.dashboardWidgets.findMany({
-      where: eq(schema.dashboardWidgets.dashboardId, dashboardId),
-    });
-
-    // Fetch widgets to get their conversion mode configs
-    const widgetIds = assignments.map((a) => a.widgetId);
-    const widgetRows =
-      widgetIds.length > 0
-        ? await db.query.widgets.findMany({
-            where: (widgets, { inArray }) => inArray(widgets.id, widgetIds),
-          })
-        : [];
-
-    const widgetMap = new Map(widgetRows.map((w) => [w.id, w]));
-
-    // Build slot conversion configs from widget configs
-    const slotConfigs: SlotConversionConfig[] = [];
-    for (const assignment of assignments) {
-      const widget = widgetMap.get(assignment.widgetId);
-      if (!widget) continue;
-
-      let config: Record<string, unknown> = {};
-      try {
-        config = JSON.parse(widget.config) as Record<string, unknown>;
-      } catch {
-        // Default config
-      }
-
-      const conversionMode: ConversionMode = normalizeConversionMode(config.conversionMode);
-      const thresholdValue =
-        typeof config.thresholdValue === 'number' ? config.thresholdValue : 128;
-
-      slotConfigs.push({
-        slotIndex: assignment.slotIndex,
-        conversionMode,
-        thresholdValue,
-      });
-    }
-
-    // Apply the conversion pipeline
-    const finalImage = await applyConversionPipeline(
+    // 1. Convert the whole raster once according to the device's algorithm.
+    const converted = await applyConversionPipeline(
       screenshotPng,
-      dashboard.layoutTemplate as LayoutTemplateKey,
-      dashboard.resolutionWidth,
-      dashboard.resolutionHeight,
-      dashboard.colorMode,
-      slotConfigs,
+      deviceProfile.resolutionWidth,
+      deviceProfile.resolutionHeight,
+      deviceProfile.colorModel,
+      deviceProfile.conversionAlgorithm,
+      deviceProfile.conversionThreshold,
     );
 
-    // Compute data hash and persist
-    const dataHash = computeDataHash(finalImage);
-    const persisted = await persistRenderCache(db, dashboardId, finalImage, dataHash, logger);
+    // 2. Encode to the device's image format.
+    const encoded = await encodeImage(converted, deviceProfile.imageFormat);
+
+    // 3. Hash the encoded bytes and persist per (dashboardId, deviceId).
+    const dataHash = computeDataHash(encoded);
+    const persisted = await persistRenderCache(
+      db,
+      dashboardId,
+      deviceId,
+      encoded,
+      dataHash,
+      logger,
+    );
 
     if (!persisted) {
       return null;
     }
 
-    return finalImage;
+    return encoded;
   } catch (err) {
-    logger?.error(`Render pipeline failed for dashboard ${dashboardId}`, err);
+    logger?.error(`Render pipeline failed for dashboard ${dashboardId}, device ${deviceId}`, err);
     return null;
   }
 }

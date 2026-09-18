@@ -49,10 +49,7 @@ export class WidgetNotFoundError extends Error {
 export interface CreateDashboardInput {
   name: string;
   layoutTemplate: string;
-  resolutionWidth: number;
-  resolutionHeight: number;
   orientation: string;
-  colorMode: string;
   boxBorderStyle?: string;
   boxBorderWidth?: number;
   boxBorderColor?: string;
@@ -63,10 +60,7 @@ export interface CreateDashboardInput {
 export interface UpdateDashboardInput {
   name?: string;
   layoutTemplate?: string;
-  resolutionWidth?: number;
-  resolutionHeight?: number;
   orientation?: string;
-  colorMode?: string;
   boxBorderStyle?: string;
   boxBorderWidth?: number;
   boxBorderColor?: string;
@@ -86,10 +80,7 @@ export async function createDashboard(db: DbClient, input: CreateDashboardInput)
     .values({
       name: input.name,
       layoutTemplate: input.layoutTemplate,
-      resolutionWidth: input.resolutionWidth,
-      resolutionHeight: input.resolutionHeight,
       orientation: input.orientation,
-      colorMode: input.colorMode,
       ...(input.boxBorderStyle !== undefined && { boxBorderStyle: input.boxBorderStyle }),
       ...(input.boxBorderWidth !== undefined && { boxBorderWidth: input.boxBorderWidth }),
       ...(input.boxBorderColor !== undefined && { boxBorderColor: input.boxBorderColor }),
@@ -247,8 +238,8 @@ export async function deleteDashboard(
  * Clones an existing dashboard (shallow clone).
  *
  * Copies all dashboard properties (name with " (copy)" suffix, layout,
- * resolution, orientation, colorMode, box styling, refresh interval) and
- * replicates slot assignments pointing to the same existing widgets.
+ * orientation, box styling, refresh interval) and replicates slot
+ * assignments pointing to the same existing widgets.
  * Does NOT clone renderCache, device assignments, or schedules.
  */
 export async function cloneDashboard(db: DbClient, id: number) {
@@ -265,10 +256,7 @@ export async function cloneDashboard(db: DbClient, id: number) {
     .values({
       name: `${existing.name} (copy)`,
       layoutTemplate: existing.layoutTemplate,
-      resolutionWidth: existing.resolutionWidth,
-      resolutionHeight: existing.resolutionHeight,
       orientation: existing.orientation,
-      colorMode: existing.colorMode,
       boxBorderStyle: existing.boxBorderStyle,
       boxBorderWidth: existing.boxBorderWidth,
       boxBorderColor: existing.boxBorderColor,

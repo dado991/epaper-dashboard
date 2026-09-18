@@ -160,7 +160,8 @@ describe('lifecycle + token-refresh event mapping (Property 7)', () => {
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
+        colorModel: '1bit-mono',
+        conversionAlgorithm: 'threshold',
       });
       return d.id;
     }
@@ -168,10 +169,7 @@ describe('lifecycle + token-refresh event mapping (Property 7)', () => {
       const d = await createDashboard(db, {
         name,
         layoutTemplate: 'single',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
       });
       return d.id;
     }

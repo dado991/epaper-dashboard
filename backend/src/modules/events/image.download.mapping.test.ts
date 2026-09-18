@@ -103,7 +103,8 @@ describe('image-download event capture (GET /image) — Property 5', () => {
       resolutionWidth: 800,
       resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
+      colorModel: '1bit-mono',
+      conversionAlgorithm: 'threshold',
     });
     return { token: device.deviceToken, id: device.id };
   }
@@ -115,10 +116,7 @@ describe('image-download event capture (GET /image) — Property 5', () => {
       .values({
         name,
         layoutTemplate: 'single',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
       })
       .returning();
     return dashboard!.id;
@@ -220,6 +218,7 @@ describe('image-download event capture (GET /image) — Property 5', () => {
       const dataHash = 'cached-hash-200';
       await db.insert(schema.renderCache).values({
         dashboardId,
+        deviceId,
         imageData: await createTestPng(),
         dataHash,
         generatedAt: new Date().toISOString(),
@@ -317,6 +316,7 @@ describe('image-download event capture (GET /image) — Property 5', () => {
               const dataHash = `hash-${Math.random().toString(36).slice(2)}`;
               await db.insert(schema.renderCache).values({
                 dashboardId,
+                deviceId: id,
                 imageData: await createTestPng(),
                 dataHash,
                 generatedAt: new Date().toISOString(),

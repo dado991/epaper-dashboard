@@ -1,0 +1,120 @@
+/**
+ * Device_Profile control helpers shared by DeviceEdit / DeviceCreate.
+ *
+ * The Screen_Type_Preset map mirrors the backend `SCREEN_TYPE_PRESETS`
+ * (backend/src/modules/devices/service.ts). Applying a preset in the form gives
+ * immediate feedback; the backend also applies it authoritatively.
+ */
+
+export type ColorModel = '1bit-mono' | 'gray-4' | 'gray-16' | '7-color' | 'full-color';
+export type ConversionAlgorithm =
+  | 'none'
+  | 'threshold'
+  | 'dither'
+  | 'grayscale4'
+  | 'dither4'
+  | 'grayscale16'
+  | 'dither16'
+  | 'palette7';
+export type ImageFormat = 'png' | 'bmp' | 'jpeg' | 'raw';
+export type ScreenType = 'epaper' | 'eink' | 'oled' | 'lcd';
+
+export interface ScreenTypePreset {
+  colorModel: ColorModel;
+  conversionAlgorithm: ConversionAlgorithm;
+  imageFormat: ImageFormat;
+}
+
+/** Mirror of the backend SCREEN_TYPE_PRESETS (Requirement 1.5). */
+export const SCREEN_TYPE_PRESETS: Record<ScreenType, ScreenTypePreset> = {
+  epaper: { colorModel: '1bit-mono', conversionAlgorithm: 'dither', imageFormat: 'png' },
+  eink: { colorModel: 'gray-16', conversionAlgorithm: 'dither16', imageFormat: 'png' },
+  oled: { colorModel: '1bit-mono', conversionAlgorithm: 'dither', imageFormat: 'png' },
+  lcd: { colorModel: 'full-color', conversionAlgorithm: 'none', imageFormat: 'png' },
+};
+
+export const COLOR_MODEL_OPTIONS: { value: ColorModel; label: string }[] = [
+  { value: '1bit-mono', label: '1-bit mono' },
+  { value: 'gray-4', label: '4-level gray' },
+  { value: 'gray-16', label: '16-level gray' },
+  { value: '7-color', label: '7-color (ACeP)' },
+  { value: 'full-color', label: 'Full color' },
+];
+
+export const CONVERSION_ALGORITHM_OPTIONS: { value: ConversionAlgorithm; label: string }[] = [
+  { value: 'none', label: 'None (pass-through)' },
+  { value: 'threshold', label: 'Threshold' },
+  { value: 'dither', label: 'Dither (mono)' },
+  { value: 'grayscale4', label: 'Grayscale 4' },
+  { value: 'dither4', label: 'Dither 4' },
+  { value: 'grayscale16', label: 'Grayscale 16' },
+  { value: 'dither16', label: 'Dither 16' },
+  { value: 'palette7', label: 'Palette (7-color)' },
+];
+
+export const IMAGE_FORMAT_OPTIONS: { value: ImageFormat; label: string }[] = [
+  { value: 'png', label: 'PNG' },
+  { value: 'bmp', label: 'BMP' },
+  { value: 'jpeg', label: 'JPEG' },
+  { value: 'raw', label: 'Raw' },
+];
+
+export const SCREEN_TYPE_OPTIONS: { value: ScreenType | ''; label: string }[] = [
+  { value: '', label: 'Custom' },
+  { value: 'epaper', label: 'E-paper' },
+  { value: 'eink', label: 'E-ink' },
+  { value: 'oled', label: 'OLED' },
+  { value: 'lcd', label: 'LCD' },
+];
+
+/**
+ * The conversion algorithms that make sense for each Color_Model. A device may
+ * still be saved with any combination (the warning is advisory, per Req 1.10 /
+ * 1.8.4); this table only drives the inline warning text.
+ */
+const SENSIBLE_ALGORITHMS: Record<ColorModel, ConversionAlgorithm[]> = {
+  '1bit-mono': ['threshold', 'dither'],
+  'gray-4': ['grayscale4', 'dither4'],
+  'gray-16': ['grayscale16', 'dither16'],
+  '7-color': ['palette7'],
+  'full-color': ['none'],
+};
+
+const COLOR_MODEL_LABELS: Record<ColorModel, string> = {
+  '1bit-mono': '1-bit mono',
+  'gray-4': '4-level grayscale',
+  'gray-16': '16-level grayscale',
+  '7-color': '7-color',
+  'full-color': 'full-color',
+};
+
+const ALGORITHM_LABELS: Record<ConversionAlgorithm, string> = {
+  none: 'pass-through',
+  threshold: 'threshold',
+  dither: 'monochrome dither',
+  grayscale4: '4-level grayscale',
+  dither4: '4-level dither',
+  grayscale16: '16-level grayscale',
+  dither16: '16-level dither',
+  palette7: '7-color palette',
+};
+
+/**
+ * Returns a human-readable warning when the (colorModel, conversionAlgorithm)
+ * pairing is a poor match, or null when the combination is sensible. Never
+ * blocks the selection — the caller shows the string as advisory text
+ * (Requirement 1.10 / 1.8.4).
+ */
+export function sensibleComboWarning(
+  colorModel: ColorModel,
+  conversionAlgorithm: ConversionAlgorithm,
+): string | null {
+  const sensible = SENSIBLE_ALGORITHMS[colorModel];
+  if (!sensible) return null;
+  if (sensible.includes(conversionAlgorithm)) return null;
+
+  const modelLabel = COLOR_MODEL_LABELS[colorModel];
+  const algoLabel = ALGORITHM_LABELS[conversionAlgorithm];
+  const suggested = sensible.map((a) => ALGORITHM_LABELS[a]).join(' or ');
+  return `${algoLabel} is an unusual choice for a ${modelLabel} panel — consider ${suggested} instead. You can still save this combination.`;
+}

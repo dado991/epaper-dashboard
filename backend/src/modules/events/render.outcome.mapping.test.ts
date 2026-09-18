@@ -81,10 +81,29 @@ async function seedDashboard(db: DbClient, name: string): Promise<number> {
     .values({
       name,
       layoutTemplate: 'single',
+      orientation: 'landscape',
+    })
+    .returning();
+  return row!.id;
+}
+
+let deviceSeedCounter = 0;
+
+/**
+ * Seeds a minimal device (the Device_Profile drives resolution/conversion) and
+ * returns its id. Renders are device-scoped, so renderNow needs a device id.
+ */
+async function seedDevice(db: DbClient): Promise<number> {
+  const [row] = await db
+    .insert(schema.devices)
+    .values({
+      name: `Render Device ${deviceSeedCounter}`,
+      deviceTokenHash: `render-token-${deviceSeedCounter++}`,
       resolutionWidth: 4,
       resolutionHeight: 4,
       orientation: 'landscape',
-      colorMode: 'monochrome',
+      colorModel: '1bit-mono',
+      conversionAlgorithm: 'threshold',
     })
     .returning();
   return row!.id;
@@ -139,6 +158,7 @@ describe('dashboard render outcome event capture (Property 15)', () => {
     await db.delete(schema.renderCache);
     await db.delete(schema.dashboardWidgets);
     await db.delete(schema.widgets);
+    await db.delete(schema.devices);
     await db.delete(schema.dashboards);
   }
 
@@ -149,11 +169,12 @@ describe('dashboard render outcome event capture (Property 15)', () => {
     await fc.assert(
       fc.asyncProperty(fc.string({ minLength: 1, maxLength: 40 }), async (dashName) => {
         const dashboardId = await seedDashboard(db, dashName);
-        // SUCCESS: fetcher returns a valid PNG; dashboard exists; pipeline
-        // succeeds => renderNow resolves to a Buffer.
+        const deviceId = await seedDevice(db);
+        // SUCCESS: fetcher returns a valid PNG; dashboard + device exist;
+        // pipeline succeeds => renderNow resolves to a Buffer.
         const fetcher: RenderFetcher = vi.fn(async () => pngBuf);
 
-        const result = await renderer(fetcher).renderNow(dashboardId);
+        const result = await renderer(fetcher).renderNow(dashboardId, deviceId);
         await flushRecordEvent();
 
         // renderNow returned a Buffer (non-null result => success path).
@@ -191,6 +212,7 @@ describe('dashboard render outcome event capture (Property 15)', () => {
         async (dashName, mode) => {
           let dashboardId: number;
           let fetcher: RenderFetcher;
+          const deviceId = await seedDevice(db);
 
           if (mode === 'not-found') {
             // Seed a dashboard so the DB is non-empty, then target a
@@ -208,7 +230,7 @@ describe('dashboard render outcome event capture (Property 15)', () => {
             });
           }
 
-          const result = await renderer(fetcher).renderNow(dashboardId);
+          const result = await renderer(fetcher).renderNow(dashboardId, deviceId);
           await flushRecordEvent();
 
           // renderNow resolved to null (failure path — control flow unchanged).

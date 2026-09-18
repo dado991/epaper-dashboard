@@ -72,10 +72,7 @@ describe('dashboard service: slot validation', () => {
     return createDashboard(db, {
       name: 'Test Dashboard',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
   }
 
@@ -84,10 +81,7 @@ describe('dashboard service: slot validation', () => {
       createDashboard(db, {
         name: 'Bad',
         layoutTemplate: 'invalid_template',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
       }),
     ).rejects.toThrow(InvalidLayoutTemplateError);
   });
@@ -118,10 +112,7 @@ describe('dashboard service: slot validation', () => {
     const dashboard = await createDashboard(db, {
       name: 'Grid',
       layoutTemplate: '2x2',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
     const widget = await createWidget();
 
@@ -156,18 +147,12 @@ describe('dashboard service: slot validation', () => {
     const dashboard1 = await createDashboard(db, {
       name: 'Dashboard 1',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
     const dashboard2 = await createDashboard(db, {
       name: 'Dashboard 2',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
     const widget = await createWidget();
 
@@ -228,10 +213,7 @@ describe('dashboard service: template-change invalidation', () => {
     const dashboard = await createDashboard(db, {
       name: 'Grid',
       layoutTemplate: '2x2',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
     const widgets = await Promise.all([
@@ -264,10 +246,7 @@ describe('dashboard service: template-change invalidation', () => {
     const dashboard = await createDashboard(db, {
       name: 'Grid',
       layoutTemplate: '2x2',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
     const widgets = await Promise.all([
@@ -297,10 +276,7 @@ describe('dashboard service: template-change invalidation', () => {
     const dashboard = await createDashboard(db, {
       name: 'Single',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
     const widget = await createWidget();
@@ -321,10 +297,7 @@ describe('dashboard service: template-change invalidation', () => {
     const dashboard = await createDashboard(db, {
       name: 'Grid',
       layoutTemplate: '2x2',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
     const widget = await createWidget();
@@ -346,10 +319,7 @@ describe('dashboard service: template-change invalidation', () => {
     const dashboard = await createDashboard(db, {
       name: 'Grid',
       layoutTemplate: '2x2',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
     // Change to single
@@ -381,10 +351,7 @@ describe('dashboard service: deletion protection', () => {
     const dashboard = await createDashboard(db, {
       name: 'Dashboard',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
     // Create a device that references this dashboard via a schedule
@@ -396,7 +363,8 @@ describe('dashboard service: deletion protection', () => {
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
+        colorModel: '1bit-mono',
+        conversionAlgorithm: 'threshold',
       })
       .returning();
 
@@ -413,10 +381,7 @@ describe('dashboard service: deletion protection', () => {
     const dashboard = await createDashboard(db, {
       name: 'Dashboard',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
     const [device] = await db
@@ -427,7 +392,8 @@ describe('dashboard service: deletion protection', () => {
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
+        colorModel: '1bit-mono',
+        conversionAlgorithm: 'threshold',
         activeDashboardId: dashboard.id,
       })
       .returning();
@@ -455,10 +421,7 @@ describe('dashboard service: deletion protection', () => {
     const dashboard = await createDashboard(db, {
       name: 'Lonely',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
     await deleteDashboard(db, dashboard.id);
@@ -484,10 +447,7 @@ describe('dashboard service: refreshIntervalMinutes', () => {
   const baseDashboardInput = {
     name: 'Test Dashboard',
     layoutTemplate: 'single' as const,
-    resolutionWidth: 800,
-    resolutionHeight: 480,
     orientation: 'landscape',
-    colorMode: 'monochrome',
   };
 
   it('defaults refreshIntervalMinutes to 180 (10800 seconds / 60) when not provided', async () => {

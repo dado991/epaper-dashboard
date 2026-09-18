@@ -1,9 +1,11 @@
 /**
  * Internal-only render endpoint (Requirement 5.1, 10.3).
  *
- * `GET /internal/render/:dashboardId` — reads the dashboard's current layout,
- * slot assignments, and each widget's `lastDataJson`, then produces a full
- * HTML document for the render container to screenshot.
+ * `GET /internal/render/:dashboardId?device=:deviceId` — reads the dashboard's
+ * current layout, slot assignments, and each widget's `lastDataJson`, then
+ * produces a full HTML document for the render container to screenshot. The
+ * document is sized to the device's resolution (Req 1.9); the dashboard still
+ * owns layout template, box style, and orientation.
  *
  * This endpoint is served ONLY on the internal port (reachable only from the
  * render container on internal-net), never on the admin or image ports.
@@ -18,13 +20,22 @@ import { renderDashboardHtml, renderWidgetPreviewHtml, type SlotData } from './t
 import { getProvider } from '../widgets/providers/index.js';
 
 export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
-  app.get<{ Params: { dashboardId: string } }>(
+  app.get<{ Params: { dashboardId: string }; Querystring: { device?: string } }>(
     '/internal/render/:dashboardId',
     async (request, reply) => {
       const dashboardId = Number.parseInt(request.params.dashboardId, 10);
 
       if (!Number.isFinite(dashboardId) || dashboardId <= 0) {
         return reply.status(400).send({ error: 'Invalid dashboard ID' });
+      }
+
+      // The render is device-scoped now: resolution comes from the device, not
+      // the dashboard (Req 1.9). A valid device id is therefore required.
+      const rawDevice = request.query.device;
+      const deviceId = Number.parseInt(rawDevice ?? '', 10);
+
+      if (!Number.isFinite(deviceId) || deviceId <= 0) {
+        return reply.status(400).send({ error: 'Invalid device ID' });
       }
 
       // Fetch the dashboard
@@ -34,6 +45,15 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
 
       if (!dashboard) {
         return reply.status(404).send({ error: 'Dashboard not found' });
+      }
+
+      // Fetch the device — its resolution sizes the rendered document.
+      const device = await db.query.devices.findFirst({
+        where: eq(schema.devices.id, deviceId),
+      });
+
+      if (!device) {
+        return reply.status(404).send({ error: 'Device not found' });
       }
 
       if (!isValidLayoutTemplate(dashboard.layoutTemplate)) {
@@ -94,8 +114,8 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
       const html = renderDashboardHtml({
         dashboardId,
         layoutTemplate: dashboard.layoutTemplate as LayoutTemplateKey,
-        resolutionWidth: dashboard.resolutionWidth,
-        resolutionHeight: dashboard.resolutionHeight,
+        resolutionWidth: device.resolutionWidth,
+        resolutionHeight: device.resolutionHeight,
         slots,
         boxBorderStyle: dashboard.boxBorderStyle,
         boxBorderWidth: dashboard.boxBorderWidth,

@@ -64,6 +64,20 @@
       "when": 1789398279756,
       "tag": "0008_keen_madame_masque",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1789723806704,
+      "tag": "0009_bent_captain_cross",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1789725342223,
+      "tag": "0010_device_pages_and_schedule_pageid",
+      "breakpoints": true
     }
   ]
 }

@@ -17,7 +17,19 @@ import { useEventLog } from '../composables/useEventLog';
 import EventLog from '../components/EventLog.vue';
 import { AppSegmented, AppSelect } from '../components/controls';
 import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
-import { IconLandscape, IconPortrait, IconSun, IconMoon } from '../components/icons';
+import { IconLandscape, IconPortrait } from '../components/icons';
+import {
+  SCREEN_TYPE_PRESETS,
+  COLOR_MODEL_OPTIONS,
+  CONVERSION_ALGORITHM_OPTIONS,
+  IMAGE_FORMAT_OPTIONS,
+  SCREEN_TYPE_OPTIONS,
+  sensibleComboWarning,
+  type ColorModel,
+  type ConversionAlgorithm,
+  type ImageFormat,
+  type ScreenType,
+} from './deviceProfile';
 
 const route = useRoute();
 const router = useRouter();
@@ -25,17 +37,19 @@ const { confirm: confirmDialog } = useConfirmDialog();
 
 const deviceId = Number(route.params.id);
 
-// Orientation/color-mode preserve their string-enum value contract; AppSegmented
-// renders labeled (icon) options (design §4 control-mapping).
+// Orientation preserves its string-enum value contract; AppSegmented renders
+// labeled (icon) options (design §4 control-mapping).
 const orientationOptions: SegmentedOption<string>[] = [
   { value: 'landscape', label: 'Landscape', icon: IconLandscape },
   { value: 'portrait', label: 'Portrait', icon: IconPortrait },
 ];
 
-const colorModeOptions: SegmentedOption<string>[] = [
-  { value: 'monochrome', label: 'Monochrome', icon: IconMoon },
-  { value: 'color', label: 'Color', icon: IconSun },
-];
+// Device_Profile control option lists (segmented / select), sourced from the
+// shared deviceProfile module so they stay in sync with the warning helper.
+const screenTypeOptions: SegmentedOption<ScreenType | ''>[] = SCREEN_TYPE_OPTIONS;
+const colorModelOptions = COLOR_MODEL_OPTIONS;
+const conversionAlgorithmOptions = CONVERSION_ALGORITHM_OPTIONS;
+const imageFormatOptions = IMAGE_FORMAT_OPTIONS;
 
 // Entity-scoped event log for this device
 const eventQuery = ref<EventQuery>({ deviceId });
@@ -45,7 +59,12 @@ const name = ref('');
 const resolutionWidth = ref(800);
 const resolutionHeight = ref(480);
 const orientation = ref('landscape');
-const colorMode = ref('monochrome');
+// Device_Profile fields (replace the old coarse colorMode).
+const screenType = ref<ScreenType | ''>('');
+const colorModel = ref<ColorModel>('1bit-mono');
+const conversionAlgorithm = ref<ConversionAlgorithm>('dither');
+const conversionThreshold = ref(128);
+const imageFormat = ref<ImageFormat>('png');
 const error = ref('');
 const submitting = ref(false);
 const loading = ref(true);
@@ -77,6 +96,22 @@ const dashboardSelectOptions = computed<{ value: number | ''; label: string }[]>
 // Hardware section toggle
 const showHardware = ref(false);
 
+// Inline advisory warning for a poor (colorModel, algorithm) pairing (Req 1.10).
+const comboWarning = computed(() =>
+  sensibleComboWarning(colorModel.value, conversionAlgorithm.value),
+);
+
+// Applying a Screen_Type_Preset fills the profile fields with sensible defaults
+// (Req 1.5); every field stays individually editable afterward.
+function applyScreenType(value: ScreenType | ''): void {
+  screenType.value = value;
+  if (value === '') return;
+  const preset = SCREEN_TYPE_PRESETS[value];
+  colorModel.value = preset.colorModel;
+  conversionAlgorithm.value = preset.conversionAlgorithm;
+  imageFormat.value = preset.imageFormat;
+}
+
 onMounted(async () => {
   try {
     const device = await getDevice(deviceId);
@@ -84,18 +119,16 @@ onMounted(async () => {
     resolutionWidth.value = device.resolutionWidth;
     resolutionHeight.value = device.resolutionHeight;
     orientation.value = device.orientation;
-    colorMode.value = device.colorMode;
+    screenType.value = (device.screenType as ScreenType | null) ?? '';
+    colorModel.value = device.colorModel as ColorModel;
+    conversionAlgorithm.value = device.conversionAlgorithm as ConversionAlgorithm;
+    conversionThreshold.value = device.conversionThreshold;
+    imageFormat.value = device.imageFormat as ImageFormat;
     currentDashboardId.value = device.activeDashboardId;
 
-    // Load compatible dashboards for assignment
+    // Load compatible dashboards for assignment — orientation-only match (Req 1.6).
     const allDashboards = await listDashboards();
-    compatibleDashboards.value = allDashboards.filter(
-      (d) =>
-        d.resolutionWidth === device.resolutionWidth &&
-        d.resolutionHeight === device.resolutionHeight &&
-        d.orientation === device.orientation &&
-        d.colorMode === device.colorMode,
-    );
+    compatibleDashboards.value = allDashboards.filter((d) => d.orientation === device.orientation);
 
     // Pre-select the currently assigned dashboard
     if (device.activeDashboardId) {
@@ -117,7 +150,11 @@ async function handleSubmit() {
       resolutionWidth: resolutionWidth.value,
       resolutionHeight: resolutionHeight.value,
       orientation: orientation.value,
-      colorMode: colorMode.value,
+      colorModel: colorModel.value,
+      conversionAlgorithm: conversionAlgorithm.value,
+      conversionThreshold: conversionThreshold.value,
+      imageFormat: imageFormat.value,
+      ...(screenType.value ? { screenType: screenType.value } : {}),
     });
     await router.push('/');
   } catch (err) {
@@ -242,8 +279,7 @@ function fallbackCopy(text: string) {
           <p class="section-help">Select which dashboard to display on this device.</p>
           <div v-if="assignError" class="error-msg">{{ assignError }}</div>
           <div v-if="compatibleDashboards.length === 0" class="meta-muted">
-            No compatible dashboards found. Create a dashboard with matching resolution,
-            orientation, and color mode.
+            No compatible dashboards found. Create a dashboard with a matching orientation.
           </div>
           <div v-else class="assign-row">
             <AppSelect
@@ -293,7 +329,7 @@ function fallbackCopy(text: string) {
           <button type="button" class="section-toggle" @click="showHardware = !showHardware">
             <span class="toggle-icon">{{ showHardware ? '▾' : '▸' }}</span>
             Hardware Settings
-            <span class="section-help-inline">Resolution, orientation, color mode</span>
+            <span class="section-help-inline">Resolution, orientation, display profile</span>
           </button>
 
           <div v-if="showHardware" class="section-body">
@@ -330,14 +366,61 @@ function fallbackCopy(text: string) {
                 />
               </div>
 
-              <div class="form-group">
-                <label id="edit-color-mode-label">Color Mode</label>
+              <div class="form-group form-grid__full">
+                <label id="edit-screen-type-label">Screen Type</label>
                 <AppSegmented
-                  v-model="colorMode"
-                  :options="colorModeOptions"
-                  aria-label="Color Mode"
-                  data-testid="device-color-mode"
+                  :model-value="screenType"
+                  :options="screenTypeOptions"
+                  aria-label="Screen Type"
+                  data-testid="device-screen-type"
+                  @update:model-value="applyScreenType"
                 />
+                <p class="field-help">Applies sensible defaults; every field stays editable.</p>
+              </div>
+
+              <div class="form-group">
+                <label for="edit-color-model">Color Model</label>
+                <AppSelect
+                  v-model="colorModel"
+                  :options="colorModelOptions"
+                  data-testid="device-color-model"
+                />
+              </div>
+
+              <div class="form-group">
+                <label for="edit-conversion-algorithm">Conversion Algorithm</label>
+                <AppSelect
+                  v-model="conversionAlgorithm"
+                  :options="conversionAlgorithmOptions"
+                  data-testid="device-conversion-algorithm"
+                />
+              </div>
+
+              <div v-if="conversionAlgorithm === 'threshold'" class="form-group">
+                <label for="edit-conversion-threshold">Threshold (0–255)</label>
+                <input
+                  id="edit-conversion-threshold"
+                  v-model.number="conversionThreshold"
+                  type="number"
+                  min="0"
+                  max="255"
+                  data-testid="device-conversion-threshold"
+                />
+              </div>
+
+              <div class="form-group">
+                <label for="edit-image-format">Image Format</label>
+                <AppSelect
+                  v-model="imageFormat"
+                  :options="imageFormatOptions"
+                  data-testid="device-image-format"
+                />
+              </div>
+
+              <div v-if="comboWarning" class="form-group form-grid__full">
+                <p class="combo-warning" data-testid="profile-combo-warning" role="alert">
+                  {{ comboWarning }}
+                </p>
               </div>
             </div>
           </div>
@@ -374,7 +457,9 @@ function fallbackCopy(text: string) {
           data-testid="regenerated-key-display"
         >
           <h3 class="token-heading">New Device Token</h3>
-          <p class="token-note">Copy this token now. It will <strong>not be shown again</strong>.</p>
+          <p class="token-note">
+            Copy this token now. It will <strong>not be shown again</strong>.
+          </p>
           <div class="key-row">
             <code data-testid="regenerated-key-value">{{ newDeviceToken }}</code>
             <button class="btn" @click="copyKey">
@@ -384,7 +469,9 @@ function fallbackCopy(text: string) {
 
           <div v-if="imageUrl" class="url-block" data-testid="image-url-display">
             <h3 class="url-heading">Device Image URL</h3>
-            <p class="url-note">Use this URL on the device to fetch its rendered dashboard image:</p>
+            <p class="url-note">
+              Use this URL on the device to fetch its rendered dashboard image:
+            </p>
             <div class="key-row">
               <code data-testid="image-url-value" class="url-code">{{ imageUrl }}</code>
               <button class="btn" @click="copyUrl" data-testid="copy-url-btn">
@@ -482,6 +569,21 @@ function fallbackCopy(text: string) {
   color: var(--color-text-muted);
   font-size: var(--font-sm);
   font-style: italic;
+}
+
+.field-help {
+  margin-top: var(--space-1);
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+}
+
+.combo-warning {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-md);
+  background: var(--color-badge-pending-bg);
+  color: var(--color-text);
+  font-size: var(--font-sm);
 }
 
 .success-msg {

@@ -57,10 +57,28 @@ async function seedDashboard(db: DbClient) {
     .values({
       name: 'Ctx Dashboard',
       layoutTemplate: 'single',
+      orientation: 'landscape',
+    })
+    .returning();
+  return row!;
+}
+
+/**
+ * Inserts a minimal 4x4 device and returns it. Renders are device-scoped now
+ * (the Device_Profile drives resolution and conversion), so `renderNow` needs
+ * a device id.
+ */
+async function seedDevice(db: DbClient) {
+  const [row] = await db
+    .insert(schema.devices)
+    .values({
+      name: 'Ctx Device',
+      deviceTokenHash: 'ctx-token',
       resolutionWidth: 4,
       resolutionHeight: 4,
       orientation: 'landscape',
-      colorMode: 'monochrome',
+      colorModel: '1bit-mono',
+      conversionAlgorithm: 'threshold',
     })
     .returning();
   return row!;
@@ -118,6 +136,7 @@ describe('DashboardRenderer provider context (DB-backed property)', () => {
   let mockFetcher: RenderFetcher;
   let pngBuf: Buffer;
   let dashboardId: number;
+  let deviceId: number;
   let fetchSpy: MockInstance;
 
   beforeEach(async () => {
@@ -130,6 +149,8 @@ describe('DashboardRenderer provider context (DB-backed property)', () => {
 
     const dashboard = await seedDashboard(db);
     dashboardId = dashboard.id;
+    const device = await seedDevice(db);
+    deviceId = device.id;
     const widget = await seedDueWidget(db);
     await assignWidget(db, dashboardId, widget.id);
 
@@ -162,7 +183,7 @@ describe('DashboardRenderer provider context (DB-backed property)', () => {
       .update(schema.widgets)
       .set({ lastFetchedAt: null, lastFetchStatus: 'pending' });
     const renderer = createRenderer();
-    await renderer.renderNow(dashboardId);
+    await renderer.renderNow(dashboardId, deviceId);
     expect(fetchSpy).toHaveBeenCalled();
     // fetch(config, ctx) — the second arg is the ProviderContext.
     const ctx = fetchSpy.mock.calls[0]![1] as ProviderContext;

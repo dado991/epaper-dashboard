@@ -11,7 +11,7 @@
  */
 
 import type { FastifyInstance } from 'fastify';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { findDeviceByToken } from '../devices/service.js';
@@ -21,6 +21,19 @@ import { resolveDashboardForDevice } from '../scheduler/scheduleResolution.js';
 
 /** Uniform 401 response body — identical regardless of failure reason (Req 1.4). */
 const UNAUTHORIZED_RESPONSE = { error: 'Unauthorized' };
+
+/**
+ * Maps a device's configured `imageFormat` to the Content-Type served for its
+ * image (Req 6.1). The render cache stores encoded bytes in the device's
+ * format (task 3.1), so the served Content-Type must reflect that format
+ * rather than being hardcoded to PNG.
+ */
+const CONTENT_TYPE_BY_FORMAT: Record<string, string> = {
+  png: 'image/png',
+  jpeg: 'image/jpeg',
+  bmp: 'image/bmp',
+  raw: 'application/octet-stream',
+};
 
 export interface ImageServingOptions {
   db: DbClient;
@@ -99,16 +112,20 @@ export function registerImageServingRoutes(app: FastifyInstance, options: ImageS
       return reply.status(404).send({ error: 'No dashboard assigned to this device' });
     }
 
-    // Read the render cache for this dashboard
+    // Read the render cache for this (dashboard, device) pair — render_cache is
+    // keyed by the composite (dashboardId, deviceId).
     let cacheRow = await db.query.renderCache.findFirst({
-      where: eq(schema.renderCache.dashboardId, dashboardId),
+      where: and(
+        eq(schema.renderCache.dashboardId, dashboardId),
+        eq(schema.renderCache.deviceId, device.id),
+      ),
     });
 
     // If no cached render exists, trigger a synchronous render (Req 6.2)
     if (!cacheRow && renderer) {
       try {
         // Race the render against a timeout
-        const renderPromise = renderer.renderNow(dashboardId);
+        const renderPromise = renderer.renderNow(dashboardId, device.id);
 
         const timeoutPromise = new Promise<never>((_, reject) => {
           setTimeout(() => reject(new Error('Render timeout')), renderTimeoutMs);
@@ -118,7 +135,10 @@ export function registerImageServingRoutes(app: FastifyInstance, options: ImageS
 
         // Re-read the cache row (renderNow persists to render_cache internally)
         cacheRow = await db.query.renderCache.findFirst({
-          where: eq(schema.renderCache.dashboardId, dashboardId),
+          where: and(
+            eq(schema.renderCache.dashboardId, dashboardId),
+            eq(schema.renderCache.deviceId, device.id),
+          ),
         });
       } catch (err) {
         request.log.error(`On-demand render failed for dashboard ${dashboardId}: ${err}`);
@@ -152,11 +172,13 @@ export function registerImageServingRoutes(app: FastifyInstance, options: ImageS
       }
     }
 
-    // Serve the image (Req 6.1)
+    // Serve the image (Req 6.1). Content-Type reflects the device's configured
+    // image format; unknown formats fall back to a safe binary default.
+    const contentType = CONTENT_TYPE_BY_FORMAT[device.imageFormat] ?? 'application/octet-stream';
     traceImageDownload(200, 'image served', device.id, dashboardId);
     return reply
       .status(200)
-      .header('Content-Type', 'image/png')
+      .header('Content-Type', contentType)
       .header('ETag', etag)
       .header('Last-Modified', lastModified)
       .header('Cache-Control', 'no-cache')

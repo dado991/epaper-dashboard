@@ -3,9 +3,11 @@
  *
  * The single code path for producing a fresh dashboard screenshot. Three
  * triggers call `renderNow`: manual refresh, the periodic dashboard scheduler,
- * and the image-serving cache-miss fallback. An in-flight `Map<number, Promise>`
- * guard ensures concurrent calls for the same dashboardId coalesce rather than
- * starting duplicate renders.
+ * and the image-serving cache-miss fallback. Renders are device-scoped: an
+ * in-flight `Map<string, Promise>` guard keyed by `${dashboardId}:${deviceId}`
+ * ensures concurrent calls for the same (dashboard, device) pair coalesce
+ * rather than starting duplicate renders. Different devices rendering the same
+ * dashboard do NOT coalesce — they produce independent cache rows.
  *
  * Widget data is only re-fetched when the per-widget staleness gate says so;
  * the screenshot-and-conversion step always runs unconditionally (no content
@@ -20,7 +22,12 @@ import { recordEvent } from '../events/recorder.js';
 import { getProvider } from '../widgets/providers/index.js';
 import { classifyDataSource } from '../widgets/dataSource.js';
 import type { ProviderContext } from '../widgets/providers/types.js';
-import { processAndCacheRender } from './pipeline.js';
+import {
+  processAndCacheRender,
+  type ConversionAlgorithm,
+  type DeviceRenderProfile,
+  type ImageFormat,
+} from './pipeline.js';
 
 /**
  * Render fetcher function shape; injected for testability
@@ -97,11 +104,13 @@ export class DashboardRenderer {
   private readonly logger?: Logger;
 
   /**
-   * In-flight guard: concurrent calls to `renderNow` for the same dashboardId
-   * join the already-running promise instead of starting a second render
-   * (Requirement 8.3).
+   * In-flight guard: concurrent calls to `renderNow` for the same
+   * (dashboardId, deviceId) pair join the already-running promise instead of
+   * starting a second render (Requirement 8.3). Keyed by the composite string
+   * `${dashboardId}:${deviceId}` so renders of the same dashboard for different
+   * devices run independently and never coalesce.
    */
-  private readonly inFlight = new Map<number, Promise<Buffer | null>>();
+  private readonly inFlight = new Map<string, Promise<Buffer | null>>();
 
   constructor(options: DashboardRendererOptions) {
     this.db = options.db;
@@ -111,13 +120,17 @@ export class DashboardRenderer {
   }
 
   /**
-   * Renders one dashboard now: applies the widget staleness gate, fetches a
-   * screenshot, runs the conversion pipeline, and persists to `render_cache`.
+   * Renders one dashboard for one device now: applies the widget staleness
+   * gate, fetches a device-sized screenshot, runs the device's conversion
+   * pipeline, and persists to `render_cache` keyed by (dashboardId, deviceId).
    *
-   * Concurrent calls for the same dashboardId join the same in-flight promise.
+   * Concurrent calls for the same (dashboardId, deviceId) join the same
+   * in-flight promise; different devices for the same dashboard render
+   * independently.
    */
-  renderNow(dashboardId: number): Promise<Buffer | null> {
-    const existing = this.inFlight.get(dashboardId);
+  renderNow(dashboardId: number, deviceId: number): Promise<Buffer | null> {
+    const key = this.inFlightKey(dashboardId, deviceId);
+    const existing = this.inFlight.get(key);
     if (existing) {
       return existing;
     }
@@ -126,9 +139,9 @@ export class DashboardRenderer {
     // trigger (scheduler tick, manual refresh, or image-endpoint cache-miss
     // fallback), by attaching to the shared doRender promise. Recording is
     // fire-and-forget and never alters control flow (Req 12.1–12.6).
-    const promise = this.doRender(dashboardId)
+    const promise = this.doRender(dashboardId, deviceId)
       .then(async (result) => {
-        const label = await this.describeDashboard(dashboardId);
+        const label = await this.describeRenderTarget(dashboardId, deviceId);
         recordEvent(
           this.db,
           result
@@ -146,7 +159,7 @@ export class DashboardRenderer {
         return result;
       })
       .catch(async (err: unknown) => {
-        const label = await this.describeDashboard(dashboardId);
+        const label = await this.describeRenderTarget(dashboardId, deviceId);
         recordEvent(this.db, {
           type: 'dashboard-render-error',
           description: `Dashboard render failed: ${label} — ${String(err).slice(0, 200)}`,
@@ -155,11 +168,16 @@ export class DashboardRenderer {
         throw err;
       })
       .finally(() => {
-        this.inFlight.delete(dashboardId);
+        this.inFlight.delete(key);
       });
 
-    this.inFlight.set(dashboardId, promise);
+    this.inFlight.set(key, promise);
     return promise;
+  }
+
+  /** Composite in-flight key for a (dashboard, device) render. */
+  private inFlightKey(dashboardId: number, deviceId: number): string {
+    return `${dashboardId}:${deviceId}`;
   }
 
   /**
@@ -179,16 +197,45 @@ export class DashboardRenderer {
     }
   }
 
-  /** True if a render for this dashboardId is currently in progress. */
-  isInFlight(dashboardId: number): boolean {
-    return this.inFlight.has(dashboardId);
+  /**
+   * Builds a secret-free label for a device by id, including its name when
+   * available: `id <id> (<name>)`, falling back to `id <id>` when the device
+   * can't be resolved. Used only for trace descriptions.
+   */
+  private async describeDevice(deviceId: number): Promise<string> {
+    try {
+      const d = await this.db.query.devices.findFirst({
+        where: eq(schema.devices.id, deviceId),
+        columns: { name: true },
+      });
+      return d?.name ? `id ${deviceId} (${d.name})` : `id ${deviceId}`;
+    } catch {
+      return `id ${deviceId}`;
+    }
+  }
+
+  /**
+   * Combines dashboard and device labels into a single secret-free description
+   * for render trace events, e.g. `dashboard id 1 (Kitchen) → device id 2 (E1001)`.
+   */
+  private async describeRenderTarget(dashboardId: number, deviceId: number): Promise<string> {
+    const [dashboardLabel, deviceLabel] = await Promise.all([
+      this.describeDashboard(dashboardId),
+      this.describeDevice(deviceId),
+    ]);
+    return `dashboard ${dashboardLabel} → device ${deviceLabel}`;
+  }
+
+  /** True if a render for this (dashboardId, deviceId) is currently in progress. */
+  isInFlight(dashboardId: number, deviceId: number): boolean {
+    return this.inFlight.has(this.inFlightKey(dashboardId, deviceId));
   }
 
   // ----------------------------------------------------------------
   // Private implementation
   // ----------------------------------------------------------------
 
-  private async doRender(dashboardId: number): Promise<Buffer | null> {
+  private async doRender(dashboardId: number, deviceId: number): Promise<Buffer | null> {
     // 1. Load dashboard
     const dashboard = await this.db.query.dashboards.findFirst({
       where: eq(schema.dashboards.id, dashboardId),
@@ -196,6 +243,17 @@ export class DashboardRenderer {
 
     if (!dashboard) {
       this.logger?.error(`Dashboard ${dashboardId} not found during render`);
+      return null;
+    }
+
+    // 1b. Load device — the Device_Profile drives resolution and conversion.
+    // Dashboards no longer carry resolution/color; those live on the device.
+    const device = await this.db.query.devices.findFirst({
+      where: eq(schema.devices.id, deviceId),
+    });
+
+    if (!device) {
+      this.logger?.error(`Device ${deviceId} not found during render`);
       return null;
     }
 
@@ -227,27 +285,43 @@ export class DashboardRenderer {
       await this.fetchWidgetData(widget, ctx, now);
     }
 
-    // 5. Always perform the screenshot-and-conversion step (Req 11.1, 11.2)
-    const renderUrl = `${this.internalRenderBaseUrl}/internal/render/${dashboardId}`;
+    // 5. Always perform the screenshot-and-conversion step (Req 11.1, 11.2).
+    // The render HTML is sized to the device via the `?device=` query param
+    // (the render service consumes this — GET /internal/render/:dashboardId?device=:deviceId).
+    const renderUrl = `${this.internalRenderBaseUrl}/internal/render/${dashboardId}?device=${deviceId}`;
 
+    // Resolution comes from the Device_Profile, not the dashboard.
     let screenshot: Buffer;
     try {
       screenshot = await this.fetcher(
         renderUrl,
-        dashboard.resolutionWidth,
-        dashboard.resolutionHeight,
+        device.resolutionWidth,
+        device.resolutionHeight,
       );
     } catch (err) {
       this.logger?.error(
-        `Screenshot fetch failed for dashboard ${dashboardId}: ${err}`,
+        `Screenshot fetch failed for dashboard ${dashboardId}, device ${deviceId}: ${err}`,
       );
       return null;
     }
 
-    // 6. Delegate conversion + persistence to the existing pipeline
+    // 6. Delegate conversion + persistence to the pipeline, driven by the
+    // device's render profile and keyed by (dashboardId, deviceId).
+    const deviceProfile: DeviceRenderProfile = {
+      colorModel: device.colorModel,
+      conversionAlgorithm: device.conversionAlgorithm as ConversionAlgorithm,
+      conversionThreshold: device.conversionThreshold,
+      imageFormat: device.imageFormat as ImageFormat,
+      resolutionWidth: device.resolutionWidth,
+      resolutionHeight: device.resolutionHeight,
+      orientation: device.orientation,
+    };
+
     const result = await processAndCacheRender(
       this.db,
       dashboardId,
+      deviceId,
+      deviceProfile,
       screenshot,
       this.logger,
     );

@@ -77,7 +77,7 @@ onMounted(fetchData);
             <th>Dashboard</th>
             <th>Resolution</th>
             <th>Orientation</th>
-            <th>Color Mode</th>
+            <th>Color Model</th>
             <th>Actions</th>
           </tr>
         </thead>
@@ -90,7 +90,7 @@ onMounted(fetchData);
             </td>
             <td>{{ device.resolutionWidth }}x{{ device.resolutionHeight }}</td>
             <td>{{ device.orientation }}</td>
-            <td>{{ device.colorMode }}</td>
+            <td>{{ device.colorModel }}</td>
             <td class="actions">
               <button
                 class="btn btn-secondary"
