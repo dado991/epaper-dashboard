@@ -487,7 +487,10 @@ describe('SettingsView Backup & Restore section (Task 10.3)', () => {
     vi.mocked(useConfirmDialog).mockReturnValue({
       confirm: confirmMock,
     } as unknown as ReturnType<typeof useConfirmDialog>);
-    downloadBackupMock.mockResolvedValue(new Blob(['backup-bytes'], { type: 'application/zip' }));
+    downloadBackupMock.mockResolvedValue({
+      blob: new Blob(['backup-bytes'], { type: 'application/zip' }),
+      filename: 'backup-2026-01-02T03-04-05Z.zip',
+    });
     startRestoreMock.mockResolvedValue({ jobId: 'abc' });
 
     // Stub the browser download plumbing used by handleDownloadBackup.
@@ -559,19 +562,22 @@ describe('SettingsView Backup & Restore section (Task 10.3)', () => {
     await flushPromises();
 
     expect(confirmMock).toHaveBeenCalled();
-    // Lenient defaults to false when the checkbox is left unchecked.
+    // The checkbox ("Require all widget images") defaults to checked = strict,
+    // so lenientAssets is false by default.
     expect(startRestoreMock).toHaveBeenCalledWith(file, false);
     expect(pushMock).toHaveBeenCalledWith('/restore/abc');
   });
 
-  it('plumbs the lenient flag through to startRestore when checked and confirmed (Req 14.6)', async () => {
+  it('does a best-effort (lenient) restore when the require-all-images box is unchecked (Req 14.6)', async () => {
     confirmMock.mockResolvedValue(true);
     const wrapper = mount(SettingsView);
     await settle();
 
     const file = new File(['pk-zip-bytes'], 'backup.zip', { type: 'application/zip' });
     await setRestoreFile(wrapper, file);
-    await get(wrapper, 'settings-restore-lenient').setValue(true);
+    // Unchecking "Require all widget images" opts into a best-effort restore,
+    // which maps to lenientAssets = true.
+    await get(wrapper, 'settings-restore-lenient').setValue(false);
 
     await wrapper.findAll('form')[wrapper.findAll('form').length - 1]!.trigger('submit.prevent');
     await flushPromises();

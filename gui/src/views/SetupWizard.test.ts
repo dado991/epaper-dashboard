@@ -258,12 +258,13 @@ describe('SetupWizard restore path (Task 10.3)', () => {
     await flushPromises();
 
     expect(startRestoreMock).toHaveBeenCalledTimes(1);
-    // Lenient defaults to false when the checkbox is left unchecked.
+    // The "Require all widget images" box defaults to checked = strict, so
+    // lenientAssets is false by default.
     expect(startRestoreMock).toHaveBeenCalledWith(file, false);
     expect(pushMock).toHaveBeenCalledWith('/restore/abc');
   });
 
-  it('plumbs the lenient flag through to startRestore when checked (Req 14.6)', async () => {
+  it('does a best-effort (lenient) restore when the require-all-images box is unchecked (Req 14.6)', async () => {
     const wrapper = mount(SetupWizard);
     await flushPromises();
 
@@ -271,7 +272,9 @@ describe('SetupWizard restore path (Task 10.3)', () => {
 
     const file = new File(['pk-zip-bytes'], 'backup.zip', { type: 'application/zip' });
     await setRestoreFile(wrapper, file);
-    await get(wrapper, 'setup-restore-lenient').setValue(true);
+    // Unchecking "Require all widget images" opts into a best-effort restore,
+    // which maps to lenientAssets = true.
+    await get(wrapper, 'setup-restore-lenient').setValue(false);
 
     await get(wrapper, 'setup-restore-form').trigger('submit.prevent');
     await flushPromises();

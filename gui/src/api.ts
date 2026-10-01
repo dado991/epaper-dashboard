@@ -645,12 +645,51 @@ export interface RestoreJobRecord {
   safetySnapshotPath?: string;
 }
 
+/** A downloaded backup: the archive bytes plus the server-suggested filename. */
+export interface BackupDownload {
+  blob: Blob;
+  /** Timestamped filename, e.g. `backup-2026-01-02T03-04-05Z.zip`. */
+  filename: string;
+}
+
 /**
- * Downloads the full backup archive as a Blob (GET `/api/backup`). Follows the
- * fetch + ApiError pattern used by `generateWidgetPreview` since the response
- * is binary rather than JSON.
+ * Parses the download filename from a `Content-Disposition` header, e.g.
+ * `attachment; filename="backup-2026-01-02T03-04-05Z.zip"`. Returns `null` when
+ * the header is absent or carries no filename.
  */
-export async function downloadBackup(): Promise<Blob> {
+function parseContentDispositionFilename(header: string | null): string | null {
+  if (!header) return null;
+  // Prefer RFC 5987 `filename*=UTF-8''...` when present, else plain `filename=`.
+  const star = /filename\*=(?:UTF-8'')?([^;]+)/i.exec(header);
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1].trim().replace(/^"|"$/g, ''));
+    } catch {
+      /* fall through to the plain form */
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(header);
+  return plain?.[1]?.trim() ?? null;
+}
+
+/** Builds a client-side timestamped fallback filename for a backup download. */
+function fallbackBackupFilename(now: Date = new Date()): string {
+  const stamp = now
+    .toISOString()
+    .replace(/\.\d{3}Z$/, 'Z')
+    .replace(/[:.]/g, '-');
+  return `backup-${stamp}.zip`;
+}
+
+/**
+ * Downloads the full backup archive (GET `/api/backup`). Returns the archive
+ * blob plus a timestamped filename taken from the response's
+ * `Content-Disposition` header (so different backups are distinguishable), with
+ * a client-generated timestamped fallback if the header is missing. Follows the
+ * fetch + ApiError pattern used by `generateWidgetPreview` since the response is
+ * binary rather than JSON.
+ */
+export async function downloadBackup(): Promise<BackupDownload> {
   const res = await fetch('/api/backup', {
     method: 'GET',
     credentials: 'include',
@@ -665,7 +704,11 @@ export async function downloadBackup(): Promise<Blob> {
     }
     throw new ApiError(res.status, parsed);
   }
-  return res.blob();
+  const filename =
+    parseContentDispositionFilename(res.headers.get('content-disposition')) ??
+    fallbackBackupFilename();
+  const blob = await res.blob();
+  return { blob, filename };
 }
 
 /**

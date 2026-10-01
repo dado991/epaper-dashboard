@@ -16,7 +16,8 @@ const mode = ref<SetupMode>('new');
 
 // --- Restore-from-backup sub-form state ---
 const restoreFile = ref<File | null>(null);
-const lenientAssets = ref(false);
+// Checked (default) = strict; unchecked = best-effort (missing images are warnings).
+const requireAllAssets = ref(true);
 const restoreError = ref('');
 const restoreSubmitting = ref(false);
 
@@ -35,7 +36,7 @@ async function handleRestore() {
 
   restoreSubmitting.value = true;
   try {
-    const { jobId } = await startRestore(file, lenientAssets.value);
+    const { jobId } = await startRestore(file, !requireAllAssets.value);
     await router.push('/restore/' + jobId);
   } catch (err) {
     if (err instanceof ApiError) {
@@ -214,16 +215,14 @@ async function handleSubmit() {
           />
         </div>
 
-        <div class="form-group form-group--checkbox">
-          <label for="restore-lenient" class="checkbox-label">
-            <input
-              id="restore-lenient"
-              v-model="lenientAssets"
-              type="checkbox"
-              data-testid="setup-restore-lenient"
-            />
-            <span>Lenient assets (restore even if some widget images are missing)</span>
+        <div class="form-group">
+          <label class="checkbox-label">
+            <input v-model="requireAllAssets" type="checkbox" data-testid="setup-restore-lenient" />
+            <span>Require all widget images</span>
           </label>
+          <p class="field-hint">
+            Uncheck to restore anyway when some widget images are missing (best-effort).
+          </p>
         </div>
 
         <button
@@ -423,20 +422,23 @@ async function handleSubmit() {
   border-color: var(--color-primary);
 }
 
-.form-group--checkbox {
-  margin-top: 0.25rem;
-}
-
 .checkbox-label {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   font-size: var(--font-sm);
   cursor: pointer;
 }
 
-.checkbox-label input {
-  margin-top: 0.15rem;
+/* Override the global `.form-group input` rule (width:100%; min-height:44px)
+   so the checkbox stays a normal, compact inline control. */
+.checkbox-label input[type='checkbox'] {
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  height: 1rem;
+  flex: none;
+  margin: 0;
 }
 
 .field-hint {

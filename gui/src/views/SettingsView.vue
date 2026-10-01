@@ -309,14 +309,15 @@ async function handleDownloadBackup() {
   backupError.value = '';
   downloading.value = true;
   try {
-    const blob = await downloadBackup();
+    const { blob, filename } = await downloadBackup();
     // Trigger a browser download of the returned archive via a temporary
-    // object URL + anchor, then revoke the URL to release the blob.
+    // object URL + anchor, then revoke the URL to release the blob. The
+    // filename is the server's timestamped name so backups are distinguishable.
     const url = URL.createObjectURL(blob);
     try {
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = 'backup.zip';
+      anchor.download = filename;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
@@ -337,7 +338,9 @@ async function handleDownloadBackup() {
 
 // Restore from backup (Req 14.4, 14.5, 14.6, 14.8).
 const restoreFile = ref<File | null>(null);
-const lenientAssets = ref(false);
+// Checked (default) = strict: fail if any referenced widget image is missing.
+// Unchecked = best-effort: restore anyway, treating missing images as warnings.
+const requireAllAssets = ref(true);
 const restoreError = ref('');
 const restoreSubmitting = ref(false);
 
@@ -370,7 +373,7 @@ async function handleRestore() {
 
   restoreSubmitting.value = true;
   try {
-    const { jobId } = await startRestore(file, lenientAssets.value);
+    const { jobId } = await startRestore(file, !requireAllAssets.value);
     await router.push('/restore/' + jobId);
   } catch (err) {
     if (err instanceof ApiError) {
@@ -570,18 +573,16 @@ async function handleRestore() {
         replaces all current data.
       </p>
 
-      <!-- Download backup (Req 14.3, 14.4). -->
       <div class="backup-group">
-        <h3 class="subsection-title">Download backup</h3>
-        <p class="section-help">
-          Exports all devices, dashboards, widgets, settings, and widget images as a single archive.
-        </p>
-
-        <div v-if="backupError" class="error-msg" data-testid="settings-backup-error">
-          {{ backupError }}
-        </div>
-
-        <div class="actions">
+        <!-- Download (Req 14.3, 14.4) -->
+        <div class="backup-row">
+          <div class="backup-row__text">
+            <h3 class="subsection-title">Download backup</h3>
+            <p class="section-help backup-row__help">
+              Exports all devices, dashboards, widgets, settings, and widget images as a single
+              archive.
+            </p>
+          </div>
           <button
             type="button"
             class="btn"
@@ -592,10 +593,14 @@ async function handleRestore() {
             {{ downloading ? 'Preparing...' : 'Download backup' }}
           </button>
         </div>
-      </div>
 
-      <!-- Restore from backup (Req 14.4, 14.5, 14.6, 14.8). -->
-      <div class="backup-group">
+        <div v-if="backupError" class="error-msg" data-testid="settings-backup-error">
+          {{ backupError }}
+        </div>
+
+        <hr class="backup-divider" />
+
+        <!-- Restore (Req 14.4, 14.5, 14.6, 14.8) -->
         <h3 class="subsection-title">Restore from backup</h3>
         <p class="section-help">
           Uploads a backup archive and replaces all current data. You are asked to confirm before
@@ -618,19 +623,20 @@ async function handleRestore() {
             />
           </div>
 
-          <div class="form-group form-group--checkbox">
-            <label for="settings-restore-lenient-input" class="checkbox-label">
-              <input
-                id="settings-restore-lenient-input"
-                v-model="lenientAssets"
-                type="checkbox"
-                data-testid="settings-restore-lenient"
-              />
-              <span>Lenient assets (restore even if some widget images are missing)</span>
-            </label>
-          </div>
-
-          <div class="actions">
+          <div class="backup-row backup-row--restore">
+            <div class="backup-row__text">
+              <label class="checkbox-label">
+                <input
+                  v-model="requireAllAssets"
+                  type="checkbox"
+                  data-testid="settings-restore-lenient"
+                />
+                <span>Require all widget images</span>
+              </label>
+              <p class="section-help checkbox-help">
+                Uncheck to restore anyway when some widget images are missing (best-effort).
+              </p>
+            </div>
             <button
               type="submit"
               class="btn btn-danger"
@@ -702,19 +708,56 @@ async function handleRestore() {
   margin-bottom: 0;
 }
 
-.form-group--checkbox {
-  margin-top: 0.25rem;
+.backup-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.backup-row__text {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+.backup-row__help {
+  margin-bottom: 0;
+}
+
+/* The restore row's button aligns with the checkbox at the top of the text
+   block (the help line sits below the checkbox). */
+.backup-row--restore {
+  align-items: flex-start;
+}
+
+.backup-divider {
+  border: none;
+  border-top: 1px solid var(--color-border);
+  margin: var(--space-4) 0;
 }
 
 .checkbox-label {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   font-size: var(--font-sm);
   cursor: pointer;
 }
 
-.checkbox-label input {
-  margin-top: 0.15rem;
+/* Override the global `.form-group input` rule (width:100%; min-height:44px)
+   so the checkbox stays a normal, compact inline control. */
+.checkbox-label input[type='checkbox'] {
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  height: 1rem;
+  flex: none;
+  margin: 0;
+}
+
+.checkbox-help {
+  margin-top: var(--space-1);
+  margin-bottom: 0;
 }
 </style>
