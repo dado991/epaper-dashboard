@@ -26,10 +26,7 @@ describe('deleteWidget', () => {
     const dashboard = await createDashboard(db, {
       name: 'Host',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
     await assignWidgetToSlot(db, dashboard.id, 0, widget.id);
@@ -60,10 +57,7 @@ describe('deleteWidget', () => {
     const dashboard = await createDashboard(db, {
       name: 'Host',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
     await assignWidgetToSlot(db, dashboard.id, 0, widget.id);
 

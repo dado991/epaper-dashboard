@@ -4,28 +4,50 @@ import { useRouter } from 'vue-router';
 import {
   createDevice,
   listDashboards,
-  assignDashboardToDevice,
+  setPageDefault,
   resolveImageBaseUrl,
   ApiError,
   type Dashboard,
 } from '../api';
-import { AppSegmented } from '../components/controls';
+import { AppSegmented, AppSelect } from '../components/controls';
 import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
-import { IconLandscape, IconPortrait, IconSun, IconMoon } from '../components/icons';
+import { IconLandscape, IconPortrait } from '../components/icons';
+import { computed } from 'vue';
+import {
+  SCREEN_TYPE_PRESETS,
+  COLOR_MODEL_OPTIONS,
+  CONVERSION_ALGORITHM_OPTIONS,
+  IMAGE_FORMAT_OPTIONS,
+  SCREEN_TYPE_OPTIONS,
+  RENDER_MODE_OPTIONS,
+  MIN_RENDER_INTERVAL_FLOOR,
+  sensibleComboWarning,
+  type ColorModel,
+  type ConversionAlgorithm,
+  type ImageFormat,
+  type ScreenType,
+  type RenderMode,
+} from './deviceProfile';
 
 const router = useRouter();
 
-// Orientation/color-mode preserve their string-enum value contract; AppSegmented
-// renders labeled (icon) options (design §4 control-mapping).
+// Orientation preserves its string-enum value contract; AppSegmented renders
+// labeled (icon) options (design §4 control-mapping).
 const orientationOptions: SegmentedOption<string>[] = [
   { value: 'landscape', label: 'Landscape', icon: IconLandscape },
   { value: 'portrait', label: 'Portrait', icon: IconPortrait },
 ];
 
-const colorModeOptions: SegmentedOption<string>[] = [
-  { value: 'monochrome', label: 'Monochrome', icon: IconMoon },
-  { value: 'color', label: 'Color', icon: IconSun },
-];
+// Device_Profile control option lists (shared with the warning helper).
+const screenTypeOptions: SegmentedOption<ScreenType | ''>[] = SCREEN_TYPE_OPTIONS;
+const colorModelOptions = COLOR_MODEL_OPTIONS;
+const conversionAlgorithmOptions = CONVERSION_ALGORITHM_OPTIONS;
+const imageFormatOptions = IMAGE_FORMAT_OPTIONS;
+// Render_Mode toggle options (label + per-option description).
+const renderModeOptions: SegmentedOption<RenderMode>[] = RENDER_MODE_OPTIONS.map((o) => ({
+  value: o.value,
+  label: o.label,
+}));
 
 // Step control: 'form' -> 'assign' -> 'token'
 const step = ref<'form' | 'assign' | 'token'>('form');
@@ -35,9 +57,39 @@ const name = ref('');
 const resolutionWidth = ref(800);
 const resolutionHeight = ref(480);
 const orientation = ref('landscape');
-const colorMode = ref('monochrome');
+// Device_Profile fields (replace the old coarse colorMode).
+const screenType = ref<ScreenType | ''>('');
+const colorModel = ref<ColorModel>('1bit-mono');
+const conversionAlgorithm = ref<ConversionAlgorithm>('dither');
+const conversionThreshold = ref(128);
+const imageFormat = ref<ImageFormat>('png');
+// Render cadence (Phase 3). Defaults: lazy / 300s.
+const renderMode = ref<RenderMode>('lazy');
+const minRenderIntervalSeconds = ref(300);
 const error = ref('');
 const submitting = ref(false);
+
+// One-line description for the currently selected Render_Mode (shown beneath
+// the toggle).
+const renderModeDescription = computed(
+  () => RENDER_MODE_OPTIONS.find((o) => o.value === renderMode.value)?.description ?? '',
+);
+
+// Inline advisory warning for a poor (colorModel, algorithm) pairing (Req 1.10).
+const comboWarning = computed(() =>
+  sensibleComboWarning(colorModel.value, conversionAlgorithm.value),
+);
+
+// Applying a Screen_Type_Preset fills the profile fields with sensible defaults
+// (Req 1.5); every field stays individually editable afterward.
+function applyScreenType(value: ScreenType | ''): void {
+  screenType.value = value;
+  if (value === '') return;
+  const preset = SCREEN_TYPE_PRESETS[value];
+  colorModel.value = preset.colorModel;
+  conversionAlgorithm.value = preset.conversionAlgorithm;
+  imageFormat.value = preset.imageFormat;
+}
 
 // Step 2 — Dashboard assignment
 const deviceId = ref(0);
@@ -75,7 +127,13 @@ async function handleSubmit() {
       resolutionWidth: resolutionWidth.value,
       resolutionHeight: resolutionHeight.value,
       orientation: orientation.value,
-      colorMode: colorMode.value,
+      colorModel: colorModel.value,
+      conversionAlgorithm: conversionAlgorithm.value,
+      conversionThreshold: conversionThreshold.value,
+      imageFormat: imageFormat.value,
+      renderMode: renderMode.value,
+      minRenderIntervalSeconds: minRenderIntervalSeconds.value,
+      ...(screenType.value ? { screenType: screenType.value } : {}),
     });
 
     // Store device info for later steps
@@ -95,13 +153,8 @@ async function handleSubmit() {
     step.value = 'assign';
     try {
       const allDashboards = await listDashboards();
-      compatibleDashboards.value = allDashboards.filter(
-        (d) =>
-          d.resolutionWidth === resolutionWidth.value &&
-          d.resolutionHeight === resolutionHeight.value &&
-          d.orientation === orientation.value &&
-          d.colorMode === colorMode.value,
-      );
+      // Orientation-only compatibility match (Req 1.6).
+      compatibleDashboards.value = allDashboards.filter((d) => d.orientation === orientation.value);
     } catch {
       // If we can't load dashboards, still allow proceeding
       compatibleDashboards.value = [];
@@ -126,7 +179,9 @@ async function handleAssign() {
   assignError.value = '';
   assigning.value = true;
   try {
-    await assignDashboardToDevice(deviceId.value, selectedDashboardId.value);
+    // The per-device default dashboard is page 0's default (Phase 2); this
+    // materializes page 0 for the freshly-created device.
+    await setPageDefault(deviceId.value, 0, selectedDashboardId.value);
     step.value = 'token';
   } catch (err) {
     if (err instanceof ApiError) {
@@ -295,8 +350,7 @@ async function copyUrl() {
 
       <template v-else>
         <p class="assign-empty">
-          No compatible dashboards found. Create a dashboard with matching resolution, orientation,
-          and color mode.
+          No compatible dashboards found. Create a dashboard with a matching orientation.
         </p>
         <button class="btn" data-testid="assign-skip-btn" @click="skipAssign">Continue</button>
       </template>
@@ -344,14 +398,87 @@ async function copyUrl() {
           />
         </div>
 
-        <div class="form-group">
-          <label id="device-color-mode-label">Color Mode</label>
+        <div class="form-group form-grid__full">
+          <label id="device-screen-type-label">Screen Type</label>
           <AppSegmented
-            v-model="colorMode"
-            :options="colorModeOptions"
-            aria-label="Color Mode"
-            data-testid="device-color-mode"
+            :model-value="screenType"
+            :options="screenTypeOptions"
+            aria-label="Screen Type"
+            data-testid="device-screen-type"
+            @update:model-value="applyScreenType"
           />
+          <p class="field-help">Applies sensible defaults; every field stays editable.</p>
+        </div>
+
+        <div class="form-group">
+          <label for="device-color-model">Color Model</label>
+          <AppSelect
+            v-model="colorModel"
+            :options="colorModelOptions"
+            data-testid="device-color-model"
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="device-conversion-algorithm">Conversion Algorithm</label>
+          <AppSelect
+            v-model="conversionAlgorithm"
+            :options="conversionAlgorithmOptions"
+            data-testid="device-conversion-algorithm"
+          />
+        </div>
+
+        <div v-if="conversionAlgorithm === 'threshold'" class="form-group">
+          <label for="device-conversion-threshold">Threshold (0–255)</label>
+          <input
+            id="device-conversion-threshold"
+            v-model.number="conversionThreshold"
+            type="number"
+            min="0"
+            max="255"
+            data-testid="device-conversion-threshold"
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="device-image-format">Image Format</label>
+          <AppSelect
+            v-model="imageFormat"
+            :options="imageFormatOptions"
+            data-testid="device-image-format"
+          />
+        </div>
+
+        <div class="form-group form-grid__full">
+          <label id="device-render-mode-label">Render Mode</label>
+          <AppSegmented
+            v-model="renderMode"
+            :options="renderModeOptions"
+            aria-label="Render Mode"
+            data-testid="device-render-mode"
+          />
+          <p class="field-help" data-testid="device-render-mode-description">
+            {{ renderModeDescription }}
+          </p>
+        </div>
+
+        <div class="form-group">
+          <label for="device-min-render-interval">Min Render Interval (seconds)</label>
+          <input
+            id="device-min-render-interval"
+            v-model.number="minRenderIntervalSeconds"
+            type="number"
+            :min="MIN_RENDER_INTERVAL_FLOOR"
+            step="30"
+            data-testid="device-min-render-interval"
+          />
+          <p class="field-help">Minimum seconds between renders (the lazy floor and scheduler floor).</p>
+        </div>
+
+        <div v-if="comboWarning" class="form-group form-grid__full">
+          <p class="combo-warning" data-testid="profile-combo-warning" role="alert">
+            {{ comboWarning }}
+          </p>
         </div>
       </div>
 
@@ -422,6 +549,21 @@ async function copyUrl() {
   min-width: 0;
   font-size: var(--font-sm);
   word-break: break-all;
+}
+
+.field-help {
+  margin-top: var(--space-1);
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+}
+
+.combo-warning {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-md);
+  background: var(--color-badge-pending-bg);
+  color: var(--color-text);
+  font-size: var(--font-sm);
 }
 
 .assign-intro {

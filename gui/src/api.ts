@@ -120,7 +120,7 @@ export function getServerTime() {
 // --- Schedule ---
 export interface Schedule {
   id: number;
-  deviceId: number;
+  pageId: number;
   dashboardId: number;
   daysOfWeek: string | null;
   startTime: string | null;
@@ -129,15 +129,54 @@ export interface Schedule {
   isActive: number;
 }
 
+// --- Device pages (Phase 2) ---
+/**
+ * An ordered page belonging to a device. Page 0 holds the per-device default
+ * dashboard (the former `devices.activeDashboardId`). Each page resolves its
+ * own dashboard from its embedded schedules, falling back to its
+ * `defaultDashboardId`.
+ */
+export interface DevicePage {
+  id: number;
+  deviceId: number;
+  pageOrder: number;
+  defaultDashboardId: number;
+  schedules: Schedule[];
+}
+
 // --- Devices ---
+
+/** Device_Profile enums (mirror the backend device service unions). */
+export type ColorModel = '1bit-mono' | 'gray-4' | 'gray-16' | '7-color' | 'full-color';
+export type ConversionAlgorithm =
+  | 'none'
+  | 'threshold'
+  | 'dither'
+  | 'grayscale4'
+  | 'dither4'
+  | 'grayscale16'
+  | 'dither16'
+  | 'palette7';
+export type ImageFormat = 'png' | 'bmp' | 'jpeg' | 'raw';
+export type ScreenType = 'epaper' | 'eink' | 'oled' | 'lcd';
+/** Render cadence (Phase 3): 'lazy' renders on fetch past a floor; 'scheduled' is pre-warmed by the scheduler. */
+export type RenderMode = 'lazy' | 'scheduled';
+
 export interface Device {
   id: number;
   name: string;
   resolutionWidth: number;
   resolutionHeight: number;
   orientation: string;
-  colorMode: string;
-  activeDashboardId: number | null;
+  colorModel: string;
+  conversionAlgorithm: string;
+  conversionThreshold: number;
+  imageFormat: string;
+  screenType?: string | null;
+  /** Render cadence mode (Phase 3). */
+  renderMode: string;
+  /** Per-device minimum seconds between lazy renders (Phase 3). */
+  minRenderIntervalSeconds: number;
   createdAt: string;
 }
 
@@ -158,7 +197,18 @@ export function createDevice(data: {
   resolutionWidth: number;
   resolutionHeight: number;
   orientation: string;
-  colorMode: string;
+  // Profile fields are optional on create — presets fill them server-side.
+  colorModel?: string;
+  conversionAlgorithm?: string;
+  conversionThreshold?: number;
+  imageFormat?: string;
+  screenType?: string;
+  // Render cadence (Phase 3) — optional on create; backend defaults 'lazy'/300s.
+  renderMode?: string;
+  minRenderIntervalSeconds?: number;
+  // Optional page-0 default dashboard; when present the backend creates page 0
+  // alongside the device in one transaction (orientation-validated).
+  defaultDashboardId?: number;
 }) {
   return request<DeviceWithKey>('POST', '/api/devices', data);
 }
@@ -170,7 +220,14 @@ export function updateDevice(
     resolutionWidth?: number;
     resolutionHeight?: number;
     orientation?: string;
-    colorMode?: string;
+    colorModel?: string;
+    conversionAlgorithm?: string;
+    conversionThreshold?: number;
+    imageFormat?: string;
+    screenType?: string;
+    // Render cadence (Phase 3).
+    renderMode?: string;
+    minRenderIntervalSeconds?: number;
   },
 ) {
   return request<Device>('PATCH', `/api/devices/${id}`, data);
@@ -184,43 +241,64 @@ export function regenerateDeviceToken(id: number) {
   return request<DeviceWithKey>('POST', `/api/devices/${id}/regenerate-key`);
 }
 
-export function assignDashboardToDevice(deviceId: number, dashboardId: number) {
-  return request<{ success: boolean; deviceId: number; dashboardId: number }>(
-    'POST',
-    `/api/devices/${deviceId}/assign-dashboard`,
-    { dashboardId },
-  );
+// --- Device pages & page-scoped schedules (Phase 2) ---
+
+/** Lists a device's ordered pages, each with its embedded schedule entries. */
+export function listDevicePages(deviceId: number) {
+  return request<DevicePage[]>('GET', `/api/devices/${deviceId}/pages`);
 }
 
-export function setDefaultDashboard(deviceId: number, dashboardId: number | null) {
-  return request<{ success: boolean; deviceId: number; dashboardId: number | null }>(
-    'PUT',
-    `/api/devices/${deviceId}/default-dashboard`,
-    { dashboardId },
-  );
+/** Appends a new page to a device with the given default dashboard. */
+export function createDevicePage(deviceId: number, defaultDashboardId: number) {
+  return request<DevicePage>('POST', `/api/devices/${deviceId}/pages`, { defaultDashboardId });
 }
 
-export function listDeviceSchedules(deviceId: number) {
-  return request<Schedule[]>('GET', `/api/devices/${deviceId}/schedules`);
+/**
+ * Sets (or materializes) the default dashboard for the page at `pageOrder`.
+ * Passing `pageOrder = 0` sets the per-device default, creating page 0 if it
+ * does not exist yet.
+ */
+export function setPageDefault(deviceId: number, pageOrder: number, dashboardId: number) {
+  return request<DevicePage>('PUT', `/api/devices/${deviceId}/pages/${pageOrder}/default`, {
+    dashboardId,
+  });
 }
 
-export function createDeviceSchedule(
+/** Deletes a page. The device's last remaining page cannot be deleted (409). */
+export function deleteDevicePage(deviceId: number, pageOrder: number) {
+  return request<void>('DELETE', `/api/devices/${deviceId}/pages/${pageOrder}`);
+}
+
+export function listPageSchedules(deviceId: number, pageOrder: number) {
+  return request<Schedule[]>('GET', `/api/devices/${deviceId}/pages/${pageOrder}/schedules`);
+}
+
+export function createPageSchedule(
   deviceId: number,
+  pageOrder: number,
   data: { dashboardId: number; startTime: string; endTime: string },
 ) {
-  return request<Schedule>('POST', `/api/devices/${deviceId}/schedules`, data);
+  return request<Schedule>('POST', `/api/devices/${deviceId}/pages/${pageOrder}/schedules`, data);
 }
 
-export function updateDeviceSchedule(
+export function updatePageSchedule(
   deviceId: number,
+  pageOrder: number,
   scheduleId: number,
   data: { dashboardId?: number; startTime?: string; endTime?: string },
 ) {
-  return request<Schedule>('PATCH', `/api/devices/${deviceId}/schedules/${scheduleId}`, data);
+  return request<Schedule>(
+    'PATCH',
+    `/api/devices/${deviceId}/pages/${pageOrder}/schedules/${scheduleId}`,
+    data,
+  );
 }
 
-export function deleteDeviceSchedule(deviceId: number, scheduleId: number) {
-  return request<void>('DELETE', `/api/devices/${deviceId}/schedules/${scheduleId}`);
+export function deletePageSchedule(deviceId: number, pageOrder: number, scheduleId: number) {
+  return request<void>(
+    'DELETE',
+    `/api/devices/${deviceId}/pages/${pageOrder}/schedules/${scheduleId}`,
+  );
 }
 
 export function getImageBaseUrl() {

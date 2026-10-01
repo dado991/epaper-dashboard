@@ -169,8 +169,15 @@ describe('meteoAmSubProvider.fetch', () => {
   let originalFetch: typeof globalThis.fetch;
   beforeEach(() => {
     originalFetch = globalThis.fetch;
+    // The fixture's data is anchored at 2026-09-16, and the provider skips
+    // "today" using the real clock. Freeze time to the fixture's first day so
+    // the "skip today" assertions are deterministic regardless of the machine
+    // date.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-16T09:00:00Z'));
   });
   afterEach(() => {
+    vi.useRealTimers();
     globalThis.fetch = originalFetch;
   });
 

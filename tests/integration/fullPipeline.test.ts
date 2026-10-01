@@ -13,7 +13,7 @@
  * 9. Verify invalid device token returns uniform 401
  */
 
-import { describe, expect, it, beforeAll } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 const ADMIN_BASE = 'http://localhost:8080';
 const IMAGE_BASE = 'http://localhost:8081';

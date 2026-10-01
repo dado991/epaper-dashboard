@@ -1,17 +1,24 @@
 /**
- * Schedule-based dashboard resolution (Requirements 7.2, 7.3, 7.4).
+ * Schedule-based dashboard resolution (Requirements 2.4, 2.2.4).
  *
- * Resolves which dashboard to serve for a given device at a given time by
- * querying the device's active Schedule entries. The resolution logic:
+ * Phase 2: resolution and schedules are scoped to a device PAGE, not the device
+ * directly. A device owns one or more ordered `device_pages`; each page holds a
+ * NOT NULL `defaultDashboardId` and owns its own schedules (`schedules.pageId`).
  *
- * 1. Query all active (isActive = 1) schedules for the device.
- * 2. Filter by current day-of-week and time-of-day window:
+ * Resolving the dashboard for a page at a given time:
+ *
+ * 1. Look up the `device_pages` row for (deviceId, pageOrder). A missing page
+ *    resolves to null (not-found) — the totality guarantee only applies to
+ *    pages that exist.
+ * 2. Query all active (isActive = 1) schedules for THAT page.
+ * 3. Filter by current day-of-week and time-of-day window:
  *    - daysOfWeek = null means "every day" (always matches).
  *    - startTime = null means "start of day" (always matches start).
  *    - endTime = null means "end of day" (always matches end).
- * 3. Among matching rows, select the one with the highest priority.
- * 4. If no schedule matches, fall back to the device's activeDashboardId
- *    (the default dashboard).
+ * 4. Among matching rows, select the one with the highest priority.
+ * 5. If no schedule matches, fall back to the page's `defaultDashboardId`.
+ *    Because that column is NOT NULL, an existing page ALWAYS resolves to a
+ *    dashboard (totality — Req 2.2.4).
  */
 
 import { eq, and } from 'drizzle-orm';
@@ -20,7 +27,7 @@ import * as schema from '../../db/schema.js';
 
 export interface ScheduleRow {
   id: number;
-  deviceId: number;
+  pageId: number;
   dashboardId: number;
   daysOfWeek: string | null;
   startTime: string | null;
@@ -68,7 +75,13 @@ export function scheduleMatchesTime(
  * Weekday abbreviation → numeric day (matching Date.getDay() convention).
  */
 const WEEKDAY_MAP: Record<string, number> = {
-  Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
 };
 
 /**
@@ -90,13 +103,18 @@ export function getLocalTimeParts(
     tz = 'UTC';
   }
 
+  // Guard against an invalid Date reaching formatToParts (which throws
+  // "Invalid time value"). A bad timestamp should never crash resolution —
+  // fall back to the current time.
+  const safeDate = Number.isNaN(date.getTime()) ? new Date() : date;
+
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
     weekday: 'short',
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-  }).formatToParts(date);
+  }).formatToParts(safeDate);
 
   let weekday = 'Sun';
   let hour = '00';
@@ -118,62 +136,83 @@ export function getLocalTimeParts(
 }
 
 /**
- * Resolves the dashboard ID to serve for a given device at the current time.
+ * Resolves the dashboard ID to serve for one page of a device at a given time.
  *
- * Resolution priority (Requirement 7.2-7.4):
- * 1. Active schedules matching current day/time, highest priority wins.
- * 2. Fallback to device's activeDashboardId (default dashboard).
+ * Resolution (Requirement 2.4, 2.2.4):
+ * 1. Locate the `device_pages` row for (deviceId, pageOrder). If the page does
+ *    not exist → return null (not-found for a missing page).
+ * 2. Active schedules for that page matching current day/time — highest
+ *    priority wins.
+ * 3. Otherwise fall back to the page's NOT NULL `defaultDashboardId`.
  *
- * @returns The dashboard ID to serve, or null if no dashboard is assigned.
+ * For an EXISTING page this NEVER returns null: the default dashboard column is
+ * NOT NULL, so every page always resolves to a dashboard (totality, Req 2.2.4).
+ * Only a missing page yields null.
+ *
+ * @param deviceId - The device that owns the page.
+ * @param pageOrder - 0-based page order (page 0 is the primary page).
+ * @returns The dashboard ID to serve, or null if the page does not exist.
  */
-export async function resolveDashboardForDevice(
+export async function resolveDashboardForPage(
   db: DbClient,
   deviceId: number,
-  activeDashboardId: number | null,
+  pageOrder: number,
   now?: Date,
   timezone?: string,
 ): Promise<number | null> {
+  // 1. Look up the page for (deviceId, pageOrder).
+  const page = await db.query.devicePages.findFirst({
+    where: and(
+      eq(schema.devicePages.deviceId, deviceId),
+      eq(schema.devicePages.pageOrder, pageOrder),
+    ),
+  });
+
+  // Missing page → not found. The totality guarantee only holds for pages
+  // that actually exist.
+  if (!page) return null;
+
   const currentTime = now ?? new Date();
   const { dayOfWeek, timeHHMM } = getLocalTimeParts(currentTime, timezone ?? 'UTC');
 
-  // Query all active schedules for this device
+  // 2. Query all active schedules for THIS page.
   const schedules = await db
     .select()
     .from(schema.schedules)
-    .where(
-      and(eq(schema.schedules.deviceId, deviceId), eq(schema.schedules.isActive, 1)),
-    );
+    .where(and(eq(schema.schedules.pageId, page.id), eq(schema.schedules.isActive, 1)));
 
-  // Filter to those matching the current day/time
+  // Filter to those matching the current day/time.
   const matching = schedules.filter((s) => scheduleMatchesTime(s, dayOfWeek, timeHHMM));
 
   if (matching.length > 0) {
-    // Select the highest priority (Requirement 7.3)
+    // Highest priority wins.
     matching.sort((a, b) => b.priority - a.priority);
     return matching[0]!.dashboardId;
   }
 
-  // Fallback: device's default dashboard (activeDashboardId)
-  return activeDashboardId;
+  // 3. Fallback: the page's NOT NULL default dashboard — never null here.
+  return page.defaultDashboardId;
 }
 
 /**
- * Sets the default dashboard for a device (activeDashboardId).
- * This is the fallback dashboard shown when no schedule entry matches
- * the current time.
+ * Sets the fallback (default) dashboard for a device page
+ * (`device_pages.defaultDashboardId`). This is the dashboard shown for the page
+ * whenever no schedule entry matches the current time.
  *
- * Used during device creation (assign-dashboard step) and by the
- * PUT /api/devices/:id/default-dashboard endpoint.
+ * Phase 2 replacement for the former `assignDashboardToDevice`, which set the
+ * now-removed `devices.activeDashboardId`. The per-device default now lives on
+ * page 0's default; other pages have their own defaults. Callers (page CRUD +
+ * page-default endpoints, task 11) pass a page id rather than a device id.
  */
-export async function assignDashboardToDevice(
+export async function setPageDefaultDashboard(
   db: DbClient,
-  deviceId: number,
+  pageId: number,
   dashboardId: number,
 ): Promise<void> {
   await db
-    .update(schema.devices)
-    .set({ activeDashboardId: dashboardId })
-    .where(eq(schema.devices.id, deviceId));
+    .update(schema.devicePages)
+    .set({ defaultDashboardId: dashboardId })
+    .where(eq(schema.devicePages.id, pageId));
 }
 
 // ─── Schedule CRUD ──────────────────────────────────────────────────────────
@@ -204,7 +243,7 @@ export function isValid15MinTime(time: string): boolean {
  *
  * Two ranges [a, b) and [c, d) overlap when a < d AND c < b.
  *
- * @param existingEntries - Current schedule entries for the device.
+ * @param existingEntries - Current schedule entries for the page.
  * @param startTime - Proposed start time (HH:MM).
  * @param endTime - Proposed end time (HH:MM).
  * @param excludeId - Schedule ID to exclude from the check (for updates).
@@ -229,16 +268,10 @@ export function hasScheduleOverlap(
 }
 
 /**
- * Lists all schedule entries for a device, ordered by startTime.
+ * Lists all schedule entries for a page, ordered by startTime.
  */
-export async function listSchedules(
-  db: DbClient,
-  deviceId: number,
-): Promise<ScheduleRow[]> {
-  const rows = await db
-    .select()
-    .from(schema.schedules)
-    .where(eq(schema.schedules.deviceId, deviceId));
+export async function listSchedules(db: DbClient, pageId: number): Promise<ScheduleRow[]> {
+  const rows = await db.select().from(schema.schedules).where(eq(schema.schedules.pageId, pageId));
 
   // Sort by startTime (null = "00:00" sorts first)
   rows.sort((a, b) => {
@@ -251,18 +284,18 @@ export async function listSchedules(
 }
 
 /**
- * Creates a new schedule entry for a device.
+ * Creates a new schedule entry for a page.
  * Validates 15-min boundaries, startTime < endTime, and no overlaps.
  */
 export async function createScheduleEntry(
   db: DbClient,
-  deviceId: number,
+  pageId: number,
   dashboardId: number,
   startTime: string,
   endTime: string,
 ): Promise<ScheduleRow> {
   // Fetch existing entries for overlap check
-  const existing = await listSchedules(db, deviceId);
+  const existing = await listSchedules(db, pageId);
   if (hasScheduleOverlap(existing, startTime, endTime)) {
     throw new ScheduleOverlapError(startTime, endTime);
   }
@@ -270,7 +303,7 @@ export async function createScheduleEntry(
   const [inserted] = await db
     .insert(schema.schedules)
     .values({
-      deviceId,
+      pageId,
       dashboardId,
       daysOfWeek: null,
       startTime,
@@ -300,8 +333,8 @@ export async function updateScheduleEntry(
   const newStart = updates.startTime ?? current.startTime!;
   const newEnd = updates.endTime ?? current.endTime!;
 
-  // Check overlaps against other entries for this device
-  const existing = await listSchedules(db, current.deviceId);
+  // Check overlaps against other entries for the SAME page
+  const existing = await listSchedules(db, current.pageId);
   if (hasScheduleOverlap(existing, newStart, newEnd, scheduleId)) {
     throw new ScheduleOverlapError(newStart, newEnd);
   }
@@ -328,10 +361,7 @@ export async function updateScheduleEntry(
  * Deletes a schedule entry by ID.
  * @returns true if deleted, false if not found.
  */
-export async function deleteScheduleEntry(
-  db: DbClient,
-  scheduleId: number,
-): Promise<boolean> {
+export async function deleteScheduleEntry(db: DbClient, scheduleId: number): Promise<boolean> {
   const result = await db
     .delete(schema.schedules)
     .where(eq(schema.schedules.id, scheduleId))
@@ -339,7 +369,40 @@ export async function deleteScheduleEntry(
   return result.length > 0;
 }
 
+// ─── Orientation validation ─────────────────────────────────────────────────
+
+/**
+ * Shared orientation-compatibility guard for any dashboard→device binding
+ * (Requirement 1.6). Used by the Phase 1 device→dashboard assignment paths
+ * (assign-dashboard, default-dashboard, schedule create/update) and by the
+ * Phase 2 page-default / page-schedule paths.
+ *
+ * Screen-specific fields (resolution, color) now live only on the device, so
+ * orientation is the sole dashboard property that must match the device. A
+ * dashboard laid out in landscape can't be shown on a portrait device (and
+ * vice versa), so a mismatch is rejected with a clear 400-style error.
+ *
+ * @throws OrientationMismatchError when the two orientations differ.
+ */
+export function assertOrientationMatch(
+  dashboardOrientation: string,
+  deviceOrientation: string,
+): void {
+  if (dashboardOrientation !== deviceOrientation) {
+    throw new OrientationMismatchError(dashboardOrientation, deviceOrientation);
+  }
+}
+
 // ─── Error classes ──────────────────────────────────────────────────────────
+
+export class OrientationMismatchError extends Error {
+  constructor(dashboardOrientation: string, deviceOrientation: string) {
+    super(
+      `Dashboard orientation (${dashboardOrientation}) does not match device orientation (${deviceOrientation})`,
+    );
+    this.name = 'OrientationMismatchError';
+  }
+}
 
 export class ScheduleOverlapError extends Error {
   constructor(startTime: string, endTime: string) {

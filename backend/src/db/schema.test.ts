@@ -39,10 +39,7 @@ describe('schema CRUD round-trips', () => {
       .values({
         name: 'Kitchen',
         layoutTemplate: '2x2',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
       })
       .returning();
     expect(inserted).toBeDefined();
@@ -69,7 +66,7 @@ describe('schema CRUD round-trips', () => {
     expect(deleted).toBeUndefined();
   });
 
-  it('devices: create, read, update, delete, and can reference a dashboard', async () => {
+  it('devices: create, read, update, delete, and a page can reference a dashboard', async () => {
     const client = db();
 
     const [dashboard] = await client
@@ -77,10 +74,7 @@ describe('schema CRUD round-trips', () => {
       .values({
         name: 'Hallway',
         layoutTemplate: 'single',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
       })
       .returning();
 
@@ -92,17 +86,29 @@ describe('schema CRUD round-trips', () => {
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
-        activeDashboardId: dashboard!.id,
+        colorModel: '1bit-mono',
+        conversionAlgorithm: 'threshold',
       })
       .returning();
     expect(device?.createdAt).toBeTruthy();
+
+    // Phase 2: the per-device default dashboard lives on page 0's
+    // `device_pages.defaultDashboardId` (the former `devices.activeDashboardId`
+    // was removed).
+    const [page] = await client
+      .insert(schema.devicePages)
+      .values({
+        deviceId: device!.id,
+        pageOrder: 0,
+        defaultDashboardId: dashboard!.id,
+      })
+      .returning();
+    expect(page?.defaultDashboardId).toBe(dashboard!.id);
 
     const found = await client.query.devices.findFirst({
       where: eq(schema.devices.id, device!.id),
     });
     expect(found?.deviceTokenHash).toBe('hash-abc');
-    expect(found?.activeDashboardId).toBe(dashboard!.id);
 
     await client
       .update(schema.devices)
@@ -113,6 +119,8 @@ describe('schema CRUD round-trips', () => {
     });
     expect(updated?.name).toBe('reTerminal-1-renamed');
 
+    // Remove the referencing page first (device_pages FKs the device).
+    await client.delete(schema.devicePages).where(eq(schema.devicePages.id, page!.id));
     await client.delete(schema.devices).where(eq(schema.devices.id, device!.id));
     const deleted = await client.query.devices.findFirst({
       where: eq(schema.devices.id, device!.id),
@@ -129,7 +137,8 @@ describe('schema CRUD round-trips', () => {
       resolutionWidth: 800,
       resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
+      colorModel: '1bit-mono',
+      conversionAlgorithm: 'threshold',
     });
 
     await expect(
@@ -139,7 +148,8 @@ describe('schema CRUD round-trips', () => {
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
+        colorModel: '1bit-mono',
+        conversionAlgorithm: 'threshold',
       }),
     ).rejects.toThrow();
   });
@@ -187,10 +197,7 @@ describe('schema CRUD round-trips', () => {
       .values({
         name: 'Office',
         layoutTemplate: '2x1',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
       })
       .returning();
     const [widgetA] = await client
@@ -240,10 +247,7 @@ describe('schema CRUD round-trips', () => {
       .values({
         name: 'Living Room',
         layoutTemplate: 'single',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
       })
       .returning();
     const [device] = await client
@@ -254,14 +258,26 @@ describe('schema CRUD round-trips', () => {
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
+        colorModel: '1bit-mono',
+        conversionAlgorithm: 'threshold',
+      })
+      .returning();
+
+    // Phase 2: a schedule belongs to a device PAGE (not the device directly),
+    // so create page 0 first and reference its id as the schedule's pageId.
+    const [page] = await client
+      .insert(schema.devicePages)
+      .values({
+        deviceId: device!.id,
+        pageOrder: 0,
+        defaultDashboardId: dashboard!.id,
       })
       .returning();
 
     const [schedule] = await client
       .insert(schema.schedules)
       .values({
-        deviceId: device!.id,
+        pageId: page!.id,
         dashboardId: dashboard!.id,
       })
       .returning();
@@ -272,7 +288,7 @@ describe('schema CRUD round-trips', () => {
     const found = await client.query.schedules.findFirst({
       where: eq(schema.schedules.id, schedule!.id),
     });
-    expect(found?.deviceId).toBe(device!.id);
+    expect(found?.pageId).toBe(page!.id);
 
     await client
       .update(schema.schedules)
@@ -298,15 +314,28 @@ describe('schema CRUD round-trips', () => {
       .values({
         name: 'Cache Target',
         layoutTemplate: 'single',
+        orientation: 'landscape',
+      })
+      .returning();
+
+    // render_cache is keyed by the composite (dashboardId, deviceId), so a
+    // device row must exist for the cache entry to reference.
+    const [device] = await client
+      .insert(schema.devices)
+      .values({
+        name: 'Cache Device',
+        deviceTokenHash: 'hash-cache',
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
+        colorModel: '1bit-mono',
+        conversionAlgorithm: 'threshold',
       })
       .returning();
 
     await client.insert(schema.renderCache).values({
       dashboardId: dashboard!.id,
+      deviceId: device!.id,
       imageData: Buffer.from([1, 2, 3]),
       dataHash: 'hash-1',
       generatedAt: new Date().toISOString(),
@@ -318,8 +347,8 @@ describe('schema CRUD round-trips', () => {
     expect(found?.dataHash).toBe('hash-1');
     expect(Buffer.from(found!.imageData).equals(Buffer.from([1, 2, 3]))).toBe(true);
 
-    // Replacing the cache row for the same dashboard (per design: "replacing
-    // any prior row for that dashboard").
+    // Replacing the cache row for the same (dashboard, device) target (per
+    // design: "replacing any prior row for that target").
     await client
       .update(schema.renderCache)
       .set({

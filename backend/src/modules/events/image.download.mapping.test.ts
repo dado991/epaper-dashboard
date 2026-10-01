@@ -103,7 +103,8 @@ describe('image-download event capture (GET /image) — Property 5', () => {
       resolutionWidth: 800,
       resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
+      colorModel: '1bit-mono',
+      conversionAlgorithm: 'threshold',
     });
     return { token: device.deviceToken, id: device.id };
   }
@@ -115,13 +116,24 @@ describe('image-download event capture (GET /image) — Property 5', () => {
       .values({
         name,
         layoutTemplate: 'single',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
       })
       .returning();
     return dashboard!.id;
+  }
+
+  /**
+   * Assigns a dashboard to a device via the Phase 2 page model: inserts page 0
+   * for the device with `defaultDashboardId = dashboardId`, so the image
+   * endpoint resolves page 0 to that dashboard (the former
+   * `devices.activeDashboardId` was removed).
+   */
+  async function assignDashboard(deviceId: number, dashboardId: number): Promise<void> {
+    await db.insert(schema.devicePages).values({
+      deviceId,
+      pageOrder: 0,
+      defaultDashboardId: dashboardId,
+    });
   }
 
   /**
@@ -133,6 +145,7 @@ describe('image-download event capture (GET /image) — Property 5', () => {
     status: number,
     expectedDeviceId: number | null,
     expectedDashboardId: number | null,
+    expectedPage?: number,
   ): Promise<void> {
     const events = await imageDownloadEvents(db);
     expect(events).toHaveLength(1);
@@ -140,6 +153,11 @@ describe('image-download event capture (GET /image) — Property 5', () => {
     expect(event!.description).toContain(String(status));
     expect(event!.deviceId).toBe(expectedDeviceId);
     expect(event!.dashboardId).toBe(expectedDashboardId);
+    // Req 3.5.2 / 3.5.3: once a device + page are resolved, the description
+    // includes the page the device fetched (e.g. `page 0`).
+    if (expectedPage !== undefined) {
+      expect(event!.description).toContain(`page ${expectedPage}`);
+    }
   }
 
   // ---- Example tests: the five concrete status outcomes (Req 2.1–2.5) ----
@@ -181,7 +199,8 @@ describe('image-download event capture (GET /image) — Property 5', () => {
       const resp = await app.inject({ method: 'GET', url: `/image?device_token=${token}` });
       expect(resp.statusCode).toBe(404);
       await flushRecorder();
-      await expectSingleImageDownload(404, id, null);
+      // Out-of-range page 404 is recorded with the page number (Req 3.5.3).
+      await expectSingleImageDownload(404, id, null, 0);
     } finally {
       await app.close();
     }
@@ -192,16 +211,13 @@ describe('image-download event capture (GET /image) — Property 5', () => {
     try {
       const { token, id: deviceId } = await makeDevice('Dashboard Device');
       const dashboardId = await makeDashboard('Assigned Dashboard');
-      await db
-        .update(schema.devices)
-        .set({ activeDashboardId: dashboardId })
-        .where(eq(schema.devices.id, deviceId));
+      await assignDashboard(deviceId, dashboardId);
       await clearEvents(db);
 
       const resp = await app.inject({ method: 'GET', url: `/image?device_token=${token}` });
       expect(resp.statusCode).toBe(503);
       await flushRecorder();
-      await expectSingleImageDownload(503, deviceId, dashboardId);
+      await expectSingleImageDownload(503, deviceId, dashboardId, 0);
     } finally {
       await app.close();
     }
@@ -212,14 +228,12 @@ describe('image-download event capture (GET /image) — Property 5', () => {
     try {
       const { token, id: deviceId } = await makeDevice('Cached Device');
       const dashboardId = await makeDashboard('Cached Dashboard');
-      await db
-        .update(schema.devices)
-        .set({ activeDashboardId: dashboardId })
-        .where(eq(schema.devices.id, deviceId));
+      await assignDashboard(deviceId, dashboardId);
 
       const dataHash = 'cached-hash-200';
       await db.insert(schema.renderCache).values({
         dashboardId,
+        deviceId,
         imageData: await createTestPng(),
         dataHash,
         generatedAt: new Date().toISOString(),
@@ -230,7 +244,7 @@ describe('image-download event capture (GET /image) — Property 5', () => {
       const okResp = await app.inject({ method: 'GET', url: `/image?device_token=${token}` });
       expect(okResp.statusCode).toBe(200);
       await flushRecorder();
-      await expectSingleImageDownload(200, deviceId, dashboardId);
+      await expectSingleImageDownload(200, deviceId, dashboardId, 0);
 
       // 304: conditional request with the matching ETag
       await clearEvents(db);
@@ -241,7 +255,7 @@ describe('image-download event capture (GET /image) — Property 5', () => {
       });
       expect(notModifiedResp.statusCode).toBe(304);
       await flushRecorder();
-      await expectSingleImageDownload(304, deviceId, dashboardId);
+      await expectSingleImageDownload(304, deviceId, dashboardId, 0);
     } finally {
       await app.close();
     }
@@ -279,6 +293,10 @@ describe('image-download event capture (GET /image) — Property 5', () => {
             let expectedStatus: number;
             let expectedDeviceId: number | null = null;
             let expectedDashboardId: number | null = null;
+            // Page is only resolved once a device is resolved; the 401 scenarios
+            // never reach page context (Req 3.5.2/3.5.3). All resolved cases use
+            // the default page 0 (no `page=` query param in this property).
+            let expectedPage: number | undefined;
             let url = '/image';
             let headers: Record<string, string> | undefined;
 
@@ -294,35 +312,33 @@ describe('image-download event capture (GET /image) — Property 5', () => {
               const { token, id } = await makeDevice(deviceName);
               expectedStatus = 404;
               expectedDeviceId = id;
+              expectedPage = 0;
               url = `/image?device_token=${token}`;
             } else if (scenario === '503') {
               const { token, id } = await makeDevice(deviceName);
               const dashboardId = await makeDashboard(`${deviceName}-dash`);
-              await db
-                .update(schema.devices)
-                .set({ activeDashboardId: dashboardId })
-                .where(eq(schema.devices.id, id));
+              await assignDashboard(id, dashboardId);
               expectedStatus = 503;
               expectedDeviceId = id;
               expectedDashboardId = dashboardId;
+              expectedPage = 0;
               url = `/image?device_token=${token}`;
             } else {
               // 200 or 304: seed a cached image.
               const { token, id } = await makeDevice(deviceName);
               const dashboardId = await makeDashboard(`${deviceName}-dash`);
-              await db
-                .update(schema.devices)
-                .set({ activeDashboardId: dashboardId })
-                .where(eq(schema.devices.id, id));
+              await assignDashboard(id, dashboardId);
               const dataHash = `hash-${Math.random().toString(36).slice(2)}`;
               await db.insert(schema.renderCache).values({
                 dashboardId,
+                deviceId: id,
                 imageData: await createTestPng(),
                 dataHash,
                 generatedAt: new Date().toISOString(),
               });
               expectedDeviceId = id;
               expectedDashboardId = dashboardId;
+              expectedPage = 0;
               url = `/image?device_token=${token}`;
               if (scenario === '304') {
                 expectedStatus = 304;
@@ -340,12 +356,19 @@ describe('image-download event capture (GET /image) — Property 5', () => {
             expect(resp.statusCode).toBe(expectedStatus);
 
             await flushRecorder();
-            await expectSingleImageDownload(expectedStatus, expectedDeviceId, expectedDashboardId);
+            await expectSingleImageDownload(
+              expectedStatus,
+              expectedDeviceId,
+              expectedDashboardId,
+              expectedPage,
+            );
           } finally {
             await app.close();
-            // Reset all state so the next iteration starts clean.
+            // Reset all state so the next iteration starts clean. device_pages
+            // must go before devices/dashboards (it FKs both).
             await db.delete(schema.events);
             await db.delete(schema.renderCache);
+            await db.delete(schema.devicePages);
             await db.delete(schema.devices);
             await db.delete(schema.dashboards);
           }

@@ -17,9 +17,9 @@ export type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
  * `WidgetProvider` in a new file and register it here — no changes to
  * dashboard, scheduling, or rendering logic required (Requirement 3.8).
  */
-const registry = new Map<string, WidgetProvider<any, any>>();
+const registry = new Map<string, WidgetProvider>();
 
-function register(provider: WidgetProvider<any, any>): void {
+function register(provider: WidgetProvider): void {
   if (registry.has(provider.type)) {
     throw new Error(`Provider already registered for type: ${provider.type}`);
   }
@@ -46,7 +46,7 @@ register(homeAssistantProvider);
  * Returns the provider for a given widget type, or undefined if no
  * provider is registered for that type.
  */
-export function getProvider(type: string): WidgetProvider<any, any> | undefined {
+export function getProvider(type: string): WidgetProvider | undefined {
   return registry.get(type);
 }
 

@@ -6,9 +6,11 @@ import {
   getDevice,
   updateDevice,
   listDashboards,
-  assignDashboardToDevice,
+  listDevicePages,
+  setPageDefault,
   type Device,
   type Dashboard,
+  type DevicePage,
 } from '../api';
 
 /**
@@ -27,8 +29,10 @@ import {
  *   resolutionHeight → number input (device-height, same section) → number
  *   orientation      → AppSegmented (device-orientation) → 'landscape'|'portrait'
  *   colorMode        → AppSegmented (device-color-mode) → 'monochrome'|'color'
- * Dashboard assignment → AppSelect (assign-dashboard-select) calling
- *   assignDashboardToDevice(id, number) — the id arg is asserted to be a number.
+ * Default dashboard assignment → AppSelect (assign-dashboard-select) calling
+ *   setPageDefault(deviceId, 0, number) — the page-0 default is the per-device
+ *   default dashboard in the Phase 2 page model; the dashboard-id arg is
+ *   asserted to be a number.
  *
  * The view loads via getDevice(id) on mount and embeds an EventLog fed by
  * useEventLog (which imports listEvents from ../api). It also uses
@@ -51,7 +55,8 @@ vi.mock('../api', async (importOriginal) => {
     updateDevice: vi.fn(),
     regenerateDeviceToken: vi.fn(),
     listDashboards: vi.fn(),
-    assignDashboardToDevice: vi.fn(),
+    listDevicePages: vi.fn(),
+    setPageDefault: vi.fn(),
     resolveImageBaseUrl: vi.fn().mockResolvedValue('http://lan.local:8081'),
     // useEventLog imports listEvents from this module; keep it inert.
     listEvents: vi.fn().mockResolvedValue([]),
@@ -65,9 +70,21 @@ vi.mock('../composables/useConfirmDialog', () => ({
 const getDeviceMock = vi.mocked(getDevice);
 const updateDeviceMock = vi.mocked(updateDevice);
 const listDashboardsMock = vi.mocked(listDashboards);
-const assignDashboardToDeviceMock = vi.mocked(assignDashboardToDevice);
+const listDevicePagesMock = vi.mocked(listDevicePages);
+const setPageDefaultMock = vi.mocked(setPageDefault);
 
 const DEVICE_ID = 7;
+
+function makePage(overrides: Partial<DevicePage> = {}): DevicePage {
+  return {
+    id: 1,
+    deviceId: DEVICE_ID,
+    pageOrder: 0,
+    defaultDashboardId: 1,
+    schedules: [],
+    ...overrides,
+  };
+}
 
 function makeDevice(overrides: Partial<Device> = {}): Device {
   return {
@@ -76,8 +93,13 @@ function makeDevice(overrides: Partial<Device> = {}): Device {
     resolutionWidth: 800,
     resolutionHeight: 480,
     orientation: 'landscape',
-    colorMode: 'monochrome',
-    activeDashboardId: null,
+    colorModel: '1bit-mono',
+    conversionAlgorithm: 'dither',
+    conversionThreshold: 128,
+    imageFormat: 'png',
+    screenType: null,
+    renderMode: 'lazy',
+    minRenderIntervalSeconds: 300,
     createdAt: new Date().toISOString(),
     ...overrides,
   };
@@ -134,18 +156,15 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
     vi.clearAllMocks();
     getDeviceMock.mockResolvedValue(makeDevice());
     listDashboardsMock.mockResolvedValue([]);
+    listDevicePagesMock.mockResolvedValue([]);
     updateDeviceMock.mockImplementation(async (_id, patch) => makeDevice(patch));
-    assignDashboardToDeviceMock.mockResolvedValue({
-      success: true,
-      deviceId: DEVICE_ID,
-      dashboardId: 1,
-    });
+    setPageDefaultMock.mockImplementation(async (_deviceId, pageOrder, dashboardId) =>
+      makePage({ pageOrder, defaultDashboardId: dashboardId }),
+    );
   });
 
-  it('submits a string name, numeric resolutions, and string enums for orientation/colorMode (Req 6.5, 7.3)', async () => {
-    getDeviceMock.mockResolvedValue(
-      makeDevice({ orientation: 'landscape', colorMode: 'monochrome' }),
-    );
+  it('submits a string name, numeric resolutions, and string enums for orientation + profile (Req 6.5, 7.3)', async () => {
+    getDeviceMock.mockResolvedValue(makeDevice({ orientation: 'landscape' }));
     const wrapper = mount(DeviceEdit);
     await settle();
 
@@ -154,7 +173,8 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
     await get(wrapper, 'device-width').setValue(1024);
     await get(wrapper, 'device-height').setValue(600);
     await selectSegmented(wrapper, 'device-orientation', /portrait/i);
-    await selectSegmented(wrapper, 'device-color-mode', /color/i);
+    await get(wrapper, 'device-color-model').setValue('full-color');
+    await get(wrapper, 'device-image-format').setValue('jpeg');
 
     await wrapper.get('form').trigger('submit.prevent');
     await flushPromises();
@@ -176,13 +196,15 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
     expect(patch.resolutionWidth).toBe(1024);
     expect(patch.resolutionHeight).toBe(600);
 
-    // Enums are strings drawn from the backend-accepted union.
+    // Enums are strings drawn from the backend-accepted unions.
     expect(typeof patch.orientation).toBe('string');
     expect(['landscape', 'portrait']).toContain(patch.orientation);
     expect(patch.orientation).toBe('portrait');
-    expect(typeof patch.colorMode).toBe('string');
-    expect(['monochrome', 'color']).toContain(patch.colorMode);
-    expect(patch.colorMode).toBe('color');
+    expect(typeof patch.colorModel).toBe('string');
+    expect(patch.colorModel).toBe('full-color');
+    expect(typeof patch.imageFormat).toBe('string');
+    expect(patch.imageFormat).toBe('jpeg');
+    expect(typeof patch.conversionThreshold).toBe('number');
   });
 
   it('preserves the loaded value-type/enum contract when saving without edits (Req 9.3)', async () => {
@@ -192,7 +214,10 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
         resolutionWidth: 480,
         resolutionHeight: 800,
         orientation: 'portrait',
-        colorMode: 'color',
+        colorModel: 'gray-16',
+        conversionAlgorithm: 'dither16',
+        conversionThreshold: 96,
+        imageFormat: 'bmp',
       }),
     );
     const wrapper = mount(DeviceEdit);
@@ -211,13 +236,16 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
     expect(patch.resolutionWidth).toBe(480);
     expect(patch.resolutionHeight).toBe(800);
     expect(['landscape', 'portrait']).toContain(patch.orientation);
-    expect(['monochrome', 'color']).toContain(patch.colorMode);
     expect(patch.orientation).toBe('portrait');
-    expect(patch.colorMode).toBe('color');
+    expect(patch.colorModel).toBe('gray-16');
+    expect(patch.conversionAlgorithm).toBe('dither16');
+    expect(patch.conversionThreshold).toBe(96);
+    expect(patch.imageFormat).toBe('bmp');
   });
 
-  it('dashboard assignment (AppSelect) calls assignDashboardToDevice with a numeric dashboard id (Req 7.3)', async () => {
-    getDeviceMock.mockResolvedValue(makeDevice({ activeDashboardId: null }));
+  it('default dashboard assignment (AppSelect) calls setPageDefault(deviceId, 0, numericDashboardId) (Req 7.3)', async () => {
+    getDeviceMock.mockResolvedValue(makeDevice());
+    listDevicePagesMock.mockResolvedValue([]);
     listDashboardsMock.mockResolvedValue([
       makeDashboard({ id: 3, name: 'Home' }),
       makeDashboard({ id: 5, name: 'Office' }),
@@ -234,40 +262,76 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
     await get(wrapper, 'assign-dashboard-btn').trigger('click');
     await flushPromises();
 
-    expect(assignDashboardToDeviceMock).toHaveBeenCalledTimes(1);
-    const [deviceId, dashboardId] = assignDashboardToDeviceMock.mock.calls[0]!;
+    // The per-device default dashboard is page 0's default (Phase 2).
+    expect(setPageDefaultMock).toHaveBeenCalledTimes(1);
+    const [deviceId, pageOrder, dashboardId] = setPageDefaultMock.mock.calls[0]!;
     expect(typeof deviceId).toBe('number');
     expect(deviceId).toBe(DEVICE_ID);
+    expect(pageOrder).toBe(0);
     expect(typeof dashboardId).toBe('number');
     expect(dashboardId).toBe(5);
   });
 
+  it('loads renderMode + minRenderIntervalSeconds and round-trips them on save (Phase 3, Req 3.1/3.2.1)', async () => {
+    getDeviceMock.mockResolvedValue(
+      makeDevice({ renderMode: 'scheduled', minRenderIntervalSeconds: 600 }),
+    );
+    const wrapper = mount(DeviceEdit);
+    await settle();
+
+    // Save without touching the controls — the loaded cadence values must be
+    // preserved in the patch.
+    await wrapper.get('form').trigger('submit.prevent');
+    await flushPromises();
+
+    expect(updateDeviceMock).toHaveBeenCalledTimes(1);
+    const patch = updateDeviceMock.mock.calls[0]![1];
+    expect(patch.renderMode).toBe('scheduled');
+    expect(typeof patch.minRenderIntervalSeconds).toBe('number');
+    expect(patch.minRenderIntervalSeconds).toBe(600);
+  });
+
+  it('edits the render-mode toggle + min-interval and sends the new values (Phase 3)', async () => {
+    getDeviceMock.mockResolvedValue(makeDevice({ renderMode: 'lazy', minRenderIntervalSeconds: 300 }));
+    const wrapper = mount(DeviceEdit);
+    await settle();
+
+    // The Render_Mode controls live inside the collapsible Hardware section.
+    await expandHardware(wrapper);
+    await selectSegmented(wrapper, 'device-render-mode', /scheduled/i);
+    await get(wrapper, 'device-min-render-interval').setValue(900);
+
+    await wrapper.get('form').trigger('submit.prevent');
+    await flushPromises();
+
+    const patch = updateDeviceMock.mock.calls[0]![1];
+    expect(patch.renderMode).toBe('scheduled');
+    expect(patch.minRenderIntervalSeconds).toBe(900);
+    expect(get(wrapper, 'device-render-mode-description').text().length).toBeGreaterThan(0);
+  });
+
   // Property 4 (Control value contract round-trips) at the view level. The
-  // enum input space (orientation × colorMode) is small and fully enumerable,
-  // so we drive fast-check across the exhaustive set rather than mounting the
-  // whole view hundreds of times. Each case asserts the emitted patch preserves
-  // the value TYPE/enum contract the backend accepts (Property 4 — Validates:
+  // orientation × colorModel enum space is small and fully enumerable, so we
+  // drive fast-check across the exhaustive set rather than mounting the whole
+  // view hundreds of times. Each case asserts the emitted patch preserves the
+  // value TYPE/enum contract the backend accepts (Property 4 — Validates:
   // Requirements 6.5, 7.3).
-  it('Property 4: any chosen orientation/colorMode enum round-trips as the correct string enum', async () => {
+  it('Property 4: any chosen orientation/colorModel enum round-trips as the correct string enum', async () => {
     const orientations = [
       { value: 'landscape', re: /landscape/i },
       { value: 'portrait', re: /portrait/i },
     ] as const;
-    const colorModes = [
-      { value: 'monochrome', re: /monochrome/i },
-      { value: 'color', re: /color/i },
-    ] as const;
+    const colorModels = ['1bit-mono', 'gray-4', 'gray-16', '7-color', 'full-color'] as const;
 
     await fc.assert(
       fc.asyncProperty(
         fc.constantFrom(...orientations),
-        fc.constantFrom(...colorModes),
-        async (orientation, colorMode) => {
-          // Seed opposite values so every selection changes state.
+        fc.constantFrom(...colorModels),
+        async (orientation, colorModel) => {
+          // Seed the opposite orientation so the selection changes state.
           getDeviceMock.mockResolvedValue(
             makeDevice({
               orientation: orientation.value === 'landscape' ? 'portrait' : 'landscape',
-              colorMode: colorMode.value === 'monochrome' ? 'color' : 'monochrome',
             }),
           );
           updateDeviceMock.mockClear();
@@ -276,28 +340,30 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
           const wrapper = mount(DeviceEdit);
           await settle();
 
-          // Orientation/color-mode segmented controls live inside the
-          // collapsible Hardware Settings section, collapsed by default.
+          // Orientation + profile controls live inside the collapsible
+          // Hardware Settings section, collapsed by default.
           await expandHardware(wrapper);
           await selectSegmented(wrapper, 'device-orientation', orientation.re);
-          await selectSegmented(wrapper, 'device-color-mode', colorMode.re);
+          await get(wrapper, 'device-color-model').setValue(colorModel);
 
           await wrapper.get('form').trigger('submit.prevent');
           await flushPromises();
 
           const patch = updateDeviceMock.mock.calls[0]![1];
           expect(patch.orientation).toBe(orientation.value);
-          expect(patch.colorMode).toBe(colorMode.value);
-          // Contract: emitted enums are strings from the backend union.
+          expect(patch.colorModel).toBe(colorModel);
+          // Contract: emitted enums are strings from the backend unions.
           expect(['landscape', 'portrait']).toContain(patch.orientation);
-          expect(['monochrome', 'color']).toContain(patch.colorMode);
+          expect(['1bit-mono', 'gray-4', 'gray-16', '7-color', 'full-color']).toContain(
+            patch.colorModel,
+          );
           expect(typeof patch.resolutionWidth).toBe('number');
           expect(typeof patch.resolutionHeight).toBe('number');
           wrapper.unmount();
         },
       ),
-      // Only four distinct enum combinations exist; exhaust them.
-      { numRuns: orientations.length * colorModes.length },
+      // Two orientations × five color models.
+      { numRuns: orientations.length * colorModels.length },
     );
   }, 20000);
 });

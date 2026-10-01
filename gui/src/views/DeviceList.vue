@@ -1,34 +1,18 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { listDevices, listDashboards, deleteDevice, type Device, type Dashboard } from '../api';
+import { listDevices, deleteDevice, type Device } from '../api';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 
 const router = useRouter();
 const { confirm } = useConfirmDialog();
 const devices = ref<Device[]>([]);
-const dashboards = ref<Dashboard[]>([]);
 const loading = ref(true);
 const error = ref('');
 
-const dashboardNameMap = computed(() => {
-  const map = new Map<number, string>();
-  for (const d of dashboards.value) {
-    map.set(d.id, d.name);
-  }
-  return map;
-});
-
-function dashboardName(device: Device): string | null {
-  if (!device.activeDashboardId) return null;
-  return dashboardNameMap.value.get(device.activeDashboardId) ?? null;
-}
-
 async function fetchData() {
   try {
-    const [devs, dashs] = await Promise.all([listDevices(), listDashboards()]);
-    devices.value = devs;
-    dashboards.value = dashs;
+    devices.value = await listDevices();
   } catch {
     error.value = 'Failed to load devices';
   } finally {
@@ -74,23 +58,18 @@ onMounted(fetchData);
         <thead>
           <tr>
             <th>Name</th>
-            <th>Dashboard</th>
             <th>Resolution</th>
             <th>Orientation</th>
-            <th>Color Mode</th>
+            <th>Color Model</th>
             <th>Actions</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="device in devices" :key="device.id" :data-testid="`device-row-${device.id}`">
             <td>{{ device.name }}</td>
-            <td>
-              <span v-if="dashboardName(device)">{{ dashboardName(device) }}</span>
-              <span v-else class="meta-muted">None</span>
-            </td>
             <td>{{ device.resolutionWidth }}x{{ device.resolutionHeight }}</td>
             <td>{{ device.orientation }}</td>
-            <td>{{ device.colorMode }}</td>
+            <td>{{ device.colorModel }}</td>
             <td class="actions">
               <button
                 class="btn btn-secondary"
@@ -123,11 +102,6 @@ onMounted(fetchData);
   align-items: center;
   gap: var(--space-3);
   flex-wrap: wrap;
-}
-
-.meta-muted {
-  color: var(--color-text-muted);
-  font-style: italic;
 }
 
 .empty-state {

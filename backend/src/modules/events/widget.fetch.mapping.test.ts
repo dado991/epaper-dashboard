@@ -67,10 +67,29 @@ async function seedDashboard(db: DbClient, name: string): Promise<number> {
     .values({
       name,
       layoutTemplate: 'single',
+      orientation: 'landscape',
+    })
+    .returning();
+  return row!.id;
+}
+
+let deviceSeedCounter = 0;
+
+/**
+ * Seeds a minimal device (the Device_Profile drives resolution/conversion) and
+ * returns its id. Renders are device-scoped, so renderNow needs a device id.
+ */
+async function seedDevice(db: DbClient): Promise<number> {
+  const [row] = await db
+    .insert(schema.devices)
+    .values({
+      name: `Fetch Device ${deviceSeedCounter}`,
+      deviceTokenHash: `fetch-token-${deviceSeedCounter++}`,
       resolutionWidth: 4,
       resolutionHeight: 4,
       orientation: 'landscape',
-      colorMode: 'monochrome',
+      colorModel: '1bit-mono',
+      conversionAlgorithm: 'threshold',
     })
     .returning();
   return row!.id;
@@ -147,6 +166,7 @@ describe('widget fetch outcome event capture (Property 6)', () => {
     await db.delete(schema.renderCache);
     await db.delete(schema.dashboardWidgets);
     await db.delete(schema.widgets);
+    await db.delete(schema.devices);
     await db.delete(schema.dashboards);
   }
 
@@ -173,8 +193,9 @@ describe('widget fetch outcome event capture (Property 6)', () => {
             config: JSON.stringify({ marker: payloadMarker }),
           });
           await assignWidget(db, dashboardId, widgetId);
+          const deviceId = await seedDevice(db);
 
-          await renderer().renderNow(dashboardId);
+          await renderer().renderNow(dashboardId, deviceId);
           await flushRecordEvent();
 
           // Success path (Req 3.1): exactly one widget-fetch-success for this widget.
@@ -220,8 +241,9 @@ describe('widget fetch outcome event capture (Property 6)', () => {
             refreshIntervalSeconds: 60,
           });
           await assignWidget(db, dashboardId, widgetId);
+          const deviceId = await seedDevice(db);
 
-          await renderer().renderNow(dashboardId);
+          await renderer().renderNow(dashboardId, deviceId);
           await flushRecordEvent();
 
           // Failure path (Req 3.3): exactly one widget-fetch-error for this widget.

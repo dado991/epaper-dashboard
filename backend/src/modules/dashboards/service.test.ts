@@ -72,10 +72,7 @@ describe('dashboard service: slot validation', () => {
     return createDashboard(db, {
       name: 'Test Dashboard',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
   }
 
@@ -84,10 +81,7 @@ describe('dashboard service: slot validation', () => {
       createDashboard(db, {
         name: 'Bad',
         layoutTemplate: 'invalid_template',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
       }),
     ).rejects.toThrow(InvalidLayoutTemplateError);
   });
@@ -118,10 +112,7 @@ describe('dashboard service: slot validation', () => {
     const dashboard = await createDashboard(db, {
       name: 'Grid',
       layoutTemplate: '2x2',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
     const widget = await createWidget();
 
@@ -156,18 +147,12 @@ describe('dashboard service: slot validation', () => {
     const dashboard1 = await createDashboard(db, {
       name: 'Dashboard 1',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
     const dashboard2 = await createDashboard(db, {
       name: 'Dashboard 2',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
     const widget = await createWidget();
 
@@ -228,10 +213,7 @@ describe('dashboard service: template-change invalidation', () => {
     const dashboard = await createDashboard(db, {
       name: 'Grid',
       layoutTemplate: '2x2',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
     const widgets = await Promise.all([
@@ -264,10 +246,7 @@ describe('dashboard service: template-change invalidation', () => {
     const dashboard = await createDashboard(db, {
       name: 'Grid',
       layoutTemplate: '2x2',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
     const widgets = await Promise.all([
@@ -297,10 +276,7 @@ describe('dashboard service: template-change invalidation', () => {
     const dashboard = await createDashboard(db, {
       name: 'Single',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
     const widget = await createWidget();
@@ -321,10 +297,7 @@ describe('dashboard service: template-change invalidation', () => {
     const dashboard = await createDashboard(db, {
       name: 'Grid',
       layoutTemplate: '2x2',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
     const widget = await createWidget();
@@ -346,10 +319,7 @@ describe('dashboard service: template-change invalidation', () => {
     const dashboard = await createDashboard(db, {
       name: 'Grid',
       layoutTemplate: '2x2',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
     // Change to single
@@ -377,88 +347,175 @@ describe('dashboard service: deletion protection', () => {
     cleanup();
   });
 
-  it('rejects deleting a dashboard referenced by a schedule (409)', async () => {
-    const dashboard = await createDashboard(db, {
-      name: 'Dashboard',
-      layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
-      orientation: 'landscape',
-      colorMode: 'monochrome',
-    });
+  let tokenCounter = 0;
 
-    // Create a device that references this dashboard via a schedule
+  async function createDevice() {
+    tokenCounter += 1;
     const [device] = await db
       .insert(schema.devices)
       .values({
-        name: 'Device',
-        deviceTokenHash: 'fakehash123',
+        name: `Device ${tokenCounter}`,
+        deviceTokenHash: `fakehash-${tokenCounter}`,
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
+        colorModel: '1bit-mono',
+        conversionAlgorithm: 'threshold',
       })
       .returning();
+    return device!;
+  }
+
+  async function createPage(deviceId: number, defaultDashboardId: number, pageOrder = 0) {
+    const [page] = await db
+      .insert(schema.devicePages)
+      .values({ deviceId, pageOrder, defaultDashboardId })
+      .returning();
+    return page!;
+  }
+
+  it('rejects deleting a dashboard referenced only by a page schedule (409)', async () => {
+    // The dashboard under test is used by a page SCHEDULE (not the page default),
+    // so force can resolve it (by deleting the schedule).
+    const defaultDashboard = await createDashboard(db, {
+      name: 'Default',
+      layoutTemplate: 'single',
+      orientation: 'landscape',
+    });
+    const scheduled = await createDashboard(db, {
+      name: 'Scheduled',
+      layoutTemplate: 'single',
+      orientation: 'landscape',
+    });
+
+    const device = await createDevice();
+    const page = await createPage(device.id, defaultDashboard.id);
 
     await db.insert(schema.schedules).values({
-      deviceId: device!.id,
-      dashboardId: dashboard.id,
+      pageId: page.id,
+      dashboardId: scheduled.id,
       priority: 0,
     });
 
-    await expect(deleteDashboard(db, dashboard.id)).rejects.toThrow(DashboardInUseError);
+    await expect(deleteDashboard(db, scheduled.id)).rejects.toThrow(DashboardInUseError);
   });
 
-  it('allows force-deleting a referenced dashboard', async () => {
+  it('lists the referencing schedule ids in the error (page schedule)', async () => {
+    const defaultDashboard = await createDashboard(db, {
+      name: 'Default',
+      layoutTemplate: 'single',
+      orientation: 'landscape',
+    });
+    const scheduled = await createDashboard(db, {
+      name: 'Scheduled',
+      layoutTemplate: 'single',
+      orientation: 'landscape',
+    });
+
+    const device = await createDevice();
+    const page = await createPage(device.id, defaultDashboard.id);
+    const [schedule] = await db
+      .insert(schema.schedules)
+      .values({ pageId: page.id, dashboardId: scheduled.id, priority: 0 })
+      .returning();
+
+    await expect(deleteDashboard(db, scheduled.id)).rejects.toMatchObject({
+      references: { pages: [], schedules: [schedule!.id] },
+    });
+  });
+
+  it('rejects deleting a dashboard referenced as a page default (409) and lists the usage site', async () => {
     const dashboard = await createDashboard(db, {
       name: 'Dashboard',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
-    const [device] = await db
-      .insert(schema.devices)
-      .values({
-        name: 'Device',
-        deviceTokenHash: 'fakehash456',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
-        orientation: 'landscape',
-        colorMode: 'monochrome',
-        activeDashboardId: dashboard.id,
-      })
-      .returning();
+    const device = await createDevice();
+    await createPage(device.id, dashboard.id, 0);
 
+    await expect(deleteDashboard(db, dashboard.id)).rejects.toMatchObject({
+      name: 'DashboardInUseError',
+      references: {
+        pages: [{ deviceId: device.id, pageOrder: 0 }],
+        schedules: [],
+      },
+    });
+  });
+
+  it('force-deletes a dashboard referenced only by a page schedule (schedule removed)', async () => {
+    const defaultDashboard = await createDashboard(db, {
+      name: 'Default',
+      layoutTemplate: 'single',
+      orientation: 'landscape',
+    });
+    const scheduled = await createDashboard(db, {
+      name: 'Scheduled',
+      layoutTemplate: 'single',
+      orientation: 'landscape',
+    });
+
+    const device = await createDevice();
+    const page = await createPage(device.id, defaultDashboard.id);
     await db.insert(schema.schedules).values({
-      deviceId: device!.id,
+      pageId: page.id,
+      dashboardId: scheduled.id,
+      priority: 0,
+    });
+
+    // Force delete should succeed: the only reference is a schedule.
+    await deleteDashboard(db, scheduled.id, true);
+
+    // Dashboard is gone …
+    await expect(getDashboard(db, scheduled.id)).rejects.toThrow(DashboardNotFoundError);
+    // … and the referencing schedule was removed.
+    const remainingSchedules = await db.query.schedules.findMany({
+      where: (s, { eq }) => eq(s.dashboardId, scheduled.id),
+    });
+    expect(remainingSchedules).toHaveLength(0);
+  });
+
+  it('refuses to force-delete a dashboard that is still a page default (NOT NULL default)', async () => {
+    // Phase 2: device_pages.defaultDashboardId is NOT NULL and has no safe
+    // fallback, so force cannot resolve a page default. Even force throws.
+    const dashboard = await createDashboard(db, {
+      name: 'Dashboard',
+      layoutTemplate: 'single',
+      orientation: 'landscape',
+    });
+
+    const device = await createDevice();
+    const page = await createPage(device.id, dashboard.id, 0);
+    // Also add a schedule referencing it so we can confirm force removes the
+    // schedule but still refuses because of the page default.
+    await db.insert(schema.schedules).values({
+      pageId: page.id,
       dashboardId: dashboard.id,
       priority: 0,
     });
 
-    // Force delete should succeed
-    await deleteDashboard(db, dashboard.id, true);
-
-    // Dashboard is gone
-    await expect(getDashboard(db, dashboard.id)).rejects.toThrow(DashboardNotFoundError);
-
-    // Device's activeDashboardId is cleared
-    const updatedDevice = await db.query.devices.findFirst({
-      where: (d, { eq }) => eq(d.id, device!.id),
+    await expect(deleteDashboard(db, dashboard.id, true)).rejects.toMatchObject({
+      name: 'DashboardInUseError',
+      references: {
+        pages: [{ deviceId: device.id, pageOrder: 0 }],
+        schedules: [],
+      },
     });
-    expect(updatedDevice!.activeDashboardId).toBeNull();
+
+    // Dashboard still exists (force refused).
+    await expect(getDashboard(db, dashboard.id)).resolves.toBeTruthy();
+    // The removable schedule reference was cleaned up by the force attempt.
+    const remainingSchedules = await db.query.schedules.findMany({
+      where: (s, { eq }) => eq(s.dashboardId, dashboard.id),
+    });
+    expect(remainingSchedules).toHaveLength(0);
   });
 
   it('allows deleting a dashboard with no references', async () => {
     const dashboard = await createDashboard(db, {
       name: 'Lonely',
       layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
 
     await deleteDashboard(db, dashboard.id);
@@ -484,10 +541,7 @@ describe('dashboard service: refreshIntervalMinutes', () => {
   const baseDashboardInput = {
     name: 'Test Dashboard',
     layoutTemplate: 'single' as const,
-    resolutionWidth: 800,
-    resolutionHeight: 480,
     orientation: 'landscape',
-    colorMode: 'monochrome',
   };
 
   it('defaults refreshIntervalMinutes to 180 (10800 seconds / 60) when not provided', async () => {

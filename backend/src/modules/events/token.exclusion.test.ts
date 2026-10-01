@@ -62,7 +62,8 @@ describe('devices — token value exclusion from event descriptions (Property 8)
           resolutionWidth: 800,
           resolutionHeight: 480,
           orientation: 'landscape',
-          colorMode: 'monochrome',
+          colorModel: '1bit-mono',
+          conversionAlgorithm: 'threshold',
         });
         const createToken = created.deviceToken;
         expect(createToken.length).toBeGreaterThan(0);

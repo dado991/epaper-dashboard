@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { DbClient } from '../../db/client.js';
-import { LAYOUT_TEMPLATE_KEYS, LAYOUT_TEMPLATES } from './layoutTemplates.js';
+import { LAYOUT_TEMPLATE_KEYS, LAYOUT_TEMPLATES, isValidLayoutTemplate } from './layoutTemplates.js';
 import {
   assignWidgetToSlot,
   cloneDashboard,
@@ -23,17 +23,13 @@ import type { DashboardRenderer } from '../render/dashboardRenderer.js';
 
 
 const VALID_ORIENTATIONS = new Set(['landscape', 'portrait']);
-const VALID_COLOR_MODES = new Set(['monochrome', 'color']);
 const VALID_BOX_BORDER_STYLES = new Set(['none', 'solid', 'dashed', 'dotted']);
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 
 interface CreateDashboardBody {
   name?: unknown;
   layoutTemplate?: unknown;
-  resolutionWidth?: unknown;
-  resolutionHeight?: unknown;
   orientation?: unknown;
-  colorMode?: unknown;
   boxBorderStyle?: unknown;
   boxBorderWidth?: unknown;
   boxBorderColor?: unknown;
@@ -44,10 +40,7 @@ interface CreateDashboardBody {
 interface UpdateDashboardBody {
   name?: unknown;
   layoutTemplate?: unknown;
-  resolutionWidth?: unknown;
-  resolutionHeight?: unknown;
   orientation?: unknown;
-  colorMode?: unknown;
   boxBorderStyle?: unknown;
   boxBorderWidth?: unknown;
   boxBorderColor?: unknown;
@@ -77,29 +70,20 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
   // ─── Dashboard CRUD ─────────────────────────────────────────────────────
 
   app.post<{ Body: CreateDashboardBody }>('/api/dashboards', async (request, reply) => {
-    const { name, layoutTemplate, resolutionWidth, resolutionHeight, orientation, colorMode,
+    const { name, layoutTemplate, orientation,
       boxBorderStyle, boxBorderWidth, boxBorderColor, boxBackground, refreshIntervalMinutes } =
       request.body ?? {};
 
     if (typeof name !== 'string' || name.trim().length === 0) {
       return reply.code(400).send({ error: 'name is required' });
     }
-    if (typeof layoutTemplate !== 'string' || !LAYOUT_TEMPLATE_KEYS.includes(layoutTemplate as any)) {
+    if (typeof layoutTemplate !== 'string' || !isValidLayoutTemplate(layoutTemplate)) {
       return reply.code(400).send({
         error: `layoutTemplate must be one of: ${LAYOUT_TEMPLATE_KEYS.join(', ')}`,
       });
     }
-    if (typeof resolutionWidth !== 'number' || resolutionWidth <= 0) {
-      return reply.code(400).send({ error: 'resolutionWidth must be a positive number' });
-    }
-    if (typeof resolutionHeight !== 'number' || resolutionHeight <= 0) {
-      return reply.code(400).send({ error: 'resolutionHeight must be a positive number' });
-    }
     if (typeof orientation !== 'string' || !VALID_ORIENTATIONS.has(orientation)) {
       return reply.code(400).send({ error: "orientation must be 'landscape' or 'portrait'" });
-    }
-    if (typeof colorMode !== 'string' || !VALID_COLOR_MODES.has(colorMode)) {
-      return reply.code(400).send({ error: "colorMode must be 'monochrome' or 'color'" });
     }
     if (boxBorderStyle !== undefined && (typeof boxBorderStyle !== 'string' || !VALID_BOX_BORDER_STYLES.has(boxBorderStyle))) {
       return reply.code(400).send({ error: "boxBorderStyle must be one of: none, solid, dashed, dotted" });
@@ -122,10 +106,7 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
     const dashboard = await createDashboard(db, {
       name: name.trim(),
       layoutTemplate,
-      resolutionWidth,
-      resolutionHeight,
       orientation,
-      colorMode,
       ...(boxBorderStyle !== undefined && { boxBorderStyle }),
       ...(boxBorderWidth !== undefined && { boxBorderWidth }),
       ...(boxBorderColor !== undefined && { boxBorderColor }),
@@ -165,7 +146,7 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
         return reply.code(400).send({ error: 'id must be a number' });
       }
 
-      const { name, layoutTemplate, resolutionWidth, resolutionHeight, orientation, colorMode,
+      const { name, layoutTemplate, orientation,
         boxBorderStyle, boxBorderWidth, boxBorderColor, boxBackground, refreshIntervalMinutes } =
         request.body ?? {};
 
@@ -178,36 +159,18 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
         updates.name = name.trim();
       }
       if (layoutTemplate !== undefined) {
-        if (typeof layoutTemplate !== 'string' || !LAYOUT_TEMPLATE_KEYS.includes(layoutTemplate as any)) {
+        if (typeof layoutTemplate !== 'string' || !isValidLayoutTemplate(layoutTemplate)) {
           return reply.code(400).send({
             error: `layoutTemplate must be one of: ${LAYOUT_TEMPLATE_KEYS.join(', ')}`,
           });
         }
         updates.layoutTemplate = layoutTemplate;
       }
-      if (resolutionWidth !== undefined) {
-        if (typeof resolutionWidth !== 'number' || resolutionWidth <= 0) {
-          return reply.code(400).send({ error: 'resolutionWidth must be a positive number' });
-        }
-        updates.resolutionWidth = resolutionWidth;
-      }
-      if (resolutionHeight !== undefined) {
-        if (typeof resolutionHeight !== 'number' || resolutionHeight <= 0) {
-          return reply.code(400).send({ error: 'resolutionHeight must be a positive number' });
-        }
-        updates.resolutionHeight = resolutionHeight;
-      }
       if (orientation !== undefined) {
         if (typeof orientation !== 'string' || !VALID_ORIENTATIONS.has(orientation)) {
           return reply.code(400).send({ error: "orientation must be 'landscape' or 'portrait'" });
         }
         updates.orientation = orientation;
-      }
-      if (colorMode !== undefined) {
-        if (typeof colorMode !== 'string' || !VALID_COLOR_MODES.has(colorMode)) {
-          return reply.code(400).send({ error: "colorMode must be 'monochrome' or 'color'" });
-        }
-        updates.colorMode = colorMode;
       }
       if (boxBorderStyle !== undefined) {
         if (typeof boxBorderStyle !== 'string' || !VALID_BOX_BORDER_STYLES.has(boxBorderStyle)) {
@@ -434,9 +397,39 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
         return reply.code(503).send({ error: 'Render service not available' });
       }
 
+      // Renders are device-scoped (the Device_Profile drives resolution and
+      // conversion). Re-render the dashboard for every device that references
+      // it through one of its pages — either as a page default
+      // (`device_pages.defaultDashboardId`) or via a page schedule
+      // (`schedules.dashboardId` on one of the device's pages). Phase 2: the
+      // per-device `activeDashboardId` is gone; targets are resolved via pages.
+      const defaultPages = await db.query.devicePages.findMany({
+        where: eq(schema.devicePages.defaultDashboardId, id),
+      });
+      const scheduleRows = await db
+        .select({ deviceId: schema.devicePages.deviceId })
+        .from(schema.schedules)
+        .innerJoin(schema.devicePages, eq(schema.schedules.pageId, schema.devicePages.id))
+        .where(eq(schema.schedules.dashboardId, id));
+
+      const targetDeviceIds = [
+        ...new Set<number>([
+          ...defaultPages.map((p) => p.deviceId),
+          ...scheduleRows.map((r) => r.deviceId),
+        ]),
+      ];
+
+      if (targetDeviceIds.length === 0) {
+        return reply
+          .code(409)
+          .send({ error: 'Dashboard is not assigned to any device' });
+      }
+
       try {
-        const result = await options.renderer.renderNow(id);
-        if (!result) {
+        const results = await Promise.all(
+          targetDeviceIds.map((deviceId) => options.renderer!.renderNow(id, deviceId)),
+        );
+        if (results.some((result) => !result)) {
           return reply.code(503).send({ error: 'Render failed' });
         }
 

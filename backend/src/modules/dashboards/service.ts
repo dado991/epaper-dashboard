@@ -27,11 +27,33 @@ export class DashboardNotFoundError extends Error {
   }
 }
 
+/** A device page that uses this dashboard as its default (Req 2.6). */
+export interface DashboardPageReference {
+  deviceId: number;
+  pageOrder: number;
+}
+
 export class DashboardInUseError extends Error {
-  /** IDs of devices or schedules that still reference this dashboard. */
-  readonly references: { devices: number[]; schedules: number[] };
-  constructor(references: { devices: number[]; schedules: number[] }) {
-    super('This dashboard is assigned to a device or used by a schedule and cannot be deleted.');
+  /**
+   * The usage sites that still reference this dashboard (Req 2.6):
+   *   - `pages`: device pages whose `defaultDashboardId` points at it.
+   *   - `schedules`: schedule ids whose `dashboardId` points at it.
+   */
+  readonly references: { pages: DashboardPageReference[]; schedules: number[] };
+  constructor(references: { pages: DashboardPageReference[]; schedules: number[] }) {
+    const parts: string[] = [];
+    if (references.pages.length > 0) {
+      const sites = references.pages
+        .map((p) => `device ${p.deviceId} page ${p.pageOrder}`)
+        .join(', ');
+      parts.push(`it is the default dashboard for: ${sites}`);
+    }
+    if (references.schedules.length > 0) {
+      parts.push(`it is used by schedule(s): ${references.schedules.join(', ')}`);
+    }
+    super(
+      `This dashboard cannot be deleted because ${parts.join('; ')}.`,
+    );
     this.name = 'DashboardInUseError';
     this.references = references;
   }
@@ -49,10 +71,7 @@ export class WidgetNotFoundError extends Error {
 export interface CreateDashboardInput {
   name: string;
   layoutTemplate: string;
-  resolutionWidth: number;
-  resolutionHeight: number;
   orientation: string;
-  colorMode: string;
   boxBorderStyle?: string;
   boxBorderWidth?: number;
   boxBorderColor?: string;
@@ -63,10 +82,7 @@ export interface CreateDashboardInput {
 export interface UpdateDashboardInput {
   name?: string;
   layoutTemplate?: string;
-  resolutionWidth?: number;
-  resolutionHeight?: number;
   orientation?: string;
-  colorMode?: string;
   boxBorderStyle?: string;
   boxBorderWidth?: number;
   boxBorderColor?: string;
@@ -86,10 +102,7 @@ export async function createDashboard(db: DbClient, input: CreateDashboardInput)
     .values({
       name: input.name,
       layoutTemplate: input.layoutTemplate,
-      resolutionWidth: input.resolutionWidth,
-      resolutionHeight: input.resolutionHeight,
       orientation: input.orientation,
-      colorMode: input.colorMode,
       ...(input.boxBorderStyle !== undefined && { boxBorderStyle: input.boxBorderStyle }),
       ...(input.boxBorderWidth !== undefined && { boxBorderWidth: input.boxBorderWidth }),
       ...(input.boxBorderColor !== undefined && { boxBorderColor: input.boxBorderColor }),
@@ -184,10 +197,19 @@ export async function updateDashboard(
 }
 
 /**
- * Deletes a dashboard. Refuses with `DashboardInUseError` (mapped to 409) if
- * there are devices with `activeDashboardId` pointing to it or `schedules`
- * referencing it, unless `force` is true, in which case referencing rows are
- * cleaned up first (Requirement 8.4, correctness property 8).
+ * Deletes a dashboard. Refuses with `DashboardInUseError` (mapped to 409) when
+ * the dashboard is still referenced, as either (Requirement 2.6):
+ *   - a page default — a `device_pages` row whose `defaultDashboardId = id`, or
+ *   - a page schedule — a `schedules` row whose `dashboardId = id`.
+ * The error lists the usage sites (which device/page, and which schedule ids).
+ *
+ * Force semantics (Phase 2): `device_pages.defaultDashboardId` is NOT NULL, so
+ * a page default cannot be nulled out and there is no safe fallback dashboard to
+ * reassign it to. Therefore `force` can only resolve the *schedule* references:
+ * it deletes referencing schedules, then re-checks. If the dashboard is still a
+ * page default after that, deletion is STILL refused with `DashboardInUseError`
+ * (now listing only the page defaults) — force cannot violate the page's NOT NULL
+ * default. The caller must first reassign those pages' defaults.
  */
 export async function deleteDashboard(
   db: DbClient,
@@ -196,34 +218,40 @@ export async function deleteDashboard(
 ): Promise<void> {
   const dashboard = await getDashboard(db, id);
 
-  // Check for references
-  const referencingDevices = await db.query.devices.findMany({
-    where: eq(schema.devices.activeDashboardId, id),
-  });
+  // Resolve page-default references to meaningful usage sites (deviceId + pageOrder).
+  async function findPageReferences(): Promise<DashboardPageReference[]> {
+    const pages = await db.query.devicePages.findMany({
+      where: eq(schema.devicePages.defaultDashboardId, id),
+    });
+    return pages.map((p) => ({ deviceId: p.deviceId, pageOrder: p.pageOrder }));
+  }
+
+  const referencingPages = await findPageReferences();
   const referencingSchedules = await db.query.schedules.findMany({
     where: eq(schema.schedules.dashboardId, id),
   });
 
-  const hasRefs = referencingDevices.length > 0 || referencingSchedules.length > 0;
+  const hasRefs = referencingPages.length > 0 || referencingSchedules.length > 0;
 
   if (hasRefs && !force) {
     throw new DashboardInUseError({
-      devices: referencingDevices.map((d) => d.id),
+      pages: referencingPages,
       schedules: referencingSchedules.map((s) => s.id),
     });
   }
 
   if (hasRefs && force) {
-    // Clear activeDashboardId on referencing devices
-    if (referencingDevices.length > 0) {
-      await db
-        .update(schema.devices)
-        .set({ activeDashboardId: null })
-        .where(eq(schema.devices.activeDashboardId, id));
-    }
-    // Remove referencing schedules
+    // Force can safely remove referencing schedules …
     if (referencingSchedules.length > 0) {
       await db.delete(schema.schedules).where(eq(schema.schedules.dashboardId, id));
+    }
+    // … but it cannot resolve a page default (NOT NULL, no fallback). If any
+    // page still uses this dashboard as its default, refuse even under force.
+    if (referencingPages.length > 0) {
+      throw new DashboardInUseError({
+        pages: referencingPages,
+        schedules: [],
+      });
     }
   }
 
@@ -247,8 +275,8 @@ export async function deleteDashboard(
  * Clones an existing dashboard (shallow clone).
  *
  * Copies all dashboard properties (name with " (copy)" suffix, layout,
- * resolution, orientation, colorMode, box styling, refresh interval) and
- * replicates slot assignments pointing to the same existing widgets.
+ * orientation, box styling, refresh interval) and replicates slot
+ * assignments pointing to the same existing widgets.
  * Does NOT clone renderCache, device assignments, or schedules.
  */
 export async function cloneDashboard(db: DbClient, id: number) {
@@ -265,10 +293,7 @@ export async function cloneDashboard(db: DbClient, id: number) {
     .values({
       name: `${existing.name} (copy)`,
       layoutTemplate: existing.layoutTemplate,
-      resolutionWidth: existing.resolutionWidth,
-      resolutionHeight: existing.resolutionHeight,
       orientation: existing.orientation,
-      colorMode: existing.colorMode,
       boxBorderStyle: existing.boxBorderStyle,
       boxBorderWidth: existing.boxBorderWidth,
       boxBorderColor: existing.boxBorderColor,

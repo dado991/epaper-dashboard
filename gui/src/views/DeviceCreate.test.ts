@@ -68,8 +68,13 @@ describe('DeviceCreate contract-valid payload (Batch 4b, Property 4)', () => {
       resolutionWidth: 800,
       resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
-      activeDashboardId: null,
+      colorModel: '1bit-mono',
+      conversionAlgorithm: 'dither',
+      conversionThreshold: 128,
+      imageFormat: 'png',
+      screenType: null,
+      renderMode: 'lazy',
+      minRenderIntervalSeconds: 300,
       createdAt: new Date().toISOString(),
       deviceToken: 'tok_abc123',
     });
@@ -77,7 +82,7 @@ describe('DeviceCreate contract-valid payload (Batch 4b, Property 4)', () => {
     resolveImageBaseUrlMock.mockResolvedValue('http://lan.local:8081');
   });
 
-  it('submits a string name, numeric resolutions, and string enums for orientation/colorMode (Req 6.5, 7.3)', async () => {
+  it('submits a string name, numeric resolutions, and string enums for orientation + profile (Req 6.5, 7.3)', async () => {
     const wrapper = mount(DeviceCreate);
     await flushPromises();
 
@@ -85,7 +90,8 @@ describe('DeviceCreate contract-valid payload (Batch 4b, Property 4)', () => {
     await get(wrapper, 'device-width').setValue(1024);
     await get(wrapper, 'device-height').setValue(600);
     await selectSegmented(wrapper, 'device-orientation', /portrait/i);
-    await selectSegmented(wrapper, 'device-color-mode', /color/i);
+    await get(wrapper, 'device-color-model').setValue('full-color');
+    await get(wrapper, 'device-image-format').setValue('jpeg');
 
     await wrapper.get('form').trigger('submit.prevent');
     await flushPromises();
@@ -103,13 +109,15 @@ describe('DeviceCreate contract-valid payload (Batch 4b, Property 4)', () => {
     expect(payload.resolutionWidth).toBe(1024);
     expect(payload.resolutionHeight).toBe(600);
 
-    // Enums are strings drawn from the backend-accepted union.
+    // Enums are strings drawn from the backend-accepted unions.
     expect(typeof payload.orientation).toBe('string');
     expect(['landscape', 'portrait']).toContain(payload.orientation);
     expect(payload.orientation).toBe('portrait');
-    expect(typeof payload.colorMode).toBe('string');
-    expect(['monochrome', 'color']).toContain(payload.colorMode);
-    expect(payload.colorMode).toBe('color');
+    expect(typeof payload.colorModel).toBe('string');
+    expect(payload.colorModel).toBe('full-color');
+    expect(typeof payload.imageFormat).toBe('string');
+    expect(payload.imageFormat).toBe('jpeg');
+    expect(typeof payload.conversionThreshold).toBe('number');
   });
 
   it('keeps the payload contract-valid with default controls (only name filled) (Req 9.3)', async () => {
@@ -129,7 +137,36 @@ describe('DeviceCreate contract-valid payload (Batch 4b, Property 4)', () => {
     expect(typeof payload.resolutionHeight).toBe('number');
     // Defaults keep the enum contract intact.
     expect(['landscape', 'portrait']).toContain(payload.orientation);
-    expect(['monochrome', 'color']).toContain(payload.colorMode);
+    expect(['1bit-mono', 'gray-4', 'gray-16', '7-color', 'full-color']).toContain(
+      payload.colorModel,
+    );
+    expect(['png', 'bmp', 'jpeg', 'raw']).toContain(payload.imageFormat);
+    // Render cadence defaults are present and contract-valid (Phase 3).
+    expect(payload.renderMode).toBe('lazy');
+    expect(typeof payload.minRenderIntervalSeconds).toBe('number');
+    expect(payload.minRenderIntervalSeconds).toBe(300);
+  });
+
+  it('sends the chosen renderMode + minRenderIntervalSeconds on create (Phase 3, Req 3.1/3.2.1)', async () => {
+    const wrapper = mount(DeviceCreate);
+    await flushPromises();
+
+    await get(wrapper, 'device-name').setValue('Studio');
+    // The Render_Mode toggle is an AppSegmented with two options.
+    await selectSegmented(wrapper, 'device-render-mode', /scheduled/i);
+    await get(wrapper, 'device-min-render-interval').setValue(600);
+    // The description element reflects the selected mode (checked before submit,
+    // which transitions the view off the form step).
+    expect(get(wrapper, 'device-render-mode-description').text().length).toBeGreaterThan(0);
+
+    await wrapper.get('form').trigger('submit.prevent');
+    await flushPromises();
+
+    expect(createDeviceMock).toHaveBeenCalledTimes(1);
+    const payload = createDeviceMock.mock.calls[0]![0];
+    expect(payload.renderMode).toBe('scheduled');
+    expect(typeof payload.minRenderIntervalSeconds).toBe('number');
+    expect(payload.minRenderIntervalSeconds).toBe(600);
   });
 
   // Property 4 (Control value contract round-trips) at the view level. The
@@ -138,21 +175,18 @@ describe('DeviceCreate contract-valid payload (Batch 4b, Property 4)', () => {
   // whole view hundreds of times. Each case asserts the emitted payload
   // preserves the value TYPE/enum contract the backend accepts (Property 4 —
   // Validates: Requirements 6.5, 7.3).
-  it('Property 4: any chosen orientation/colorMode enum round-trips as the correct string enum', async () => {
+  it('Property 4: any chosen orientation/colorModel enum round-trips as the correct string enum', async () => {
     const orientations = [
       { value: 'landscape', re: /landscape/i },
       { value: 'portrait', re: /portrait/i },
     ] as const;
-    const colorModes = [
-      { value: 'monochrome', re: /monochrome/i },
-      { value: 'color', re: /color/i },
-    ] as const;
+    const colorModels = ['1bit-mono', 'gray-4', 'gray-16', '7-color', 'full-color'] as const;
 
     await fc.assert(
       fc.asyncProperty(
         fc.constantFrom(...orientations),
-        fc.constantFrom(...colorModes),
-        async (orientation, colorMode) => {
+        fc.constantFrom(...colorModels),
+        async (orientation, colorModel) => {
           createDeviceMock.mockClear();
 
           const wrapper = mount(DeviceCreate);
@@ -160,25 +194,27 @@ describe('DeviceCreate contract-valid payload (Batch 4b, Property 4)', () => {
 
           await get(wrapper, 'device-name').setValue('Device');
           await selectSegmented(wrapper, 'device-orientation', orientation.re);
-          await selectSegmented(wrapper, 'device-color-mode', colorMode.re);
+          await get(wrapper, 'device-color-model').setValue(colorModel);
 
           await wrapper.get('form').trigger('submit.prevent');
           await flushPromises();
 
           const payload = createDeviceMock.mock.calls[0]![0];
           expect(payload.orientation).toBe(orientation.value);
-          expect(payload.colorMode).toBe(colorMode.value);
-          // Contract: emitted enums are strings from the backend union.
+          expect(payload.colorModel).toBe(colorModel);
+          // Contract: emitted enums are strings from the backend unions.
           expect(['landscape', 'portrait']).toContain(payload.orientation);
-          expect(['monochrome', 'color']).toContain(payload.colorMode);
+          expect(['1bit-mono', 'gray-4', 'gray-16', '7-color', 'full-color']).toContain(
+            payload.colorModel,
+          );
           // Resolutions stay numeric regardless of enum selection.
           expect(typeof payload.resolutionWidth).toBe('number');
           expect(typeof payload.resolutionHeight).toBe('number');
           wrapper.unmount();
         },
       ),
-      // Only four distinct enum combinations exist; exhaust them.
-      { numRuns: orientations.length * colorModes.length },
+      // Two orientations × five color models.
+      { numRuns: orientations.length * colorModels.length },
     );
   }, 20000);
 });

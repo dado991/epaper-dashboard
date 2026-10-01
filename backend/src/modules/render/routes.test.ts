@@ -24,6 +24,27 @@ function setupInternalApp(): {
 }
 
 /**
+ * Inserts a sample device whose resolution sizes the rendered document.
+ * Resolution/orientation/color model now live on the device (Req 1.9).
+ */
+async function seedDevice(db: DbClient, overrides: Partial<typeof schema.devices.$inferInsert> = {}) {
+  const [device] = await db
+    .insert(schema.devices)
+    .values({
+      name: 'Test Device',
+      deviceTokenHash: `hash-${Math.random().toString(36).slice(2)}`,
+      resolutionWidth: 800,
+      resolutionHeight: 480,
+      orientation: 'landscape',
+      colorModel: '1bit-mono',
+      conversionAlgorithm: 'threshold',
+      ...overrides,
+    })
+    .returning();
+  return device!;
+}
+
+/**
  * Inserts a sample dashboard with widgets for testing the render endpoint.
  */
 async function seedDashboard(db: DbClient) {
@@ -33,10 +54,7 @@ async function seedDashboard(db: DbClient) {
     .values({
       name: 'Test Dashboard',
       layoutTemplate: '2x1',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     })
     .returning();
 
@@ -98,10 +116,11 @@ describe('Internal render endpoint: GET /internal/render/:dashboardId', () => {
     cleanup = c;
 
     const { dashboard } = await seedDashboard(db);
+    const device = await seedDevice(db);
 
     const response = await app.inject({
       method: 'GET',
-      url: `/internal/render/${dashboard.id}`,
+      url: `/internal/render/${dashboard.id}?device=${device.id}`,
     });
 
     expect(response.statusCode).toBe(200);
@@ -138,29 +157,78 @@ describe('Internal render endpoint: GET /internal/render/:dashboardId', () => {
   });
 
   it('returns 404 for a non-existent dashboard', async () => {
-    const { app, cleanup: c } = setupInternalApp();
+    const { app, db, cleanup: c } = setupInternalApp();
     cleanup = c;
+
+    const device = await seedDevice(db);
 
     const response = await app.inject({
       method: 'GET',
-      url: '/internal/render/9999',
+      url: `/internal/render/9999?device=${device.id}`,
     });
 
     expect(response.statusCode).toBe(404);
     expect(response.json()).toEqual({ error: 'Dashboard not found' });
   });
 
-  it('returns 400 for an invalid dashboard ID', async () => {
-    const { app, cleanup: c } = setupInternalApp();
+  it('returns 404 for a non-existent device', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
     cleanup = c;
+
+    const { dashboard } = await seedDashboard(db);
 
     const response = await app.inject({
       method: 'GET',
-      url: '/internal/render/abc',
+      url: `/internal/render/${dashboard.id}?device=9999`,
+    });
+
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ error: 'Device not found' });
+  });
+
+  it('returns 400 for an invalid dashboard ID', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    const device = await seedDevice(db);
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/render/abc?device=${device.id}`,
     });
 
     expect(response.statusCode).toBe(400);
     expect(response.json()).toEqual({ error: 'Invalid dashboard ID' });
+  });
+
+  it('returns 400 when the device query param is missing', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    const { dashboard } = await seedDashboard(db);
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/render/${dashboard.id}`,
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: 'Invalid device ID' });
+  });
+
+  it('returns 400 for an invalid device ID', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    const { dashboard } = await seedDashboard(db);
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/render/${dashboard.id}?device=abc`,
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: 'Invalid device ID' });
   });
 
   it('renders empty slots gracefully when no widget is assigned', async () => {
@@ -173,16 +241,14 @@ describe('Internal render endpoint: GET /internal/render/:dashboardId', () => {
       .values({
         name: 'Empty Dashboard',
         layoutTemplate: '2x1',
-        resolutionWidth: 800,
-        resolutionHeight: 480,
         orientation: 'landscape',
-        colorMode: 'monochrome',
       })
       .returning();
+    const device = await seedDevice(db);
 
     const response = await app.inject({
       method: 'GET',
-      url: `/internal/render/${dashboard!.id}`,
+      url: `/internal/render/${dashboard!.id}?device=${device.id}`,
     });
 
     expect(response.statusCode).toBe(200);

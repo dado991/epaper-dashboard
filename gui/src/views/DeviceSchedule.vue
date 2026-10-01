@@ -4,14 +4,17 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   getDevice,
   listDashboards,
-  listDeviceSchedules,
-  setDefaultDashboard,
-  createDeviceSchedule,
-  updateDeviceSchedule,
-  deleteDeviceSchedule,
+  listDevicePages,
+  createDevicePage,
+  setPageDefault,
+  deleteDevicePage,
+  createPageSchedule,
+  updatePageSchedule,
+  deletePageSchedule,
   ApiError,
   type Device,
   type Dashboard,
+  type DevicePage,
   type Schedule,
 } from '../api';
 import ScheduleTimeline from '../components/ScheduleTimeline.vue';
@@ -26,23 +29,35 @@ const deviceId = Number(route.params.id);
 // State
 const device = ref<Device | null>(null);
 const compatibleDashboards = ref<Dashboard[]>([]);
-const schedules = ref<Schedule[]>([]);
+const pages = ref<DevicePage[]>([]);
 const loading = ref(true);
 const error = ref('');
 
-// Default dashboard
-const selectedDefaultId = ref<number | ''>('');
-const savingDefault = ref(false);
-const defaultSaveSuccess = ref(false);
-const defaultSaveError = ref('');
+// Per-page transient UI state keyed by pageOrder.
+const savingDefault = ref<Record<number, boolean>>({});
+const defaultSaveError = ref<Record<number, string>>({});
+const defaultSaveSuccess = ref<Record<number, boolean>>({});
+// The currently selected default dashboard in each page's selector.
+const selectedDefaultId = ref<Record<number, number | ''>>({});
 
-// Current image preview
-const currentImageBust = ref(Date.now());
-const currentImageHidden = ref(false);
+// Add-page controls
+const addingPage = ref(false);
+const addPageDashboardId = ref<number | ''>('');
+const addPageError = ref('');
 
-function refreshCurrentImage() {
-  currentImageHidden.value = false;
-  currentImageBust.value = Date.now();
+// Current image preview cache-bust + hidden flag, keyed by pageOrder.
+const currentImageBust = ref<Record<number, number>>({});
+const currentImageHidden = ref<Record<number, boolean>>({});
+
+function imageBust(pageOrder: number): number {
+  return currentImageBust.value[pageOrder] ?? initialBust;
+}
+
+const initialBust = Date.now();
+
+function refreshCurrentImage(pageOrder: number) {
+  currentImageHidden.value[pageOrder] = false;
+  currentImageBust.value[pageOrder] = Date.now();
 }
 
 // Dashboard name lookup
@@ -58,10 +73,10 @@ function dashboardName(id: number): string {
   return dashboardNameMap.value.get(id) ?? `Dashboard #${id}`;
 }
 
-// Default-dashboard options for AppSelect (styled native <select>). The leading
-// empty entry is the "unset" sentinel that maps to a null default dashboard on
-// save, preserving the previous `number | ''` binding and payload contract.
-const defaultDashboardOptions = computed<{ value: number | ''; label: string }[]>(() => [
+// Default-dashboard options for AppSelect (styled native <select>). Unlike the
+// old device-level default, a page default is NOT nullable, so there is no
+// "unset" sentinel: a page always has a default dashboard.
+const dashboardOptions = computed<{ value: number | ''; label: string }[]>(() => [
   { value: '', label: 'Select a dashboard...' },
   ...compatibleDashboards.value.map((d) => ({
     value: d.id,
@@ -69,28 +84,25 @@ const defaultDashboardOptions = computed<{ value: number | ''; label: string }[]
   })),
 ]);
 
+async function loadPages() {
+  pages.value = await listDevicePages(deviceId);
+  // Seed per-page selector defaults from the loaded pages.
+  const sel: Record<number, number | ''> = {};
+  for (const page of pages.value) {
+    sel[page.pageOrder] = page.defaultDashboardId;
+  }
+  selectedDefaultId.value = sel;
+}
+
 onMounted(async () => {
   try {
-    const [dev, allDashboards, entries] = await Promise.all([
-      getDevice(deviceId),
-      listDashboards(),
-      listDeviceSchedules(deviceId),
-    ]);
+    const [dev, allDashboards] = await Promise.all([getDevice(deviceId), listDashboards()]);
 
     device.value = dev;
-    schedules.value = entries;
+    // Orientation-only compatibility match (Req 1.6).
+    compatibleDashboards.value = allDashboards.filter((d) => d.orientation === dev.orientation);
 
-    compatibleDashboards.value = allDashboards.filter(
-      (d) =>
-        d.resolutionWidth === dev.resolutionWidth &&
-        d.resolutionHeight === dev.resolutionHeight &&
-        d.orientation === dev.orientation &&
-        d.colorMode === dev.colorMode,
-    );
-
-    if (dev.activeDashboardId) {
-      selectedDefaultId.value = dev.activeDashboardId;
-    }
+    await loadPages();
   } catch {
     error.value = 'Failed to load device data';
   } finally {
@@ -98,54 +110,83 @@ onMounted(async () => {
   }
 });
 
-async function handleSaveDefault() {
-  defaultSaveError.value = '';
-  defaultSaveSuccess.value = false;
-  savingDefault.value = true;
+function apiErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) {
+    const body = err.body as { error?: string };
+    return body?.error ?? fallback;
+  }
+  return 'An unexpected error occurred';
+}
+
+// ─── Page default dashboard ──────────────────────────────────────────────────
+
+async function handleSaveDefault(page: DevicePage) {
+  const order = page.pageOrder;
+  defaultSaveError.value[order] = '';
+  defaultSaveSuccess.value[order] = false;
+  const selected = selectedDefaultId.value[order];
+  if (selected === '' || selected === undefined) return;
+  savingDefault.value[order] = true;
 
   try {
-    const dashId = selectedDefaultId.value === '' ? null : Number(selectedDefaultId.value);
-    await setDefaultDashboard(deviceId, dashId);
-    if (device.value) {
-      device.value = { ...device.value, activeDashboardId: dashId };
+    const updated = await setPageDefault(deviceId, order, Number(selected));
+    // Reflect the new default locally without a full reload.
+    const idx = pages.value.findIndex((p) => p.pageOrder === order);
+    if (idx !== -1) {
+      pages.value[idx] = { ...pages.value[idx]!, defaultDashboardId: updated.defaultDashboardId };
     }
-    defaultSaveSuccess.value = true;
-    setTimeout(() => (defaultSaveSuccess.value = false), 3000);
+    defaultSaveSuccess.value[order] = true;
+    setTimeout(() => (defaultSaveSuccess.value[order] = false), 3000);
   } catch (err) {
-    if (err instanceof ApiError) {
-      const body = err.body as { error?: string };
-      defaultSaveError.value = body?.error ?? 'Failed to save default dashboard';
-    } else {
-      defaultSaveError.value = 'An unexpected error occurred';
-    }
+    defaultSaveError.value[order] = apiErrorMessage(err, 'Failed to save default dashboard');
   } finally {
-    savingDefault.value = false;
+    savingDefault.value[order] = false;
   }
 }
 
-async function handleDeleteSchedule(schedule: Schedule) {
+// ─── Add / delete pages ──────────────────────────────────────────────────────
+
+async function handleAddPage() {
+  addPageError.value = '';
+  if (addPageDashboardId.value === '') return;
+  addingPage.value = true;
   try {
-    await deleteDeviceSchedule(deviceId, schedule.id);
-    schedules.value = schedules.value.filter((s) => s.id !== schedule.id);
+    await createDevicePage(deviceId, Number(addPageDashboardId.value));
+    addPageDashboardId.value = '';
+    await loadPages();
   } catch (err) {
-    if (err instanceof ApiError) {
-      const body = err.body as { error?: string };
-      error.value = body?.error ?? 'Failed to delete schedule entry';
-    } else {
-      error.value = 'An unexpected error occurred';
-    }
+    addPageError.value = apiErrorMessage(err, 'Failed to add page');
+  } finally {
+    addingPage.value = false;
   }
 }
 
-async function refreshSchedules() {
+async function handleDeletePage(page: DevicePage) {
+  // The backend blocks deleting the last remaining page (409); guard in the UI
+  // too so the control is only offered when more than one page exists.
+  if (pages.value.length <= 1) return;
   try {
-    schedules.value = await listDeviceSchedules(deviceId);
-  } catch {
-    // Silent fail — user can reload
+    await deleteDevicePage(deviceId, page.pageOrder);
+    await loadPages();
+  } catch (err) {
+    error.value = apiErrorMessage(err, 'Failed to delete page');
   }
 }
 
-// ─── Popover state ──────────────────────────────────────────────────────────
+// ─── Per-page schedule CRUD ──────────────────────────────────────────────────
+
+async function refreshPage(pageOrder: number) {
+  try {
+    const fresh = await listDevicePages(deviceId);
+    pages.value = fresh;
+  } catch {
+    // Silent fail — user can reload. pageOrder referenced to keep signature
+    // meaningful for callers.
+    void pageOrder;
+  }
+}
+
+// ─── Popover state (shared across pages) ─────────────────────────────────────
 
 const showPopover = ref(false);
 const popoverMode = ref<'create' | 'edit'>('create');
@@ -153,16 +194,23 @@ const popoverStartTime = ref('00:00');
 const popoverEndTime = ref('00:15');
 const popoverPosition = ref({ top: 0, left: 0 });
 const editingSchedule = ref<Schedule | undefined>(undefined);
+// The page the popover is currently acting on.
+const popoverPageOrder = ref(0);
+
+function schedulesFor(pageOrder: number): Schedule[] {
+  return pages.value.find((p) => p.pageOrder === pageOrder)?.schedules ?? [];
+}
+
+function defaultDashboardIdFor(pageOrder: number): number | null {
+  return pages.value.find((p) => p.pageOrder === pageOrder)?.defaultDashboardId ?? null;
+}
 
 function computePopoverPosition(event?: MouseEvent): { top: number; left: number } {
   if (!event) {
-    // Center on screen as fallback
     return { top: window.innerHeight / 3, left: window.innerWidth / 2 - 150 };
   }
-  // Position near the click, adjusted to stay in viewport
   let top = event.clientY + 8;
   let left = event.clientX - 150;
-  // Keep within viewport
   if (left < 16) left = 16;
   if (left + 316 > window.innerWidth) left = window.innerWidth - 316;
   if (top + 350 > window.innerHeight) top = event.clientY - 350;
@@ -170,7 +218,13 @@ function computePopoverPosition(event?: MouseEvent): { top: number; left: number
   return { top, left };
 }
 
-function handleTimelineCreate(startTime: string, endTime: string, event?: MouseEvent) {
+function handleTimelineCreate(
+  pageOrder: number,
+  startTime: string,
+  endTime: string,
+  event?: MouseEvent,
+) {
+  popoverPageOrder.value = pageOrder;
   popoverMode.value = 'create';
   popoverStartTime.value = startTime;
   popoverEndTime.value = endTime;
@@ -179,9 +233,10 @@ function handleTimelineCreate(startTime: string, endTime: string, event?: MouseE
   showPopover.value = true;
 }
 
-function handleTimelineEdit(scheduleId: number, event?: MouseEvent) {
-  const entry = schedules.value.find((s) => s.id === scheduleId);
+function handleTimelineEdit(pageOrder: number, scheduleId: number, event?: MouseEvent) {
+  const entry = schedulesFor(pageOrder).find((s) => s.id === scheduleId);
   if (!entry) return;
+  popoverPageOrder.value = pageOrder;
   popoverMode.value = 'edit';
   popoverStartTime.value = entry.startTime ?? '00:00';
   popoverEndTime.value = entry.endTime ?? '24:00';
@@ -190,12 +245,12 @@ function handleTimelineEdit(scheduleId: number, event?: MouseEvent) {
   showPopover.value = true;
 }
 
-function handleTableEdit(entry: Schedule) {
+function handleTableEdit(pageOrder: number, entry: Schedule) {
+  popoverPageOrder.value = pageOrder;
   popoverMode.value = 'edit';
   popoverStartTime.value = entry.startTime ?? '00:00';
   popoverEndTime.value = entry.endTime ?? '24:00';
   editingSchedule.value = entry;
-  // Position centered since there's no click event from the button
   popoverPosition.value = { top: window.innerHeight / 3, left: window.innerWidth / 2 - 150 };
   showPopover.value = true;
 }
@@ -205,36 +260,37 @@ async function handlePopoverSave(data: {
   startTime: string;
   endTime: string;
 }) {
+  const order = popoverPageOrder.value;
   try {
     if (popoverMode.value === 'create') {
-      await createDeviceSchedule(deviceId, data);
+      await createPageSchedule(deviceId, order, data);
     } else if (editingSchedule.value) {
-      await updateDeviceSchedule(deviceId, editingSchedule.value.id, data);
+      await updatePageSchedule(deviceId, order, editingSchedule.value.id, data);
     }
     showPopover.value = false;
-    await refreshSchedules();
+    await refreshPage(order);
   } catch (err) {
-    if (err instanceof ApiError) {
-      const body = err.body as { error?: string };
-      error.value = body?.error ?? 'Failed to save schedule entry';
-    } else {
-      error.value = 'An unexpected error occurred';
-    }
+    error.value = apiErrorMessage(err, 'Failed to save schedule entry');
   }
 }
 
 async function handlePopoverDelete(scheduleId: number) {
+  const order = popoverPageOrder.value;
   try {
-    await deleteDeviceSchedule(deviceId, scheduleId);
+    await deletePageSchedule(deviceId, order, scheduleId);
     showPopover.value = false;
-    schedules.value = schedules.value.filter((s) => s.id !== scheduleId);
+    await refreshPage(order);
   } catch (err) {
-    if (err instanceof ApiError) {
-      const body = err.body as { error?: string };
-      error.value = body?.error ?? 'Failed to delete schedule entry';
-    } else {
-      error.value = 'An unexpected error occurred';
-    }
+    error.value = apiErrorMessage(err, 'Failed to delete schedule entry');
+  }
+}
+
+async function handleDeleteSchedule(pageOrder: number, schedule: Schedule) {
+  try {
+    await deletePageSchedule(deviceId, pageOrder, schedule.id);
+    await refreshPage(pageOrder);
+  } catch (err) {
+    error.value = apiErrorMessage(err, 'Failed to delete schedule entry');
   }
 }
 
@@ -242,19 +298,19 @@ function handlePopoverClose() {
   showPopover.value = false;
 }
 
-async function handleTimelineUpdate(scheduleId: number, startTime: string, endTime: string) {
+async function handleTimelineUpdate(
+  pageOrder: number,
+  scheduleId: number,
+  startTime: string,
+  endTime: string,
+) {
   try {
-    await updateDeviceSchedule(deviceId, scheduleId, { startTime, endTime });
-    await refreshSchedules();
+    await updatePageSchedule(deviceId, pageOrder, scheduleId, { startTime, endTime });
+    await refreshPage(pageOrder);
   } catch (err) {
-    if (err instanceof ApiError) {
-      const body = err.body as { error?: string };
-      error.value = body?.error ?? 'Failed to update schedule entry';
-    } else {
-      error.value = 'An unexpected error occurred';
-    }
-    // Refresh to revert the visual state on error
-    await refreshSchedules();
+    error.value = apiErrorMessage(err, 'Failed to update schedule entry');
+    // Refresh to revert the visual state on error.
+    await refreshPage(pageOrder);
   }
 }
 
@@ -271,163 +327,219 @@ function formatTime(time: string | null): string {
       </button>
     </div>
 
-    <h1 v-if="device">Dashboard Schedule &mdash; {{ device.name }}</h1>
-    <h1 v-else>Dashboard Schedule</h1>
+    <h1 v-if="device">Pages &amp; Schedule &mdash; {{ device.name }}</h1>
+    <h1 v-else>Pages &amp; Schedule</h1>
 
     <div v-if="loading">Loading...</div>
 
     <template v-else>
       <div v-if="error" class="error-msg">{{ error }}</div>
 
-      <!-- Currently served image -->
-      <div class="section">
-        <h2 class="section-title">Currently Served Image</h2>
-        <p class="section-help">
-          This is the image a device would receive right now based on the current schedule and time.
-        </p>
-        <div class="current-image-preview" data-testid="current-image-preview">
-          <img
-            v-if="!currentImageHidden"
-            :src="`/api/devices/${deviceId}/current-image?t=${currentImageBust}`"
-            alt="Currently served dashboard image"
-            class="preview-img"
-            @error="currentImageHidden = true"
-          />
-          <span v-else class="meta-muted"
-            >No image available. Assign a dashboard and wait for a render.</span
-          >
-        </div>
-        <button
-          type="button"
-          class="btn btn-secondary refresh-preview-btn"
-          @click="refreshCurrentImage"
-          data-testid="refresh-current-image-btn"
-        >
-          Refresh Preview
-        </button>
+      <div v-if="compatibleDashboards.length === 0" class="no-dashboards-msg">
+        No compatible dashboards found. Create a dashboard with a matching orientation before
+        setting up pages and schedules.
       </div>
 
-      <!-- Default dashboard selector -->
-      <div class="section">
-        <h2 class="section-title">Default Dashboard</h2>
+      <!-- Pages -->
+      <div
+        v-for="page in pages"
+        :key="page.id"
+        class="page-card"
+        :data-testid="`page-card-${page.pageOrder}`"
+      >
+        <div class="page-card-header">
+          <h2 class="page-title">Page {{ page.pageOrder }}</h2>
+          <button
+            v-if="pages.length > 1"
+            type="button"
+            class="btn btn-danger btn-sm"
+            @click="handleDeletePage(page)"
+            :data-testid="`delete-page-${page.pageOrder}`"
+          >
+            Delete Page
+          </button>
+        </div>
+
+        <!-- Currently served image for this page -->
+        <div class="section">
+          <h3 class="section-title">Currently Served Image</h3>
+          <p class="section-help">
+            The image a device would receive right now for this page, based on the current schedule
+            and time.
+          </p>
+          <div
+            class="current-image-preview"
+            :data-testid="`current-image-preview-${page.pageOrder}`"
+          >
+            <img
+              v-if="!currentImageHidden[page.pageOrder]"
+              :src="`/api/devices/${deviceId}/current-image?page=${page.pageOrder}&t=${imageBust(page.pageOrder)}`"
+              alt="Currently served dashboard image"
+              class="preview-img"
+              @error="currentImageHidden[page.pageOrder] = true"
+            />
+            <span v-else class="meta-muted"
+              >No image available. Set a default dashboard and wait for a render.</span
+            >
+          </div>
+          <button
+            type="button"
+            class="btn btn-secondary refresh-preview-btn"
+            @click="refreshCurrentImage(page.pageOrder)"
+            :data-testid="`refresh-current-image-btn-${page.pageOrder}`"
+          >
+            Refresh Preview
+          </button>
+        </div>
+
+        <!-- Page default dashboard -->
+        <div class="section">
+          <h3 class="section-title">Default Dashboard</h3>
+          <p class="section-help">
+            The fallback dashboard shown for this page when no schedule entry covers the current
+            time.
+          </p>
+          <div v-if="defaultSaveError[page.pageOrder]" class="error-msg">
+            {{ defaultSaveError[page.pageOrder] }}
+          </div>
+          <div class="default-row">
+            <AppSelect
+              v-model="selectedDefaultId[page.pageOrder]"
+              :options="dashboardOptions"
+              class="default-select"
+              :data-testid="`default-dashboard-select-${page.pageOrder}`"
+            />
+            <button
+              type="button"
+              class="btn"
+              :disabled="
+                savingDefault[page.pageOrder] ||
+                selectedDefaultId[page.pageOrder] === '' ||
+                selectedDefaultId[page.pageOrder] === page.defaultDashboardId
+              "
+              @click="handleSaveDefault(page)"
+              :data-testid="`save-default-btn-${page.pageOrder}`"
+            >
+              {{ savingDefault[page.pageOrder] ? 'Saving...' : 'Save' }}
+            </button>
+            <span v-if="defaultSaveSuccess[page.pageOrder]" class="success-msg">
+              Default dashboard saved.
+            </span>
+          </div>
+        </div>
+
+        <!-- Daily timeline -->
+        <div class="section">
+          <h3 class="section-title">Daily Timeline</h3>
+          <ScheduleTimeline
+            :schedules="page.schedules"
+            :dashboards="compatibleDashboards"
+            :default-dashboard-id="page.defaultDashboardId"
+            :data-testid="`schedule-timeline-${page.pageOrder}`"
+            @create="(s, e, ev) => handleTimelineCreate(page.pageOrder, s, e, ev)"
+            @edit="(id, ev) => handleTimelineEdit(page.pageOrder, id, ev)"
+            @update="(id, s, e) => handleTimelineUpdate(page.pageOrder, id, s, e)"
+          />
+        </div>
+
+        <!-- Schedule entries table -->
+        <div class="section">
+          <h3 class="section-title">Schedule Entries</h3>
+          <div v-if="page.schedules.length > 0" class="table-wrap">
+            <table :data-testid="`schedule-table-${page.pageOrder}`">
+              <thead>
+                <tr>
+                  <th>Start Time</th>
+                  <th>End Time</th>
+                  <th>Dashboard</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="entry in page.schedules"
+                  :key="entry.id"
+                  :data-testid="`schedule-row-${entry.id}`"
+                >
+                  <td>{{ formatTime(entry.startTime) }}</td>
+                  <td>{{ formatTime(entry.endTime) }}</td>
+                  <td>{{ dashboardName(entry.dashboardId) }}</td>
+                  <td class="actions">
+                    <button
+                      class="btn btn-secondary btn-sm"
+                      @click="handleTableEdit(page.pageOrder, entry)"
+                      data-testid="edit-schedule-btn"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      class="btn btn-danger btn-sm"
+                      @click="handleDeleteSchedule(page.pageOrder, entry)"
+                      data-testid="delete-schedule-btn"
+                    >
+                      Delete
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else class="meta-muted">
+            No schedule entries yet. Click on the timeline above to add time-based dashboard
+            assignments for this page.
+          </p>
+        </div>
+      </div>
+
+      <!-- Add a page -->
+      <div class="section add-page-section">
+        <h2 class="section-title">Add a Page</h2>
         <p class="section-help">
-          The fallback dashboard shown when no schedule entry covers the current time.
+          Pages are served by order via the device image endpoint (<code>?page=&lt;n&gt;</code>).
+          Choose the default dashboard for the new page.
         </p>
-        <div v-if="defaultSaveError" class="error-msg">{{ defaultSaveError }}</div>
+        <div v-if="addPageError" class="error-msg">{{ addPageError }}</div>
         <div v-if="compatibleDashboards.length === 0" class="meta-muted">
-          No compatible dashboards found. Create a dashboard with matching resolution, orientation,
-          and color mode.
+          No compatible dashboards available to add a page.
         </div>
         <div v-else class="default-row">
           <AppSelect
-            v-model="selectedDefaultId"
-            :options="defaultDashboardOptions"
+            v-model="addPageDashboardId"
+            :options="dashboardOptions"
             class="default-select"
-            data-testid="default-dashboard-select"
+            data-testid="add-page-dashboard-select"
           />
           <button
             type="button"
             class="btn"
-            :disabled="
-              savingDefault ||
-              selectedDefaultId === '' ||
-              selectedDefaultId === device?.activeDashboardId
-            "
-            @click="handleSaveDefault"
-            data-testid="save-default-btn"
+            :disabled="addingPage || addPageDashboardId === ''"
+            @click="handleAddPage"
+            data-testid="add-page-btn"
           >
-            {{ savingDefault ? 'Saving...' : 'Save' }}
+            {{ addingPage ? 'Adding...' : 'Add Page' }}
           </button>
-          <span v-if="defaultSaveSuccess" class="success-msg">Default dashboard saved.</span>
         </div>
-      </div>
-
-      <!-- Daily Timeline -->
-      <div class="section">
-        <h2 class="section-title">Daily Timeline</h2>
-        <div v-if="compatibleDashboards.length === 0" class="no-dashboards-msg">
-          No compatible dashboards found. Create a dashboard with matching resolution, orientation,
-          and color mode before setting up a schedule.
-        </div>
-        <ScheduleTimeline
-          v-else
-          :schedules="schedules"
-          :dashboards="compatibleDashboards"
-          :default-dashboard-id="device?.activeDashboardId ?? null"
-          data-testid="schedule-timeline"
-          @create="handleTimelineCreate"
-          @edit="handleTimelineEdit"
-          @update="handleTimelineUpdate"
-        />
-      </div>
-
-      <!-- Schedule entries table -->
-      <div class="section">
-        <h2 class="section-title">Schedule Entries</h2>
-        <div v-if="schedules.length > 0" class="table-wrap">
-          <table data-testid="schedule-table">
-            <thead>
-              <tr>
-                <th>Start Time</th>
-                <th>End Time</th>
-                <th>Dashboard</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="entry in schedules"
-                :key="entry.id"
-                :data-testid="`schedule-row-${entry.id}`"
-              >
-                <td>{{ formatTime(entry.startTime) }}</td>
-                <td>{{ formatTime(entry.endTime) }}</td>
-                <td>{{ dashboardName(entry.dashboardId) }}</td>
-                <td class="actions">
-                  <button
-                    class="btn btn-secondary btn-sm"
-                    @click="handleTableEdit(entry)"
-                    data-testid="edit-schedule-btn"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    class="btn btn-danger btn-sm"
-                    @click="handleDeleteSchedule(entry)"
-                    data-testid="delete-schedule-btn"
-                  >
-                    Delete
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p v-else class="meta-muted">
-          No schedule entries yet. Click on the timeline above to add time-based dashboard
-          assignments.
-        </p>
       </div>
 
       <!-- Usage guide -->
       <div class="guide-box">
-        <strong>How scheduling works</strong>
+        <strong>How pages and scheduling work</strong>
         <p>
-          The <em>Currently Served Image</em> at the top shows exactly what this device would
-          receive if it fetched right now. Use <em>Refresh Preview</em> after making changes to
-          verify the result.
+          A device owns one or more ordered <em>pages</em>. The device fetches a specific page via
+          <code>?page=&lt;n&gt;</code> (page 0 is the default). Each page has its own default
+          dashboard and its own schedule.
         </p>
         <p>
-          The <em>default dashboard</em> is the fallback shown when no schedule entry covers the
-          current time. Schedule entries override it during their time windows.
+          A page's <em>default dashboard</em> is the fallback shown when no schedule entry covers
+          the current time. Schedule entries override it during their time windows.
         </p>
         <p>
-          Click on the timeline to add a new entry, or use the table to edit and delete existing
-          ones.
+          Click on a page's timeline to add a new entry, or use its table to edit and delete
+          existing ones. The last remaining page cannot be deleted.
         </p>
       </div>
 
-      <!-- Schedule block popover -->
+      <!-- Schedule block popover (shared) -->
       <ScheduleBlockPopover
         v-if="showPopover"
         :mode="popoverMode"
@@ -435,7 +547,7 @@ function formatTime(time: string | null): string {
         :initial-start-time="popoverStartTime"
         :initial-end-time="popoverEndTime"
         :dashboards="compatibleDashboards"
-        :existing-schedules="schedules"
+        :existing-schedules="schedulesFor(popoverPageOrder)"
         :position="popoverPosition"
         @save="handlePopoverSave"
         @delete="handlePopoverDelete"
@@ -448,6 +560,28 @@ function formatTime(time: string | null): string {
 <style scoped>
 .page-header {
   margin-bottom: 1rem;
+}
+
+.page-card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4) var(--space-5);
+  margin-bottom: var(--space-5);
+  background: var(--color-surface);
+}
+
+.page-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.page-title {
+  font-size: var(--font-xl);
+  margin: 0;
 }
 
 .guide-box {
@@ -469,6 +603,12 @@ function formatTime(time: string | null): string {
 .guide-box p {
   margin: var(--space-1) 0;
   color: var(--color-text);
+}
+
+.add-page-section {
+  border: 2px dashed var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4) var(--space-5);
 }
 
 .section {
@@ -514,15 +654,6 @@ function formatTime(time: string | null): string {
   max-width: 400px;
 }
 
-.dashboard-preview {
-  margin-top: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  background: #f5f5f5;
-  max-width: 480px;
-}
-
 .current-image-preview {
   margin-top: var(--space-2);
   border: 1px solid var(--color-border);
@@ -557,5 +688,6 @@ function formatTime(time: string | null): string {
   text-align: center;
   font-size: var(--font-sm);
   background: var(--color-surface-alt);
+  margin-bottom: var(--space-5);
 }
 </style>

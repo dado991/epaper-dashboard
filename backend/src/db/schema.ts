@@ -1,13 +1,27 @@
 import { sql } from 'drizzle-orm';
-import { blob, check, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import {
+  blob,
+  check,
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from 'drizzle-orm/sqlite-core';
 
 /**
  * Drizzle ORM schema (SQLite via better-sqlite3).
  *
  * Field lists mirror the design document's "Data Models" section exactly
- * (see .kiro/specs/epaper-dashboard/design.md). `dashboards.id` is referenced
- * by `devices.activeDashboardId` below via a lazy callback to avoid a
- * declaration-order cycle between the two tables.
+ * (see .kiro/specs/epaper-dashboard/design.md).
+ *
+ * Multi-page devices (device-profile-rendering Phase 2): a device owns one or
+ * more ordered `device_pages`. Page 0 is the device's primary page and holds
+ * the per-device default dashboard (this replaces the former
+ * `devices.activeDashboardId`). Schedules belong to a page (not the device
+ * directly) via `schedules.pageId`, so each page resolves its own dashboard
+ * from its schedules, falling back to the page's `defaultDashboardId`.
  */
 
 export const dashboards = sqliteTable('dashboards', {
@@ -15,12 +29,8 @@ export const dashboards = sqliteTable('dashboards', {
   name: text('name').notNull(),
   // 'single' | '2x1' | '1x3' | '2x2' | '1large2small' | ...
   layoutTemplate: text('layout_template').notNull(),
-  resolutionWidth: integer('resolution_width').notNull(),
-  resolutionHeight: integer('resolution_height').notNull(),
-  // 'landscape' | 'portrait'
+  // 'landscape' | 'portrait' — retained for device-assignment orientation validation
   orientation: text('orientation').notNull(),
-  // 'monochrome' | 'color'
-  colorMode: text('color_mode').notNull(),
   // Box style: border
   // 'none' | 'solid' | 'dashed' | 'dotted'
   boxBorderStyle: text('box_border_style').notNull().default('none'),
@@ -40,12 +50,77 @@ export const devices = sqliteTable('devices', {
   resolutionWidth: integer('resolution_width').notNull(),
   resolutionHeight: integer('resolution_height').notNull(),
   orientation: text('orientation').notNull(),
-  colorMode: text('color_mode').notNull(),
-  activeDashboardId: integer('active_dashboard_id').references(() => dashboards.id),
+  // Device_Profile — screen-specific rendering decisions (replaces the coarse colorMode).
+  // '1bit-mono' | 'gray-4' | 'gray-16' | '7-color' | 'full-color'
+  // Defaults to the epaper (reTerminal E1001) profile so an ADD COLUMN
+  // migration can backfill existing device rows (SQLite rejects a NOT NULL
+  // column with no default on a populated table).
+  colorModel: text('color_model').notNull().default('1bit-mono'),
+  // Whole-screen conversion algorithm:
+  // 'none' | 'threshold' | 'dither' | 'grayscale4' | 'dither4' | 'palette7'
+  // Defaults to the epaper profile's 'dither' for the same backfill reason.
+  conversionAlgorithm: text('conversion_algorithm').notNull().default('dither'),
+  // Cutoff for 'threshold' mode (previously per-widget).
+  conversionThreshold: integer('conversion_threshold').notNull().default(128),
+  // 'png' | 'bmp' | 'jpeg' | 'raw'
+  imageFormat: text('image_format').notNull().default('png'),
+  // Optional last-applied preset for GUI display; not authoritative over the
+  // individual fields. 'epaper' | 'eink' | 'oled' | 'lcd'
+  screenType: text('screen_type'),
+  // Render cadence (device-profile-rendering Phase 3).
+  // Render_Mode — the device's render cadence mode: 'lazy' | 'scheduled'.
+  //   'lazy'      → render on-demand when the device fetches /image, bounded by
+  //                 the min-interval floor below (serve cache within the floor,
+  //                 render fresh past it).
+  //   'scheduled' → the periodic dashboard scheduler pre-warms the cache for
+  //                 this device's currently-active dashboards.
+  // Defaults to 'lazy' so an ADD COLUMN migration can backfill existing device
+  // rows (SQLite rejects a NOT NULL column with no default on a populated table).
+  renderMode: text('render_mode').notNull().default('lazy'),
+  // Per-device render floor: the minimum seconds between renders for a lazy
+  // device. Within this window a cache hit is served without re-rendering; past
+  // it, a fresh render occurs. Default 300s (5 min) per design.md Phase 3.
+  // Has a default for the same backfill-safety reason as renderMode.
+  minRenderIntervalSeconds: integer('min_render_interval_seconds').notNull().default(300),
+  // NOTE: the former `activeDashboardId` was removed in Phase 2 — the per-device
+  // default dashboard now lives on page 0 (`device_pages.defaultDashboardId`).
   createdAt: text('created_at')
     .notNull()
     .default(sql`(CURRENT_TIMESTAMP)`),
 });
+
+/**
+ * Device pages — a device is composed of one or more ordered pages.
+ *
+ * Page model:
+ *   - `pageOrder` is 0-based; page 0 is the device's PRIMARY page and always
+ *     exists. Higher orders are additional pages the device can cycle through.
+ *   - `defaultDashboardId` is the page's fallback dashboard, used whenever no
+ *     schedule matches for that page. It is NOT NULL (Req 2.2): every page
+ *     always resolves to a dashboard.
+ *   - UNIQUE(deviceId, pageOrder) — a device cannot have two pages at the same
+ *     order. `devices` and `dashboards` are both declared above, but FKs use
+ *     the lazy `() =>` callback form for consistency with the rest of the file.
+ */
+export const devicePages = sqliteTable(
+  'device_pages',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    deviceId: integer('device_id')
+      .notNull()
+      .references(() => devices.id),
+    // 0-based; page 0 is the primary page.
+    pageOrder: integer('page_order').notNull(),
+    // NOT NULL fallback dashboard for this page (used when no schedule matches).
+    defaultDashboardId: integer('default_dashboard_id')
+      .notNull()
+      .references(() => dashboards.id),
+  },
+  (table) => [
+    // A device may have at most one page per order value (UNIQUE(deviceId, pageOrder)).
+    uniqueIndex('device_pages_device_id_page_order_unique').on(table.deviceId, table.pageOrder),
+  ],
+);
 
 export const widgets = sqliteTable('widgets', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -79,9 +154,11 @@ export const dashboardWidgets = sqliteTable(
 
 export const schedules = sqliteTable('schedules', {
   id: integer('id').primaryKey({ autoIncrement: true }),
-  deviceId: integer('device_id')
+  // Phase 2: a schedule belongs to a device PAGE (not the device directly), so
+  // each page resolves its own dashboard independently.
+  pageId: integer('page_id')
     .notNull()
-    .references(() => devices.id),
+    .references(() => devicePages.id),
   dashboardId: integer('dashboard_id')
     .notNull()
     .references(() => dashboards.id),
@@ -96,14 +173,21 @@ export const schedules = sqliteTable('schedules', {
   isActive: integer('is_active').notNull().default(1),
 });
 
-export const renderCache = sqliteTable('render_cache', {
-  dashboardId: integer('dashboard_id')
-    .primaryKey()
-    .references(() => dashboards.id),
-  imageData: blob('image_data', { mode: 'buffer' }).notNull(),
-  dataHash: text('data_hash').notNull(),
-  generatedAt: text('generated_at').notNull(),
-});
+export const renderCache = sqliteTable(
+  'render_cache',
+  {
+    dashboardId: integer('dashboard_id')
+      .notNull()
+      .references(() => dashboards.id),
+    deviceId: integer('device_id')
+      .notNull()
+      .references(() => devices.id),
+    imageData: blob('image_data', { mode: 'buffer' }).notNull(),
+    dataHash: text('data_hash').notNull(),
+    generatedAt: text('generated_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.dashboardId, table.deviceId] })],
+);
 
 export const widgetPreviews = sqliteTable('widget_previews', {
   widgetId: integer('widget_id')
