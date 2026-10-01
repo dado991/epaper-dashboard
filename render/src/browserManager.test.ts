@@ -225,7 +225,7 @@ describe('BrowserManager', () => {
     const manager = new BrowserManager({ idleTimeoutMs: 60_000 });
 
     // First job will block in goto
-    const p1 = manager.render({ url: 'http://x/1', width: 800, height: 480 });
+    const _p1 = manager.render({ url: 'http://x/1', width: 800, height: 480 });
     // Second job should be in the queue
     const p2 = manager.render({ url: 'http://x/2', width: 800, height: 480 });
 

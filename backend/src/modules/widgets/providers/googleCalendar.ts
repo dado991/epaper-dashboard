@@ -148,35 +148,6 @@ function paramValue(val: ParameterValue | undefined): string {
 }
 
 /**
- * Formats a Date in a given IANA timezone as an ISO-like string for display purposes.
- */
-function formatInTimezone(date: Date, timezone: string): string {
-  return date.toLocaleString('sv-SE', { timeZone: timezone }).replace(' ', 'T') + getOffsetSuffix(date, timezone);
-}
-
-function getOffsetSuffix(date: Date, timezone: string): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone,
-    timeZoneName: 'shortOffset',
-  }).formatToParts(date);
-  const tzPart = parts.find((p) => p.type === 'timeZoneName');
-  if (!tzPart) return 'Z';
-  // e.g. "GMT+2" or "GMT-5:30" or "GMT"
-  const match = tzPart.value.match(/GMT([+-]\d{1,2}(?::\d{2})?)?/);
-  if (!match || !match[1]) return '+00:00';
-  const raw = match[1];
-  // Normalize "+2" to "+02:00"
-  if (!raw.includes(':')) {
-    const sign = raw[0]!;
-    const hrs = raw.slice(1).padStart(2, '0');
-    return `${sign}${hrs}:00`;
-  }
-  const sign = raw[0]!;
-  const [hrs, mins] = raw.slice(1).split(':');
-  return `${sign}${hrs!.padStart(2, '0')}:${mins!.padStart(2, '0')}`;
-}
-
-/**
  * Core event extraction logic, exported for testability.
  * Parses an ICS string and returns sorted upcoming events.
  */

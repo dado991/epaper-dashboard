@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { DbClient } from '../../db/client.js';
-import { LAYOUT_TEMPLATE_KEYS, LAYOUT_TEMPLATES } from './layoutTemplates.js';
+import { LAYOUT_TEMPLATE_KEYS, LAYOUT_TEMPLATES, isValidLayoutTemplate } from './layoutTemplates.js';
 import {
   assignWidgetToSlot,
   cloneDashboard,
@@ -77,7 +77,7 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
     if (typeof name !== 'string' || name.trim().length === 0) {
       return reply.code(400).send({ error: 'name is required' });
     }
-    if (typeof layoutTemplate !== 'string' || !LAYOUT_TEMPLATE_KEYS.includes(layoutTemplate as any)) {
+    if (typeof layoutTemplate !== 'string' || !isValidLayoutTemplate(layoutTemplate)) {
       return reply.code(400).send({
         error: `layoutTemplate must be one of: ${LAYOUT_TEMPLATE_KEYS.join(', ')}`,
       });
@@ -159,7 +159,7 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
         updates.name = name.trim();
       }
       if (layoutTemplate !== undefined) {
-        if (typeof layoutTemplate !== 'string' || !LAYOUT_TEMPLATE_KEYS.includes(layoutTemplate as any)) {
+        if (typeof layoutTemplate !== 'string' || !isValidLayoutTemplate(layoutTemplate)) {
           return reply.code(400).send({
             error: `layoutTemplate must be one of: ${LAYOUT_TEMPLATE_KEYS.join(', ')}`,
           });
