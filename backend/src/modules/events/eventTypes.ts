@@ -20,6 +20,10 @@ export const EVENT_TYPES = [
   'widget-deleted',
   'device-token-refreshed',
   'settings-updated',
+  'backup-created',
+  'restore-started',
+  'restore-completed',
+  'restore-failed',
 ] as const;
 
 export type EventType = (typeof EVENT_TYPES)[number];

@@ -1,11 +1,53 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { postSetup, ApiError } from '../api';
+import { postSetup, startRestore, ApiError } from '../api';
 import { AppSegmented, AppCombobox } from '../components/controls';
 import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
 
 const router = useRouter();
+
+// First-run choice: start a fresh install (the existing setup form) or restore
+// from a backup archive. Defaults to 'new' so the setup form is present on
+// mount; a toggle at the top of the card switches between the two paths
+// (Req 14.1).
+type SetupMode = 'new' | 'restore';
+const mode = ref<SetupMode>('new');
+
+// --- Restore-from-backup sub-form state ---
+const restoreFile = ref<File | null>(null);
+const lenientAssets = ref(false);
+const restoreError = ref('');
+const restoreSubmitting = ref(false);
+
+function onRestoreFileChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  restoreFile.value = input.files?.[0] ?? null;
+}
+
+async function handleRestore() {
+  restoreError.value = '';
+  const file = restoreFile.value;
+  if (!file) {
+    restoreError.value = 'Select a backup file to restore';
+    return;
+  }
+
+  restoreSubmitting.value = true;
+  try {
+    const { jobId } = await startRestore(file, lenientAssets.value);
+    await router.push('/restore/' + jobId);
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      restoreError.value = body?.error ?? `Restore failed to start (${err.status})`;
+    } else {
+      restoreError.value = 'An unexpected error occurred';
+    }
+  } finally {
+    restoreSubmitting.value = false;
+  }
+}
 
 const unitSystemOptions: SegmentedOption<string>[] = [
   { value: 'metric', label: 'Metric' },
@@ -120,10 +162,81 @@ async function handleSubmit() {
       <div class="setup-header">
         <img src="/favicon.svg" alt="ePaper Dashboard" class="setup-logo" />
         <h1 class="setup-title">ePaper Dashboard</h1>
-        <p class="setup-subtitle">Configure your admin account to get started.</p>
+        <p class="setup-subtitle">
+          {{
+            mode === 'restore'
+              ? 'Restore your installation from a backup archive.'
+              : 'Configure your admin account to get started.'
+          }}
+        </p>
       </div>
 
-      <form @submit.prevent="handleSubmit">
+      <!-- First-run choice: new install vs restore from backup (Req 14.1). -->
+      <div class="mode-choice" role="group" aria-label="Setup type">
+        <button
+          type="button"
+          class="mode-btn"
+          :class="{ 'mode-btn--active': mode === 'new' }"
+          :aria-pressed="mode === 'new'"
+          data-testid="setup-mode-new"
+          @click="mode = 'new'"
+        >
+          New install
+        </button>
+        <button
+          type="button"
+          class="mode-btn"
+          :class="{ 'mode-btn--active': mode === 'restore' }"
+          :aria-pressed="mode === 'restore'"
+          data-testid="setup-mode-restore"
+          @click="mode = 'restore'"
+        >
+          Restore from backup
+        </button>
+      </div>
+
+      <!-- Restore-from-backup sub-form (Req 14.2, 14.6). -->
+      <form
+        v-if="mode === 'restore'"
+        data-testid="setup-restore-form"
+        @submit.prevent="handleRestore"
+      >
+        <div v-if="restoreError" class="error-msg">{{ restoreError }}</div>
+
+        <div class="form-group">
+          <label for="restore-file">Backup archive</label>
+          <input
+            id="restore-file"
+            type="file"
+            accept=".zip,application/zip"
+            data-testid="setup-restore-file"
+            @change="onRestoreFileChange"
+          />
+        </div>
+
+        <div class="form-group form-group--checkbox">
+          <label for="restore-lenient" class="checkbox-label">
+            <input
+              id="restore-lenient"
+              v-model="lenientAssets"
+              type="checkbox"
+              data-testid="setup-restore-lenient"
+            />
+            <span>Lenient assets (restore even if some widget images are missing)</span>
+          </label>
+        </div>
+
+        <button
+          type="submit"
+          class="btn setup-btn"
+          :disabled="restoreSubmitting || !restoreFile"
+          data-testid="setup-restore-submit"
+        >
+          {{ restoreSubmitting ? 'Starting restore...' : 'Restore from backup' }}
+        </button>
+      </form>
+
+      <form v-else @submit.prevent="handleSubmit">
         <div v-if="error" class="error-msg">{{ error }}</div>
 
         <div class="form-group">
@@ -284,6 +397,46 @@ async function handleSubmit() {
   margin-top: var(--space-2);
   font-size: var(--font-sm);
   color: var(--color-text-muted);
+}
+
+.mode-choice {
+  display: flex;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+}
+
+.mode-btn {
+  flex: 1;
+  padding: 0.55rem 0.75rem;
+  font-size: var(--font-sm);
+  font-weight: 500;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.mode-btn--active {
+  color: var(--color-primary-contrast, #fff);
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.form-group--checkbox {
+  margin-top: 0.25rem;
+}
+
+.checkbox-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: var(--font-sm);
+  cursor: pointer;
+}
+
+.checkbox-label input {
+  margin-top: 0.15rem;
 }
 
 .field-hint {

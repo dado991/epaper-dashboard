@@ -615,3 +615,86 @@ export function listEvents(q?: EventQuery) {
 export function listEventTypes() {
   return request<{ types: string[] }>('GET', '/api/event-types');
 }
+
+// --- Backup & Restore ---
+
+/** The ordered phases a restore passes through (mirrors backend restoreJob.ts). */
+export type RestorePhase = 'validate' | 'transform' | 'snapshot' | 'quiesce' | 'apply' | 'finalize';
+
+/** Terminal/transient status of a restore job. */
+export type RestoreStatus = 'running' | 'completed' | 'failed';
+
+/**
+ * The restore job record returned by the status endpoint, mirroring the backend
+ * `restoreJob.ts` RestoreJobRecord. Poll `getRestoreStatus` to follow progress.
+ */
+export interface RestoreJobRecord {
+  /** Opaque job id (a UUID). */
+  id: string;
+  /** The phase currently running, or the phase a failure occurred in. */
+  phase: RestorePhase;
+  /** `running` until the engine reaches a terminal `completed` / `failed`. */
+  status: RestoreStatus;
+  /** Ordered progress log; each phase appends at least one entry. */
+  steps: Array<{ at: string; phase: RestorePhase; message: string }>;
+  /** A secret-free failure summary, present only when `status === 'failed'`. */
+  error?: string;
+  /** `false` until the apply transaction commits; truthful always. */
+  liveDataChanged: boolean;
+  /** Path of the pre-restore safety snapshot, once it has been written. */
+  safetySnapshotPath?: string;
+}
+
+/**
+ * Downloads the full backup archive as a Blob (GET `/api/backup`). Follows the
+ * fetch + ApiError pattern used by `generateWidgetPreview` since the response
+ * is binary rather than JSON.
+ */
+export async function downloadBackup(): Promise<Blob> {
+  const res = await fetch('/api/backup', {
+    method: 'GET',
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+    throw new ApiError(res.status, parsed);
+  }
+  return res.blob();
+}
+
+/**
+ * Uploads a backup archive and starts a restore (multipart POST `/api/restore`).
+ * Returns the new job's id; poll `getRestoreStatus` to follow its progress.
+ */
+export async function startRestore(file: File, lenientAssets: boolean): Promise<{ jobId: string }> {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('lenientAssets', lenientAssets ? 'true' : 'false');
+  const res = await fetch('/api/restore', {
+    method: 'POST',
+    credentials: 'include',
+    body: formData,
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+    throw new ApiError(res.status, parsed);
+  }
+  return res.json() as Promise<{ jobId: string }>;
+}
+
+/** Returns the current state of a restore job (GET `/api/restore/:jobId`). */
+export function getRestoreStatus(jobId: string) {
+  return request<RestoreJobRecord>('GET', `/api/restore/${jobId}`);
+}

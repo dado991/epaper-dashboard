@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import SetupWizard from './SetupWizard.vue';
-import { postSetup } from '../api';
+import { postSetup, startRestore } from '../api';
 
 /**
  * Contract-valid payload tests for Batch 4a — SetupWizard (Task 7.2).
@@ -30,15 +30,18 @@ vi.mock('../api', async (importOriginal) => {
   return {
     ...actual,
     postSetup: vi.fn(),
+    startRestore: vi.fn(),
   };
 });
 
 const replaceMock = vi.fn();
+const pushMock = vi.fn();
 vi.mock('vue-router', () => ({
-  useRouter: () => ({ replace: replaceMock }),
+  useRouter: () => ({ replace: replaceMock, push: pushMock }),
 }));
 
 const postSetupMock = vi.mocked(postSetup);
+const startRestoreMock = vi.mocked(startRestore);
 
 function get(wrapper: VueWrapper, testId: string) {
   return wrapper.get(`[data-testid="${testId}"]`);
@@ -190,4 +193,90 @@ describe('SetupWizard contract-valid payload (Batch 4a, Property 4)', () => {
     // Mounts the full view once per enum combination (8); allow headroom over
     // the 5s default when the suite runs with parallel workers.
   }, 30000);
+});
+
+/**
+ * Restore-path tests for SetupWizard (Task 10.3).
+ *
+ * The first-run wizard offers two paths — a fresh install and a restore from a
+ * Backup_Archive (Req 14.1). Switching to the restore path reveals a sub-form
+ * that accepts a backup file and a lenient-assets selection, starts a
+ * Restore_Job via `startRestore(file, lenient)`, and routes the operator to the
+ * Restore_Progress_Page (Req 14.6).
+ *
+ * `../api` (startRestore) and vue-router's `useRouter` (push) are mocked so the
+ * restore submission and navigation are observable without a real backend or
+ * router.
+ *
+ * Validates: Requirements 14.1, 14.6.
+ */
+describe('SetupWizard restore path (Task 10.3)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    startRestoreMock.mockResolvedValue({ jobId: 'abc' });
+  });
+
+  /** Set a File on the restore file input and fire a change event. */
+  async function setRestoreFile(wrapper: VueWrapper, file: File): Promise<void> {
+    const input = get(wrapper, 'setup-restore-file');
+    Object.defineProperty(input.element, 'files', { value: [file], configurable: true });
+    await input.trigger('change');
+  }
+
+  it('offers both the new-install and restore paths (Req 14.1)', async () => {
+    const wrapper = mount(SetupWizard);
+    await flushPromises();
+
+    expect(get(wrapper, 'setup-mode-new').exists()).toBe(true);
+    expect(get(wrapper, 'setup-mode-restore').exists()).toBe(true);
+  });
+
+  it('switching to restore mode reveals the restore sub-form', async () => {
+    const wrapper = mount(SetupWizard);
+    await flushPromises();
+
+    // The restore sub-form is not present while the default new-install path is
+    // selected.
+    expect(wrapper.find('[data-testid="setup-restore-form"]').exists()).toBe(false);
+
+    await get(wrapper, 'setup-mode-restore').trigger('click');
+
+    expect(get(wrapper, 'setup-restore-form').exists()).toBe(true);
+    expect(get(wrapper, 'setup-restore-file').exists()).toBe(true);
+  });
+
+  it('selecting a file and submitting starts a restore and routes to the progress page (Req 14.6)', async () => {
+    const wrapper = mount(SetupWizard);
+    await flushPromises();
+
+    await get(wrapper, 'setup-mode-restore').trigger('click');
+
+    const file = new File(['pk-zip-bytes'], 'backup.zip', { type: 'application/zip' });
+    await setRestoreFile(wrapper, file);
+
+    await get(wrapper, 'setup-restore-form').trigger('submit.prevent');
+    await flushPromises();
+
+    expect(startRestoreMock).toHaveBeenCalledTimes(1);
+    // Lenient defaults to false when the checkbox is left unchecked.
+    expect(startRestoreMock).toHaveBeenCalledWith(file, false);
+    expect(pushMock).toHaveBeenCalledWith('/restore/abc');
+  });
+
+  it('plumbs the lenient flag through to startRestore when checked (Req 14.6)', async () => {
+    const wrapper = mount(SetupWizard);
+    await flushPromises();
+
+    await get(wrapper, 'setup-mode-restore').trigger('click');
+
+    const file = new File(['pk-zip-bytes'], 'backup.zip', { type: 'application/zip' });
+    await setRestoreFile(wrapper, file);
+    await get(wrapper, 'setup-restore-lenient').setValue(true);
+
+    await get(wrapper, 'setup-restore-form').trigger('submit.prevent');
+    await flushPromises();
+
+    expect(startRestoreMock).toHaveBeenCalledWith(file, true);
+    expect(pushMock).toHaveBeenCalledWith('/restore/abc');
+  });
 });

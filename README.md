@@ -140,6 +140,35 @@ To customize any setting, edit the environment variables directly in `docker-com
 | `internal-net` | backend, render | No | Render-target HTML + screenshot pipeline |
 | `external-net` | backend | Yes | Outbound API calls (Calendar, Immich, weather) |
 
+## Backup & Restore
+
+The whole installation — admin credentials, settings, devices, dashboards, widgets, schedules, uploaded widget images, and recorded events — can be exported to a single ZIP and restored later, on the same server or a fresh one. Regenerable state (render cache, widget previews, the Immich image cache) is deliberately excluded; it rebuilds itself after a restore.
+
+### Download a backup
+
+- **From the GUI**: open **Settings**, scroll to the **Backup & Restore** section at the bottom, and click **Download backup**.
+- **Over HTTP**: `GET /api/backup` on the admin port returns the archive as a timestamped `application/zip` attachment (e.g. `backup-2026-01-02T03-04-05Z.zip`).
+
+### Restore a backup
+
+You can restore from two places:
+
+- **During first-run setup**: the setup wizard offers **Restore from backup** as an alternative to creating a new install — handy when moving to a new server.
+- **From Settings** on a running install: use the **Restore from backup** control in the Backup & Restore section. Because a restore replaces everything, it asks for an explicit overwrite confirmation first.
+
+Pick the archive, optionally tick **lenient assets** (treat a missing widget image as a warning instead of an error), and start the restore. You're taken to a progress page that streams each phase — validate, transform, snapshot, quiesce, apply, finalize — until the job reaches `completed` or `failed`.
+
+What a restore does:
+
+- **Replaces all data.** Every in-scope entity is wiped and re-inserted from the backup, with original identifiers preserved.
+- **Invalidates sessions.** After a successful restore you're sent to the login page and sign in with the credentials *from the backup* — not whatever the install used before.
+- **Writes a safety snapshot first.** Immediately before touching live data, the current state is exported to the backups directory (`/data/backups`, e.g. `pre-restore-<timestamp>.zip`). If anything goes wrong you can restore that snapshot to get back to where you were. A snapshot failure aborts the restore before any live data is changed.
+- **Quiesces the server during apply.** While a restore is applying, scheduled re-renders pause, administrative writes return 503, and the device image endpoint serves the last cached image (or 503) so a device never fetches half-restored data. The whole apply runs in a single transaction — any failure rolls back and leaves the live database exactly as it was.
+
+### Format versioning
+
+The backup uses a versioned **logical** format that is decoupled from the database schema. Rather than snapshotting raw SQLite, it serializes the data model to JSON with a format version recorded in the archive manifest. On restore, an older backup is transformed forward to the current format before it's applied, so backups taken by an earlier version keep working across schema changes.
+
 ## Reverse Proxy Setup
 
 The **admin port** (default 8080) is designed to sit behind your existing reverse proxy (Caddy, nginx, Traefik, etc.) with HTTPS termination. Example Caddy config:

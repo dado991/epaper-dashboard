@@ -73,6 +73,11 @@ const router = createRouter({
       name: 'settings',
       component: () => import('./views/SettingsView.vue'),
     },
+    {
+      path: '/restore/:jobId',
+      name: 'restore-progress',
+      component: () => import('./views/RestoreProgress.vue'),
+    },
   ],
 });
 

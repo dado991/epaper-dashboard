@@ -12,7 +12,11 @@ const loading = ref(true);
 const { initFromSettings } = useTheme();
 
 const isBareRoute = computed(() => {
-  return route.path.startsWith('/setup') || route.path.startsWith('/login');
+  return (
+    route.path.startsWith('/setup') ||
+    route.path.startsWith('/login') ||
+    route.path.startsWith('/restore')
+  );
 });
 
 onMounted(async () => {

@@ -93,12 +93,7 @@ async function seedDevice(
  * the page model. With no schedules, the page's currently-active dashboard is
  * always this `defaultDashboardId`.
  */
-async function seedPage(
-  db: DbClient,
-  deviceId: number,
-  defaultDashboardId: number,
-  pageOrder = 0,
-) {
+async function seedPage(db: DbClient, deviceId: number, defaultDashboardId: number, pageOrder = 0) {
   const [row] = await db
     .insert(schema.devicePages)
     .values({ deviceId, pageOrder, defaultDashboardId })
@@ -294,6 +289,83 @@ describe('DashboardScheduler', () => {
       const rendered = await scheduler.tick();
       expect(rendered).toBe(0);
       expect(renderer.renderNow).not.toHaveBeenCalled();
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // Restore_Gate: tick() is a no-op while a restore is applying (Req 9.1)
+  // -----------------------------------------------------------------------
+
+  describe('Restore_Gate quiesce (Req 9.1)', () => {
+    /**
+     * **Validates: Requirements 9.1, 15.1**
+     *
+     * Part of the gate property: *While the Restore_Gate is active, no
+     * scheduled render occurs.* When an active gate is injected, `tick()` SHALL
+     * early-return `0` before touching the database or the renderer — even for
+     * a target that would otherwise be due (no cache row = strongest due
+     * signal). When the gate is inactive, or no gate is injected (backward
+     * compatible), the tick behaves normally.
+     */
+
+    it('renders nothing while an active gate is injected, even for a due target', async () => {
+      // A scheduled, due target (no cache row) that WOULD render if the gate
+      // were inactive.
+      await seedScheduledTarget(db, { refreshIntervalSeconds: 3600 });
+
+      const renderer = createMockRenderer();
+      const scheduler = new DashboardScheduler({
+        db,
+        renderer,
+        intervalMs: 60_000,
+        restoreGate: { isActive: true },
+      });
+
+      const rendered = await scheduler.tick();
+      expect(rendered).toBe(0);
+      expect(renderer.renderNow).not.toHaveBeenCalled();
+    });
+
+    it('renders the due target when the injected gate is inactive', async () => {
+      const t = await seedScheduledTarget(db, { refreshIntervalSeconds: 3600 });
+
+      const renderer = createMockRenderer();
+      const scheduler = new DashboardScheduler({
+        db,
+        renderer,
+        intervalMs: 60_000,
+        restoreGate: { isActive: false },
+      });
+
+      const rendered = await scheduler.tick();
+      expect(rendered).toBe(1);
+      expect(renderer.renderNow).toHaveBeenCalledTimes(1);
+      expect(renderer.renderNow).toHaveBeenCalledWith(t.dashboard.id, t.device.id);
+    });
+
+    it('resumes rendering once a previously-active gate is lifted', async () => {
+      const t = await seedScheduledTarget(db, { refreshIntervalSeconds: 3600 });
+
+      // A mutable gate the test flips mid-run, mirroring the orchestrator's
+      // begin()/end() lifecycle.
+      const gate = { isActive: true };
+      const renderer = createMockRenderer();
+      const scheduler = new DashboardScheduler({
+        db,
+        renderer,
+        intervalMs: 60_000,
+        restoreGate: gate,
+      });
+
+      // Active → no-op.
+      expect(await scheduler.tick()).toBe(0);
+      expect(renderer.renderNow).not.toHaveBeenCalled();
+
+      // Lifted → the still-due target renders.
+      gate.isActive = false;
+      expect(await scheduler.tick()).toBe(1);
+      expect(renderer.renderNow).toHaveBeenCalledTimes(1);
+      expect(renderer.renderNow).toHaveBeenCalledWith(t.dashboard.id, t.device.id);
     });
   });
 
@@ -600,12 +672,7 @@ describe('DashboardScheduler', () => {
 
       // Seed fresh cache so the second tick sees it as not-due (this confirms
       // the second tick actually ran its evaluation).
-      await seedRenderCache(
-        db,
-        target.dashboard.id,
-        target.device.id,
-        new Date().toISOString(),
-      );
+      await seedRenderCache(db, target.dashboard.id, target.device.id, new Date().toISOString());
 
       const second = await scheduler.tick();
       expect(second).toBe(0);
