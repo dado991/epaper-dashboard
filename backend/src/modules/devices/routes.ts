@@ -22,6 +22,7 @@ import type {
   ColorModel,
   ConversionAlgorithm,
   ImageFormat,
+  RenderMode,
   ScreenType,
 } from './service.js';
 import {
@@ -51,6 +52,14 @@ const CONVERSION_ALGORITHMS = new Set([
 ]);
 const IMAGE_FORMATS = new Set(['png', 'bmp', 'jpeg', 'raw']);
 const SCREEN_TYPES = new Set(['epaper', 'eink', 'oled', 'lcd']);
+// Render cadence (Phase 3, Req 3.1 / 3.2.1).
+const RENDER_MODES = new Set(['lazy', 'scheduled']);
+// Sane bounds for the per-device render floor. The design (Phase 3) specifies a
+// default of 300s but no explicit range; we clamp to [30s, 86400s] (30 seconds
+// to 24 hours) so a device can't be configured to hammer the render pipeline
+// nor to effectively never refresh.
+const MIN_RENDER_INTERVAL_FLOOR = 30;
+const MIN_RENDER_INTERVAL_CEILING = 86400;
 
 interface CreateDeviceBody {
   name?: unknown;
@@ -62,6 +71,8 @@ interface CreateDeviceBody {
   conversionThreshold?: unknown;
   imageFormat?: unknown;
   screenType?: unknown;
+  renderMode?: unknown;
+  minRenderIntervalSeconds?: unknown;
   defaultDashboardId?: unknown;
 }
 
@@ -75,10 +86,42 @@ interface UpdateDeviceBody {
   conversionThreshold?: unknown;
   imageFormat?: unknown;
   screenType?: unknown;
+  renderMode?: unknown;
+  minRenderIntervalSeconds?: unknown;
 }
 
 interface IdParams {
   id?: string;
+}
+
+/**
+ * Validates the Phase 3 render-cadence fields when provided. Sends a 400 reply
+ * and returns false on the first invalid field; returns true when both fields
+ * are either omitted or valid. Shared by the create and update handlers so the
+ * accepted shape stays identical (Req 3.1 / 3.2.1).
+ */
+function validateCadenceFields(
+  reply: FastifyReply,
+  renderMode: unknown,
+  minRenderIntervalSeconds: unknown,
+): boolean {
+  if (renderMode !== undefined && (typeof renderMode !== 'string' || !RENDER_MODES.has(renderMode))) {
+    reply.code(400).send({ error: "renderMode must be 'lazy' or 'scheduled'" });
+    return false;
+  }
+  if (
+    minRenderIntervalSeconds !== undefined &&
+    (typeof minRenderIntervalSeconds !== 'number' ||
+      !Number.isInteger(minRenderIntervalSeconds) ||
+      minRenderIntervalSeconds < MIN_RENDER_INTERVAL_FLOOR ||
+      minRenderIntervalSeconds > MIN_RENDER_INTERVAL_CEILING)
+  ) {
+    reply.code(400).send({
+      error: `minRenderIntervalSeconds must be an integer between ${MIN_RENDER_INTERVAL_FLOOR} and ${MIN_RENDER_INTERVAL_CEILING}`,
+    });
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -119,6 +162,8 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
       conversionThreshold,
       imageFormat,
       screenType,
+      renderMode,
+      minRenderIntervalSeconds,
       defaultDashboardId,
     } = request.body ?? {};
 
@@ -163,6 +208,10 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
     if (screenType !== undefined && (typeof screenType !== 'string' || !SCREEN_TYPES.has(screenType))) {
       return reply.code(400).send({ error: "screenType must be one of 'epaper', 'eink', 'oled', 'lcd'" });
     }
+    // Render cadence (Phase 3, Req 3.1 / 3.2.1) — optional on create.
+    if (!validateCadenceFields(reply, renderMode, minRenderIntervalSeconds)) {
+      return reply;
+    }
     // Optional page-0 default dashboard (Req 2.2.3). When present, the service
     // creates page 0 alongside the device in one transaction and validates the
     // dashboard exists + orientation matches.
@@ -186,6 +235,8 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
         conversionThreshold: conversionThreshold as number | undefined,
         imageFormat: imageFormat as ImageFormat | undefined,
         screenType: screenType as ScreenType | undefined,
+        renderMode: renderMode as RenderMode | undefined,
+        minRenderIntervalSeconds: minRenderIntervalSeconds as number | undefined,
         defaultDashboardId: defaultDashboardId as number | undefined,
       });
 
@@ -220,6 +271,8 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
         conversionThreshold,
         imageFormat,
         screenType,
+        renderMode,
+        minRenderIntervalSeconds,
       } = request.body ?? {};
 
       // Validate fields only if provided
@@ -261,6 +314,10 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
       if (screenType !== undefined && (typeof screenType !== 'string' || !SCREEN_TYPES.has(screenType))) {
         return reply.code(400).send({ error: "screenType must be one of 'epaper', 'eink', 'oled', 'lcd'" });
       }
+      // Render cadence (Phase 3, Req 3.1 / 3.2.1).
+      if (!validateCadenceFields(reply, renderMode, minRenderIntervalSeconds)) {
+        return reply;
+      }
 
       const updated = await updateDevice(db, id, {
         name: name as string | undefined,
@@ -272,6 +329,8 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
         conversionThreshold: conversionThreshold as number | undefined,
         imageFormat: imageFormat as ImageFormat | undefined,
         screenType: screenType as ScreenType | undefined,
+        renderMode: renderMode as RenderMode | undefined,
+        minRenderIntervalSeconds: minRenderIntervalSeconds as number | undefined,
       });
 
       if (!updated) {

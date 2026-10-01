@@ -73,6 +73,8 @@ describe('DeviceCreate contract-valid payload (Batch 4b, Property 4)', () => {
       conversionThreshold: 128,
       imageFormat: 'png',
       screenType: null,
+      renderMode: 'lazy',
+      minRenderIntervalSeconds: 300,
       createdAt: new Date().toISOString(),
       deviceToken: 'tok_abc123',
     });
@@ -139,6 +141,32 @@ describe('DeviceCreate contract-valid payload (Batch 4b, Property 4)', () => {
       payload.colorModel,
     );
     expect(['png', 'bmp', 'jpeg', 'raw']).toContain(payload.imageFormat);
+    // Render cadence defaults are present and contract-valid (Phase 3).
+    expect(payload.renderMode).toBe('lazy');
+    expect(typeof payload.minRenderIntervalSeconds).toBe('number');
+    expect(payload.minRenderIntervalSeconds).toBe(300);
+  });
+
+  it('sends the chosen renderMode + minRenderIntervalSeconds on create (Phase 3, Req 3.1/3.2.1)', async () => {
+    const wrapper = mount(DeviceCreate);
+    await flushPromises();
+
+    await get(wrapper, 'device-name').setValue('Studio');
+    // The Render_Mode toggle is an AppSegmented with two options.
+    await selectSegmented(wrapper, 'device-render-mode', /scheduled/i);
+    await get(wrapper, 'device-min-render-interval').setValue(600);
+    // The description element reflects the selected mode (checked before submit,
+    // which transitions the view off the form step).
+    expect(get(wrapper, 'device-render-mode-description').text().length).toBeGreaterThan(0);
+
+    await wrapper.get('form').trigger('submit.prevent');
+    await flushPromises();
+
+    expect(createDeviceMock).toHaveBeenCalledTimes(1);
+    const payload = createDeviceMock.mock.calls[0]![0];
+    expect(payload.renderMode).toBe('scheduled');
+    expect(typeof payload.minRenderIntervalSeconds).toBe('number');
+    expect(payload.minRenderIntervalSeconds).toBe(600);
   });
 
   // Property 4 (Control value contract round-trips) at the view level. The

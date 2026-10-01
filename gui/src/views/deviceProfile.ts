@@ -59,6 +59,32 @@ export const IMAGE_FORMAT_OPTIONS: { value: ImageFormat; label: string }[] = [
   { value: 'raw', label: 'Raw' },
 ];
 
+/** Render cadence (Phase 3, Req 3.1 / 3.2.1). */
+export type RenderMode = 'lazy' | 'scheduled';
+
+/**
+ * Render_Mode options with a one-line description shown beneath the toggle for
+ * the selected mode (design §3 GUI). The backend floor is [30, 86400] seconds.
+ */
+export const RENDER_MODE_OPTIONS: { value: RenderMode; label: string; description: string }[] = [
+  {
+    value: 'lazy',
+    label: 'Lazy',
+    description:
+      'Render on demand when the device fetches its image, no faster than the minimum interval.',
+  },
+  {
+    value: 'scheduled',
+    label: 'Scheduled',
+    description:
+      'The server pre-renders on a timer so the device always gets a ready image on fetch.',
+  },
+];
+
+/** Backend validation bounds for the per-device render floor (seconds). */
+export const MIN_RENDER_INTERVAL_FLOOR = 30;
+export const MIN_RENDER_INTERVAL_CEILING = 86400;
+
 export const SCREEN_TYPE_OPTIONS: { value: ScreenType | ''; label: string }[] = [
   { value: '', label: 'Custom' },
   { value: 'epaper', label: 'E-paper' },

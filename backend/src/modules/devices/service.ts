@@ -20,6 +20,8 @@ export type ConversionAlgorithm =
   | 'palette7';
 export type ImageFormat = 'png' | 'bmp' | 'jpeg' | 'raw';
 export type ScreenType = 'epaper' | 'eink' | 'oled' | 'lcd';
+/** Render cadence (Phase 3, Req 3.1): 'lazy' renders on fetch past a floor; 'scheduled' is pre-warmed by the scheduler. */
+export type RenderMode = 'lazy' | 'scheduled';
 
 /**
  * Screen_Type_Preset map (Requirement 1.5): choosing a preset applies sensible
@@ -52,6 +54,10 @@ export interface CreateDeviceInput {
   conversionThreshold?: number;
   imageFormat?: ImageFormat;
   screenType?: ScreenType;
+  /** Render cadence (Phase 3, Req 3.1). Defaults to 'lazy' when omitted. */
+  renderMode?: RenderMode;
+  /** Per-device minimum seconds between lazy renders (Phase 3, Req 3.2.1). Defaults to 300 when omitted. */
+  minRenderIntervalSeconds?: number;
   /**
    * Optional default dashboard for the device's page 0 (Req 2.2.3). Because
    * `device_pages.defaultDashboardId` is NOT NULL, page 0 can only be seeded at
@@ -74,6 +80,10 @@ export interface UpdateDeviceInput {
   conversionThreshold?: number;
   imageFormat?: ImageFormat;
   screenType?: ScreenType;
+  /** Render cadence (Phase 3, Req 3.1). */
+  renderMode?: RenderMode;
+  /** Per-device minimum seconds between lazy renders (Phase 3, Req 3.2.1). */
+  minRenderIntervalSeconds?: number;
 }
 
 /** The public device shape returned by list/get endpoints (never includes the plaintext token). */
@@ -88,6 +98,10 @@ export interface DeviceRecord {
   conversionThreshold: number;
   imageFormat: string;
   screenType: string | null;
+  /** Render cadence (Phase 3, Req 3.2): 'lazy' renders on fetch past a floor; 'scheduled' is pre-warmed by the scheduler. */
+  renderMode: string;
+  /** Per-device minimum seconds between lazy renders (Phase 3, Req 3.2). */
+  minRenderIntervalSeconds: number;
   createdAt: string;
 }
 
@@ -179,6 +193,10 @@ export async function createDevice(
     conversionThreshold: profile.conversionThreshold,
     imageFormat: profile.imageFormat,
     screenType: profile.screenType,
+    // Render cadence (Phase 3, Req 3.1 / 3.2.1). Fall back to the design
+    // defaults ('lazy' / 300s) when the caller omits them.
+    renderMode: input.renderMode ?? 'lazy',
+    minRenderIntervalSeconds: input.minRenderIntervalSeconds ?? 300,
   };
 
   // Create the device and (when a default dashboard is provided) its page 0 in
@@ -274,6 +292,11 @@ export async function updateDevice(
   if (input.conversionThreshold !== undefined)
     values.conversionThreshold = input.conversionThreshold;
   if (input.imageFormat !== undefined) values.imageFormat = input.imageFormat;
+
+  // Render cadence (Phase 3, Req 3.1 / 3.2.1).
+  if (input.renderMode !== undefined) values.renderMode = input.renderMode;
+  if (input.minRenderIntervalSeconds !== undefined)
+    values.minRenderIntervalSeconds = input.minRenderIntervalSeconds;
 
   if (Object.keys(values).length === 0) {
     return getDevice(db, id);
@@ -387,6 +410,8 @@ function toDeviceRecord(row: typeof schema.devices.$inferSelect): DeviceRecord {
     conversionThreshold: row.conversionThreshold,
     imageFormat: row.imageFormat,
     screenType: row.screenType,
+    renderMode: row.renderMode,
+    minRenderIntervalSeconds: row.minRenderIntervalSeconds,
     createdAt: row.createdAt,
   };
 }

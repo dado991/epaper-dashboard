@@ -149,11 +149,13 @@ export class DashboardRenderer {
                 type: 'dashboard-render-success',
                 description: `Dashboard rendered: ${label}`,
                 dashboardId,
+                deviceId,
               }
             : {
                 type: 'dashboard-render-error',
                 description: `Dashboard render failed: ${label}`,
                 dashboardId,
+                deviceId,
               },
         );
         return result;
@@ -164,6 +166,7 @@ export class DashboardRenderer {
           type: 'dashboard-render-error',
           description: `Dashboard render failed: ${label} — ${String(err).slice(0, 200)}`,
           dashboardId,
+          deviceId,
         });
         throw err;
       })

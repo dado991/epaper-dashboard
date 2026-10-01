@@ -70,6 +70,12 @@ const MIGRATIONS_BEFORE_0009 = [...MIGRATIONS_BEFORE_0008, '0008_keen_madame_mas
 /** Migration tags applied before 0010 adds device_pages + schedule re-parenting. */
 const MIGRATIONS_BEFORE_0010 = [...MIGRATIONS_BEFORE_0009, '0009_bent_captain_cross'];
 
+/** Migration tags applied before 0011 adds the render-cadence columns. */
+const MIGRATIONS_BEFORE_0011 = [
+  ...MIGRATIONS_BEFORE_0010,
+  '0010_device_pages_and_schedule_pageid',
+];
+
 describe('runMigrations', () => {
   let dir: string;
   let dbPath: string;
@@ -750,5 +756,148 @@ describe('migration 0010: device_pages creation + schedule re-parenting on a pop
     expect(scheduleCols).toContain('page_id');
     expect(scheduleCols).not.toContain('device_id');
     sqlite.close();
+  });
+});
+
+// _Requirements: 3.1, 3.2_ — migration 0011 (device-profile-rendering Phase 3)
+// adds the render-cadence columns `render_mode` (NOT NULL DEFAULT 'lazy') and
+// `min_render_interval_seconds` (NOT NULL DEFAULT 300) to the `devices` table.
+// Both are purely additive ADD COLUMN changes carrying DEFAULTs, so — unlike
+// 0009/0010 — there is NO table rebuild and the migration must apply cleanly to
+// a populated `devices` table (SQLite accepts a NOT NULL column that has a
+// default on an existing table). This test seeds a device row at the pre-0011
+// (post-0010) state the way production applies migrations (foreign_keys = ON,
+// inside a transaction) and asserts 0011 backfills the new columns to their
+// defaults while leaving device_pages/schedules/render_cache untouched.
+describe('migration 0011: render-cadence columns backfill on a populated devices table', () => {
+  let dir: string;
+  let dbPath: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'epaper-dashboard-migrate-0011-'));
+    dbPath = path.join(dir, 'test.sqlite');
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('backfills render_mode/min_render_interval_seconds defaults on a device row seeded before 0011 (FK ON, in a transaction)', () => {
+    // 1. Bring the DB to the pre-0011 (post-0010) state the production way:
+    //    foreign_keys = ON for the whole connection, each migration applied
+    //    inside a transaction. 0010 is a table rebuild, so it must be applied
+    //    via the in-transaction helper (same path db/client.ts uses in prod).
+    const sqlite = new Database(dbPath);
+    sqlite.pragma('foreign_keys = ON');
+    for (const tag of MIGRATIONS_BEFORE_0011) {
+      applyMigrationInTransaction(sqlite, tag);
+    }
+
+    const fkState = sqlite.pragma('foreign_keys', { simple: true });
+    expect(fkState).toBe(1);
+
+    // Sanity: the pre-0011 devices table has the Phase 2 shape but none of the
+    // render-cadence columns yet.
+    const preColumns = (
+      sqlite.prepare(`PRAGMA table_info('devices')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(preColumns).toContain('color_model');
+    expect(preColumns).not.toContain('render_mode');
+    expect(preColumns).not.toContain('min_render_interval_seconds');
+
+    // 2. Seed a device row using ONLY pre-0011 columns (no render-cadence fields).
+    sqlite
+      .prepare(
+        `INSERT INTO devices (id, name, device_token_hash, resolution_width, resolution_height, orientation)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(1, 'reTerminal-A', 'hash-a', 800, 480, 'landscape');
+
+    // 3. Apply migration 0011 (the migration under test) inside a transaction
+    //    with FK enforcement on. Two ADD COLUMNs with DEFAULTs on a populated
+    //    table must NOT throw.
+    expect(() =>
+      applyMigrationInTransaction(sqlite, '0011_lowly_cannonball'),
+    ).not.toThrow();
+
+    // 4. The new NOT NULL columns exist and were backfilled to their defaults on
+    //    the existing row; pre-existing fields are retained.
+    const postColumns = (
+      sqlite.prepare(`PRAGMA table_info('devices')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(postColumns).toContain('render_mode');
+    expect(postColumns).toContain('min_render_interval_seconds');
+
+    const row = sqlite
+      .prepare(
+        `SELECT name, color_model, render_mode, min_render_interval_seconds FROM devices WHERE id = 1`,
+      )
+      .get() as {
+      name: string;
+      color_model: string;
+      render_mode: string;
+      min_render_interval_seconds: number;
+    };
+
+    expect(row.render_mode).toBe('lazy');
+    expect(row.min_render_interval_seconds).toBe(300);
+    // Retained: untouched by the ADD COLUMN backfill.
+    expect(row.name).toBe('reTerminal-A');
+    expect(row.color_model).toBe('1bit-mono');
+
+    // 5. 0011 is additive-only: it must NOT touch device_pages/schedules/
+    //    render_cache. Those tables keep their Phase 2 shape.
+    const scheduleCols = (
+      sqlite.prepare(`PRAGMA table_info('schedules')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(scheduleCols).toContain('page_id');
+    expect(scheduleCols).not.toContain('device_id');
+
+    const rcCols = (
+      sqlite.prepare(`PRAGMA table_info('render_cache')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(rcCols).toContain('device_id');
+    expect(rcCols).toContain('dashboard_id');
+
+    const tables = (
+      sqlite
+        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
+        .all() as Array<{ name: string }>
+    ).map((r) => r.name);
+    expect(tables).toContain('device_pages');
+
+    // FK integrity intact with enforcement on.
+    const fkViolations = sqlite.pragma('foreign_key_check') as Array<unknown>;
+    expect(fkViolations).toHaveLength(0);
+
+    sqlite.close();
+  });
+
+  it('applies the full migration set (through 0011) cleanly on a fresh DB with render-cadence defaults', () => {
+    // End-state check: whole migration set from empty succeeds and inserting a
+    // device without the render-cadence columns yields the 'lazy'/300 defaults.
+    expect(() => runMigrations(dbPath)).not.toThrow();
+
+    const sqlite = new Database(dbPath);
+    const deviceCols = (
+      sqlite.prepare(`PRAGMA table_info('devices')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(deviceCols).toContain('render_mode');
+    expect(deviceCols).toContain('min_render_interval_seconds');
+
+    sqlite
+      .prepare(
+        `INSERT INTO devices (name, device_token_hash, resolution_width, resolution_height, orientation)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run('reTerminal', 'hash', 800, 480, 'landscape');
+
+    const row = sqlite
+      .prepare(`SELECT render_mode, min_render_interval_seconds FROM devices`)
+      .get() as { render_mode: string; min_render_interval_seconds: number };
+    sqlite.close();
+
+    expect(row.render_mode).toBe('lazy');
+    expect(row.min_render_interval_seconds).toBe(300);
   });
 });

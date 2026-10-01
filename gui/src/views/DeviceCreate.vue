@@ -19,11 +19,14 @@ import {
   CONVERSION_ALGORITHM_OPTIONS,
   IMAGE_FORMAT_OPTIONS,
   SCREEN_TYPE_OPTIONS,
+  RENDER_MODE_OPTIONS,
+  MIN_RENDER_INTERVAL_FLOOR,
   sensibleComboWarning,
   type ColorModel,
   type ConversionAlgorithm,
   type ImageFormat,
   type ScreenType,
+  type RenderMode,
 } from './deviceProfile';
 
 const router = useRouter();
@@ -40,6 +43,11 @@ const screenTypeOptions: SegmentedOption<ScreenType | ''>[] = SCREEN_TYPE_OPTION
 const colorModelOptions = COLOR_MODEL_OPTIONS;
 const conversionAlgorithmOptions = CONVERSION_ALGORITHM_OPTIONS;
 const imageFormatOptions = IMAGE_FORMAT_OPTIONS;
+// Render_Mode toggle options (label + per-option description).
+const renderModeOptions: SegmentedOption<RenderMode>[] = RENDER_MODE_OPTIONS.map((o) => ({
+  value: o.value,
+  label: o.label,
+}));
 
 // Step control: 'form' -> 'assign' -> 'token'
 const step = ref<'form' | 'assign' | 'token'>('form');
@@ -55,8 +63,17 @@ const colorModel = ref<ColorModel>('1bit-mono');
 const conversionAlgorithm = ref<ConversionAlgorithm>('dither');
 const conversionThreshold = ref(128);
 const imageFormat = ref<ImageFormat>('png');
+// Render cadence (Phase 3). Defaults: lazy / 300s.
+const renderMode = ref<RenderMode>('lazy');
+const minRenderIntervalSeconds = ref(300);
 const error = ref('');
 const submitting = ref(false);
+
+// One-line description for the currently selected Render_Mode (shown beneath
+// the toggle).
+const renderModeDescription = computed(
+  () => RENDER_MODE_OPTIONS.find((o) => o.value === renderMode.value)?.description ?? '',
+);
 
 // Inline advisory warning for a poor (colorModel, algorithm) pairing (Req 1.10).
 const comboWarning = computed(() =>
@@ -114,6 +131,8 @@ async function handleSubmit() {
       conversionAlgorithm: conversionAlgorithm.value,
       conversionThreshold: conversionThreshold.value,
       imageFormat: imageFormat.value,
+      renderMode: renderMode.value,
+      minRenderIntervalSeconds: minRenderIntervalSeconds.value,
       ...(screenType.value ? { screenType: screenType.value } : {}),
     });
 
@@ -428,6 +447,32 @@ async function copyUrl() {
             :options="imageFormatOptions"
             data-testid="device-image-format"
           />
+        </div>
+
+        <div class="form-group form-grid__full">
+          <label id="device-render-mode-label">Render Mode</label>
+          <AppSegmented
+            v-model="renderMode"
+            :options="renderModeOptions"
+            aria-label="Render Mode"
+            data-testid="device-render-mode"
+          />
+          <p class="field-help" data-testid="device-render-mode-description">
+            {{ renderModeDescription }}
+          </p>
+        </div>
+
+        <div class="form-group">
+          <label for="device-min-render-interval">Min Render Interval (seconds)</label>
+          <input
+            id="device-min-render-interval"
+            v-model.number="minRenderIntervalSeconds"
+            type="number"
+            :min="MIN_RENDER_INTERVAL_FLOOR"
+            step="30"
+            data-testid="device-min-render-interval"
+          />
+          <p class="field-help">Minimum seconds between renders (the lazy floor and scheduler floor).</p>
         </div>
 
         <div v-if="comboWarning" class="form-group form-grid__full">

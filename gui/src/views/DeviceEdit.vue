@@ -25,11 +25,14 @@ import {
   CONVERSION_ALGORITHM_OPTIONS,
   IMAGE_FORMAT_OPTIONS,
   SCREEN_TYPE_OPTIONS,
+  RENDER_MODE_OPTIONS,
+  MIN_RENDER_INTERVAL_FLOOR,
   sensibleComboWarning,
   type ColorModel,
   type ConversionAlgorithm,
   type ImageFormat,
   type ScreenType,
+  type RenderMode,
 } from './deviceProfile';
 
 const route = useRoute();
@@ -51,6 +54,11 @@ const screenTypeOptions: SegmentedOption<ScreenType | ''>[] = SCREEN_TYPE_OPTION
 const colorModelOptions = COLOR_MODEL_OPTIONS;
 const conversionAlgorithmOptions = CONVERSION_ALGORITHM_OPTIONS;
 const imageFormatOptions = IMAGE_FORMAT_OPTIONS;
+// Render_Mode toggle options (label + per-option description).
+const renderModeOptions: SegmentedOption<RenderMode>[] = RENDER_MODE_OPTIONS.map((o) => ({
+  value: o.value,
+  label: o.label,
+}));
 
 // Entity-scoped event log for this device
 const eventQuery = ref<EventQuery>({ deviceId });
@@ -66,6 +74,9 @@ const colorModel = ref<ColorModel>('1bit-mono');
 const conversionAlgorithm = ref<ConversionAlgorithm>('dither');
 const conversionThreshold = ref(128);
 const imageFormat = ref<ImageFormat>('png');
+// Render cadence (Phase 3). Defaults: lazy / 300s (overwritten on load).
+const renderMode = ref<RenderMode>('lazy');
+const minRenderIntervalSeconds = ref(300);
 const error = ref('');
 const submitting = ref(false);
 const loading = ref(true);
@@ -104,6 +115,12 @@ const comboWarning = computed(() =>
   sensibleComboWarning(colorModel.value, conversionAlgorithm.value),
 );
 
+// One-line description for the currently selected Render_Mode (shown beneath
+// the toggle).
+const renderModeDescription = computed(
+  () => RENDER_MODE_OPTIONS.find((o) => o.value === renderMode.value)?.description ?? '',
+);
+
 // Applying a Screen_Type_Preset fills the profile fields with sensible defaults
 // (Req 1.5); every field stays individually editable afterward.
 function applyScreenType(value: ScreenType | ''): void {
@@ -127,6 +144,8 @@ onMounted(async () => {
     conversionAlgorithm.value = device.conversionAlgorithm as ConversionAlgorithm;
     conversionThreshold.value = device.conversionThreshold;
     imageFormat.value = device.imageFormat as ImageFormat;
+    renderMode.value = device.renderMode as RenderMode;
+    minRenderIntervalSeconds.value = device.minRenderIntervalSeconds;
 
     // Load compatible dashboards for assignment — orientation-only match (Req 1.6).
     const allDashboards = await listDashboards();
@@ -160,6 +179,8 @@ async function handleSubmit() {
       conversionAlgorithm: conversionAlgorithm.value,
       conversionThreshold: conversionThreshold.value,
       imageFormat: imageFormat.value,
+      renderMode: renderMode.value,
+      minRenderIntervalSeconds: minRenderIntervalSeconds.value,
       ...(screenType.value ? { screenType: screenType.value } : {}),
     });
     await router.push('/');
@@ -426,6 +447,34 @@ function fallbackCopy(text: string) {
                   :options="imageFormatOptions"
                   data-testid="device-image-format"
                 />
+              </div>
+
+              <div class="form-group form-grid__full">
+                <label id="edit-render-mode-label">Render Mode</label>
+                <AppSegmented
+                  v-model="renderMode"
+                  :options="renderModeOptions"
+                  aria-label="Render Mode"
+                  data-testid="device-render-mode"
+                />
+                <p class="field-help" data-testid="device-render-mode-description">
+                  {{ renderModeDescription }}
+                </p>
+              </div>
+
+              <div class="form-group">
+                <label for="edit-min-render-interval">Min Render Interval (seconds)</label>
+                <input
+                  id="edit-min-render-interval"
+                  v-model.number="minRenderIntervalSeconds"
+                  type="number"
+                  :min="MIN_RENDER_INTERVAL_FLOOR"
+                  step="30"
+                  data-testid="device-min-render-interval"
+                />
+                <p class="field-help">
+                  Minimum seconds between renders (the lazy floor and scheduler floor).
+                </p>
               </div>
 
               <div v-if="comboWarning" class="form-group form-grid__full">

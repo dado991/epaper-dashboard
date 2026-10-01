@@ -57,6 +57,8 @@ vi.mock('../api', () => {
       conversionThreshold: 128,
       imageFormat: 'png',
       screenType: null,
+      renderMode: 'lazy',
+      minRenderIntervalSeconds: 300,
     }),
     listDashboards: vi.fn().mockResolvedValue([]),
     // DeviceEdit now loads page 0's default via listDevicePages on mount.

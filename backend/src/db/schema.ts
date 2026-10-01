@@ -67,6 +67,21 @@ export const devices = sqliteTable('devices', {
   // Optional last-applied preset for GUI display; not authoritative over the
   // individual fields. 'epaper' | 'eink' | 'oled' | 'lcd'
   screenType: text('screen_type'),
+  // Render cadence (device-profile-rendering Phase 3).
+  // Render_Mode — the device's render cadence mode: 'lazy' | 'scheduled'.
+  //   'lazy'      → render on-demand when the device fetches /image, bounded by
+  //                 the min-interval floor below (serve cache within the floor,
+  //                 render fresh past it).
+  //   'scheduled' → the periodic dashboard scheduler pre-warms the cache for
+  //                 this device's currently-active dashboards.
+  // Defaults to 'lazy' so an ADD COLUMN migration can backfill existing device
+  // rows (SQLite rejects a NOT NULL column with no default on a populated table).
+  renderMode: text('render_mode').notNull().default('lazy'),
+  // Per-device render floor: the minimum seconds between renders for a lazy
+  // device. Within this window a cache hit is served without re-rendering; past
+  // it, a fresh render occurs. Default 300s (5 min) per design.md Phase 3.
+  // Has a default for the same backfill-safety reason as renderMode.
+  minRenderIntervalSeconds: integer('min_render_interval_seconds').notNull().default(300),
   // NOTE: the former `activeDashboardId` was removed in Phase 2 — the per-device
   // default dashboard now lives on page 0 (`device_pages.defaultDashboardId`).
   createdAt: text('created_at')

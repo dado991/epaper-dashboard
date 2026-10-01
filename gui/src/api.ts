@@ -159,6 +159,8 @@ export type ConversionAlgorithm =
   | 'palette7';
 export type ImageFormat = 'png' | 'bmp' | 'jpeg' | 'raw';
 export type ScreenType = 'epaper' | 'eink' | 'oled' | 'lcd';
+/** Render cadence (Phase 3): 'lazy' renders on fetch past a floor; 'scheduled' is pre-warmed by the scheduler. */
+export type RenderMode = 'lazy' | 'scheduled';
 
 export interface Device {
   id: number;
@@ -171,6 +173,10 @@ export interface Device {
   conversionThreshold: number;
   imageFormat: string;
   screenType?: string | null;
+  /** Render cadence mode (Phase 3). */
+  renderMode: string;
+  /** Per-device minimum seconds between lazy renders (Phase 3). */
+  minRenderIntervalSeconds: number;
   createdAt: string;
 }
 
@@ -197,6 +203,9 @@ export function createDevice(data: {
   conversionThreshold?: number;
   imageFormat?: string;
   screenType?: string;
+  // Render cadence (Phase 3) — optional on create; backend defaults 'lazy'/300s.
+  renderMode?: string;
+  minRenderIntervalSeconds?: number;
   // Optional page-0 default dashboard; when present the backend creates page 0
   // alongside the device in one transaction (orientation-validated).
   defaultDashboardId?: number;
@@ -216,6 +225,9 @@ export function updateDevice(
     conversionThreshold?: number;
     imageFormat?: string;
     screenType?: string;
+    // Render cadence (Phase 3).
+    renderMode?: string;
+    minRenderIntervalSeconds?: number;
   },
 ) {
   return request<Device>('PATCH', `/api/devices/${id}`, data);

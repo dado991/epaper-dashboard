@@ -224,6 +224,130 @@ describe('device management routes', () => {
     });
   });
 
+  describe('render cadence — renderMode + minRenderIntervalSeconds (Phase 3, Req 3.1/3.2.1)', () => {
+    it('defaults to lazy / 300s when the cadence fields are omitted on create', async () => {
+      const resp = await app.inject({
+        method: 'POST',
+        url: '/api/devices',
+        headers: { cookie: sessionCookie },
+        payload: VALID_DEVICE,
+      });
+      expect(resp.statusCode).toBe(201);
+      const body = resp.json();
+      expect(body.renderMode).toBe('lazy');
+      expect(body.minRenderIntervalSeconds).toBe(300);
+    });
+
+    it('accepts + persists an explicit renderMode and minRenderIntervalSeconds on create', async () => {
+      const createResp = await app.inject({
+        method: 'POST',
+        url: '/api/devices',
+        headers: { cookie: sessionCookie },
+        payload: { ...VALID_DEVICE, renderMode: 'scheduled', minRenderIntervalSeconds: 600 },
+      });
+      expect(createResp.statusCode).toBe(201);
+      const created = createResp.json();
+      expect(created.renderMode).toBe('scheduled');
+      expect(created.minRenderIntervalSeconds).toBe(600);
+
+      // GET returns the persisted cadence fields.
+      const getResp = await app.inject({
+        method: 'GET',
+        url: `/api/devices/${created.id}`,
+        headers: { cookie: sessionCookie },
+      });
+      expect(getResp.statusCode).toBe(200);
+      const fetched = getResp.json();
+      expect(fetched.renderMode).toBe('scheduled');
+      expect(fetched.minRenderIntervalSeconds).toBe(600);
+    });
+
+    it('rejects an invalid renderMode on create (400)', async () => {
+      const resp = await app.inject({
+        method: 'POST',
+        url: '/api/devices',
+        headers: { cookie: sessionCookie },
+        payload: { ...VALID_DEVICE, renderMode: 'eager' },
+      });
+      expect(resp.statusCode).toBe(400);
+      expect(resp.json().error).toMatch(/renderMode/);
+    });
+
+    it('rejects an out-of-range minRenderIntervalSeconds on create (400)', async () => {
+      const tooLow = await app.inject({
+        method: 'POST',
+        url: '/api/devices',
+        headers: { cookie: sessionCookie },
+        payload: { ...VALID_DEVICE, minRenderIntervalSeconds: 5 },
+      });
+      expect(tooLow.statusCode).toBe(400);
+      expect(tooLow.json().error).toMatch(/minRenderIntervalSeconds/);
+
+      const tooHigh = await app.inject({
+        method: 'POST',
+        url: '/api/devices',
+        headers: { cookie: sessionCookie },
+        payload: { ...VALID_DEVICE, minRenderIntervalSeconds: 999999 },
+      });
+      expect(tooHigh.statusCode).toBe(400);
+
+      const nonInteger = await app.inject({
+        method: 'POST',
+        url: '/api/devices',
+        headers: { cookie: sessionCookie },
+        payload: { ...VALID_DEVICE, minRenderIntervalSeconds: 42.5 },
+      });
+      expect(nonInteger.statusCode).toBe(400);
+    });
+
+    it('updates renderMode + minRenderIntervalSeconds via PATCH', async () => {
+      const createResp = await app.inject({
+        method: 'POST',
+        url: '/api/devices',
+        headers: { cookie: sessionCookie },
+        payload: VALID_DEVICE,
+      });
+      const { id } = createResp.json();
+
+      const patchResp = await app.inject({
+        method: 'PATCH',
+        url: `/api/devices/${id}`,
+        headers: { cookie: sessionCookie },
+        payload: { renderMode: 'scheduled', minRenderIntervalSeconds: 1200 },
+      });
+      expect(patchResp.statusCode).toBe(200);
+      const body = patchResp.json();
+      expect(body.renderMode).toBe('scheduled');
+      expect(body.minRenderIntervalSeconds).toBe(1200);
+    });
+
+    it('rejects an invalid renderMode / out-of-range interval via PATCH (400)', async () => {
+      const createResp = await app.inject({
+        method: 'POST',
+        url: '/api/devices',
+        headers: { cookie: sessionCookie },
+        payload: VALID_DEVICE,
+      });
+      const { id } = createResp.json();
+
+      const badMode = await app.inject({
+        method: 'PATCH',
+        url: `/api/devices/${id}`,
+        headers: { cookie: sessionCookie },
+        payload: { renderMode: 'turbo' },
+      });
+      expect(badMode.statusCode).toBe(400);
+
+      const badInterval = await app.inject({
+        method: 'PATCH',
+        url: `/api/devices/${id}`,
+        headers: { cookie: sessionCookie },
+        payload: { minRenderIntervalSeconds: 1 },
+      });
+      expect(badInterval.statusCode).toBe(400);
+    });
+  });
+
   describe('GET /api/devices (list)', () => {
     it('returns an empty list when no devices exist', async () => {
       const resp = await app.inject({

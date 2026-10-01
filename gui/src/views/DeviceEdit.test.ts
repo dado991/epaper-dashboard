@@ -98,6 +98,8 @@ function makeDevice(overrides: Partial<Device> = {}): Device {
     conversionThreshold: 128,
     imageFormat: 'png',
     screenType: null,
+    renderMode: 'lazy',
+    minRenderIntervalSeconds: 300,
     createdAt: new Date().toISOString(),
     ...overrides,
   };
@@ -268,6 +270,44 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
     expect(pageOrder).toBe(0);
     expect(typeof dashboardId).toBe('number');
     expect(dashboardId).toBe(5);
+  });
+
+  it('loads renderMode + minRenderIntervalSeconds and round-trips them on save (Phase 3, Req 3.1/3.2.1)', async () => {
+    getDeviceMock.mockResolvedValue(
+      makeDevice({ renderMode: 'scheduled', minRenderIntervalSeconds: 600 }),
+    );
+    const wrapper = mount(DeviceEdit);
+    await settle();
+
+    // Save without touching the controls — the loaded cadence values must be
+    // preserved in the patch.
+    await wrapper.get('form').trigger('submit.prevent');
+    await flushPromises();
+
+    expect(updateDeviceMock).toHaveBeenCalledTimes(1);
+    const patch = updateDeviceMock.mock.calls[0]![1];
+    expect(patch.renderMode).toBe('scheduled');
+    expect(typeof patch.minRenderIntervalSeconds).toBe('number');
+    expect(patch.minRenderIntervalSeconds).toBe(600);
+  });
+
+  it('edits the render-mode toggle + min-interval and sends the new values (Phase 3)', async () => {
+    getDeviceMock.mockResolvedValue(makeDevice({ renderMode: 'lazy', minRenderIntervalSeconds: 300 }));
+    const wrapper = mount(DeviceEdit);
+    await settle();
+
+    // The Render_Mode controls live inside the collapsible Hardware section.
+    await expandHardware(wrapper);
+    await selectSegmented(wrapper, 'device-render-mode', /scheduled/i);
+    await get(wrapper, 'device-min-render-interval').setValue(900);
+
+    await wrapper.get('form').trigger('submit.prevent');
+    await flushPromises();
+
+    const patch = updateDeviceMock.mock.calls[0]![1];
+    expect(patch.renderMode).toBe('scheduled');
+    expect(patch.minRenderIntervalSeconds).toBe(900);
+    expect(get(wrapper, 'device-render-mode-description').text().length).toBeGreaterThan(0);
   });
 
   // Property 4 (Control value contract round-trips) at the view level. The

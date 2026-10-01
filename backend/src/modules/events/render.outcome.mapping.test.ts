@@ -184,6 +184,9 @@ describe('dashboard render outcome event capture (Property 15)', () => {
         const successes = await dashboardEvents(db, 'dashboard-render-success', dashboardId);
         expect(successes).toHaveLength(1);
         expect(successes[0]!.dashboardId).toBe(dashboardId);
+        // Render is device-scoped: the event carries the deviceId ref too
+        // (Req 3.5.1 — device context must be queryable, not just in text).
+        expect(successes[0]!.deviceId).toBe(deviceId);
         expect(successes[0]!.description.length).toBeGreaterThan(0);
 
         // No error event was recorded for this dashboard.
@@ -240,6 +243,8 @@ describe('dashboard render outcome event capture (Property 15)', () => {
           const errors = await dashboardEvents(db, 'dashboard-render-error', dashboardId);
           expect(errors).toHaveLength(1);
           expect(errors[0]!.dashboardId).toBe(dashboardId);
+          // The error event also carries the deviceId ref (Req 3.5.1).
+          expect(errors[0]!.deviceId).toBe(deviceId);
 
           // Non-empty failure-reason summary beyond the fixed prefix (Req 12.3/12.4).
           const prefix = 'Dashboard render failed: ';

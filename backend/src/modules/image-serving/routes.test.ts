@@ -16,6 +16,8 @@
 
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fc from 'fast-check';
+import { eq } from 'drizzle-orm';
 import { buildApp } from '../../app.js';
 import { createTestDb } from '../../db/testHelpers.js';
 import type { DbClient } from '../../db/client.js';
@@ -547,6 +549,288 @@ describe('image-serving endpoint (GET /image)', () => {
       expect(resp.statusCode).toBe(503);
       expect(resp.json()).toEqual({ error: 'Image not yet available' });
     });
+  });
+
+  describe('render cadence by renderMode (Req 3.2.2, 3.2.3, 3.2.4)', () => {
+    /**
+     * Sets a device's render cadence directly on the row. `createDevice` does
+     * not yet accept these fields (the GUI wiring is task 20), so tests drive
+     * them via a direct update — the reliable path per the task notes.
+     */
+    async function setRenderCadence(
+      deviceId: number,
+      renderMode: 'lazy' | 'scheduled',
+      minRenderIntervalSeconds: number,
+    ): Promise<void> {
+      await db
+        .update(schema.devices)
+        .set({ renderMode, minRenderIntervalSeconds })
+        .where(eq(schema.devices.id, deviceId));
+    }
+
+    /**
+     * Seeds a render_cache row for (dashboardId, deviceId) with a `generatedAt`
+     * aged `ageSeconds` into the past, so the floor comparison is deterministic.
+     */
+    async function seedAgedCache(
+      dashboardId: number,
+      deviceId: number,
+      imageData: Buffer,
+      dataHash: string,
+      ageSeconds: number,
+    ): Promise<void> {
+      await db.insert(schema.renderCache).values({
+        dashboardId,
+        deviceId,
+        imageData,
+        dataHash,
+        generatedAt: new Date(Date.now() - ageSeconds * 1000).toISOString(),
+      });
+    }
+
+    /**
+     * Creates a dashboard + device assigned to page 0, with no cache row seeded.
+     * The caller controls cadence and cache state.
+     */
+    async function seedCadenceDevice(
+      renderMode: 'lazy' | 'scheduled',
+      minRenderIntervalSeconds: number,
+    ): Promise<{ deviceToken: string; deviceId: number; dashboardId: number }> {
+      const dashboardId = await seedDashboard();
+      const device = await createDevice(db, {
+        name: 'Cadence Device',
+        resolutionWidth: 800,
+        resolutionHeight: 480,
+        orientation: 'landscape',
+        colorModel: '1bit-mono',
+        conversionAlgorithm: 'dither',
+        imageFormat: 'png',
+      });
+      await seedDevicePage(device.id, 0, dashboardId);
+      await setRenderCadence(device.id, renderMode, minRenderIntervalSeconds);
+      return { deviceToken: device.deviceToken, deviceId: device.id, dashboardId };
+    }
+
+    it('lazy, no cache → renders synchronously then serves (Req 3.2.4)', async () => {
+      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('lazy', 300);
+
+      const resp = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}`,
+      });
+
+      expect(mockFetcher).toHaveBeenCalledTimes(1);
+      expect(mockFetcher).toHaveBeenCalledWith(
+        `http://localhost:8082/internal/render/${dashboardId}?device=${deviceId}`,
+        800,
+        480,
+      );
+      expect(resp.statusCode).toBe(200);
+      expect(resp.headers['content-type']).toBe('image/png');
+    });
+
+    it('lazy, cache older than floor → renders fresh and serves the new render (Req 3.2.2)', async () => {
+      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('lazy', 300);
+      // Cache generated 10 minutes ago → past the 300s floor.
+      const staleImage = await createTestPng();
+      await seedAgedCache(dashboardId, deviceId, staleImage, 'stale-hash', 600);
+
+      const resp = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}`,
+      });
+
+      // A fresh render happened for this (dashboard, device).
+      expect(mockFetcher).toHaveBeenCalledTimes(1);
+      expect(resp.statusCode).toBe(200);
+      // Served the NEW render, not the stale cache row's ETag.
+      expect(resp.headers['etag']).not.toBe('"stale-hash"');
+    });
+
+    it('lazy, cache within floor → serves cache without rendering (Req 3.2.3)', async () => {
+      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('lazy', 300);
+      // Cache generated 10 seconds ago → inside the 300s floor.
+      const freshImage = await createTestPng();
+      await seedAgedCache(dashboardId, deviceId, freshImage, 'within-floor-hash', 10);
+
+      const resp = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}`,
+      });
+
+      // No render — the floor suppresses the refresh.
+      expect(mockFetcher).not.toHaveBeenCalled();
+      expect(resp.statusCode).toBe(200);
+      expect(resp.headers['etag']).toBe('"within-floor-hash"');
+      expect(Buffer.from(resp.rawPayload).equals(freshImage)).toBe(true);
+    });
+
+    it('scheduled, cache older than floor → serves cache without rendering', async () => {
+      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('scheduled', 300);
+      // Cache well past the floor — a lazy device would re-render, but a
+      // scheduled device must serve the cache (the scheduler owns freshness).
+      const image = await createTestPng();
+      await seedAgedCache(dashboardId, deviceId, image, 'scheduled-stale-hash', 1200);
+
+      const resp = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}`,
+      });
+
+      expect(mockFetcher).not.toHaveBeenCalled();
+      expect(resp.statusCode).toBe(200);
+      expect(resp.headers['etag']).toBe('"scheduled-stale-hash"');
+    });
+
+    it('scheduled, no cache → renders once then serves (serve-on-miss)', async () => {
+      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('scheduled', 300);
+
+      const resp = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}`,
+      });
+
+      expect(mockFetcher).toHaveBeenCalledTimes(1);
+      expect(mockFetcher).toHaveBeenCalledWith(
+        `http://localhost:8082/internal/render/${dashboardId}?device=${deviceId}`,
+        800,
+        480,
+      );
+      expect(resp.statusCode).toBe(200);
+    });
+
+    it('lazy, past floor, render fails → serves the stale cache (not 503)', async () => {
+      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('lazy', 300);
+      const staleImage = await createTestPng();
+      await seedAgedCache(dashboardId, deviceId, staleImage, 'stale-fallback-hash', 600);
+
+      // The refresh render fails.
+      (mockFetcher as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+        new Error('Render container unreachable'),
+      );
+
+      const resp = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}`,
+      });
+
+      // A render was attempted, but the stale cache is served rather than 503.
+      expect(mockFetcher).toHaveBeenCalledTimes(1);
+      expect(resp.statusCode).toBe(200);
+      expect(resp.headers['etag']).toBe('"stale-fallback-hash"');
+      expect(Buffer.from(resp.rawPayload).equals(staleImage)).toBe(true);
+    });
+  });
+
+  // ─── Property: floor semantics for a lazy device ───────────────────────────
+  //
+  // **Validates: Requirements 3.2.2, 3.2.3, 3.2.4**
+  //
+  // For a lazy device with a cache row aged `ageSeconds` and a floor of
+  // `minRenderIntervalSeconds`:
+  //   • ageSeconds <  floor  ⇒ served from cache, NO render (fetcher not called)
+  //   • ageSeconds >= floor  ⇒ re-rendered (fetcher called once)
+  // The boundary uses the same `>=` comparison as the implementation, so an age
+  // exactly at the floor is treated as "render".
+  describe('lazy floor semantics — property (Req 3.2.2, 3.2.3, 3.2.4)', () => {
+    let propDb: DbClient;
+    let propCleanup: () => void;
+
+    beforeEach(() => {
+      const testDb = createTestDb();
+      propDb = testDb.db;
+      propCleanup = testDb.cleanup;
+    });
+
+    afterEach(() => {
+      propCleanup();
+    });
+
+    it('within the floor serves cache (no render); at/past the floor re-renders', async () => {
+      await fc.assert(
+        fc.asyncProperty(
+          fc.integer({ min: 60, max: 3600 }), // minRenderIntervalSeconds (floor)
+          fc.integer({ min: 0, max: 7200 }), // cache age in seconds
+          async (floorSeconds, ageSeconds) => {
+            // Fresh mock fetcher per run so call counts are isolated.
+            const propFetcher = vi.fn(async (_url: string, width: number, height: number) =>
+              createTestPng(width, height),
+            );
+            const propRenderer = new DashboardRenderer({
+              db: propDb,
+              internalRenderBaseUrl: 'http://localhost:8082',
+              fetcher: propFetcher,
+            });
+            const propApp = buildApp({
+              listener: 'image',
+              db: propDb,
+              renderer: propRenderer,
+              renderTimeoutMs: 5000,
+            });
+
+            try {
+              // Seed a lazy device + page 0 + an aged cache row.
+              const [dashboard] = await propDb
+                .insert(schema.dashboards)
+                .values({ name: 'Prop Dash', layoutTemplate: 'single', orientation: 'landscape' })
+                .returning();
+              const dashboardId = dashboard!.id;
+
+              const device = await createDevice(propDb, {
+                name: 'Prop Cadence Device',
+                resolutionWidth: 800,
+                resolutionHeight: 480,
+                orientation: 'landscape',
+                colorModel: '1bit-mono',
+                conversionAlgorithm: 'dither',
+                imageFormat: 'png',
+              });
+              await propDb
+                .insert(schema.devicePages)
+                .values({ deviceId: device.id, pageOrder: 0, defaultDashboardId: dashboardId });
+              await propDb
+                .update(schema.devices)
+                .set({ renderMode: 'lazy', minRenderIntervalSeconds: floorSeconds })
+                .where(eq(schema.devices.id, device.id));
+
+              const seededImage = await createTestPng();
+              await propDb.insert(schema.renderCache).values({
+                dashboardId,
+                deviceId: device.id,
+                imageData: seededImage,
+                dataHash: 'prop-seeded-hash',
+                generatedAt: new Date(Date.now() - ageSeconds * 1000).toISOString(),
+              });
+
+              const resp = await propApp.inject({
+                method: 'GET',
+                url: `/image?device_token=${device.deviceToken}`,
+              });
+
+              expect(resp.statusCode).toBe(200);
+
+              // Same `>=` comparison as the implementation's floor check.
+              if (ageSeconds >= floorSeconds) {
+                // Past (or at) the floor → a fresh render occurred.
+                expect(propFetcher).toHaveBeenCalledTimes(1);
+              } else {
+                // Within the floor → served from cache, no render.
+                expect(propFetcher).not.toHaveBeenCalled();
+                expect(resp.headers['etag']).toBe('"prop-seeded-hash"');
+              }
+            } finally {
+              await propApp.close();
+              // Isolate DB state between runs (same temp DB is reused).
+              await propDb.delete(schema.renderCache);
+              await propDb.delete(schema.devicePages);
+              await propDb.delete(schema.devices);
+              await propDb.delete(schema.dashboards);
+            }
+          },
+        ),
+        { numRuns: 50 },
+      );
+    }, 60_000);
   });
 
   describe('page selection via ?page= (Req 2.3.2, 2.3.3)', () => {
