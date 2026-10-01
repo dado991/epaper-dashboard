@@ -2,9 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import fc from 'fast-check';
 import SettingsView from './SettingsView.vue';
-import { getSettings, updateSettings, getMe, ApiError } from '../api';
+import { getSettings, updateSettings, getMe, downloadBackup, startRestore, ApiError } from '../api';
 import type { SettingsView as SettingsViewData } from '../api';
 import { useTheme } from '../composables/useTheme';
+import { useConfirmDialog } from '../composables/useConfirmDialog';
 
 /**
  * Example tests for the Settings page theme control (Task 3.8/3.9).
@@ -30,6 +31,8 @@ vi.mock('../api', async (importOriginal) => {
     updateSettings: vi.fn(),
     updateCredentials: vi.fn(),
     getMe: vi.fn(),
+    downloadBackup: vi.fn(),
+    startRestore: vi.fn(),
   };
 });
 
@@ -39,9 +42,24 @@ vi.mock('../composables/useTheme', () => ({
   useTheme: vi.fn(() => ({ applyTheme: applyThemeMock })),
 }));
 
+// Mock useConfirmDialog so the overwrite confirmation can be driven from tests.
+const confirmMock = vi.fn();
+vi.mock('../composables/useConfirmDialog', () => ({
+  useConfirmDialog: vi.fn(() => ({ confirm: confirmMock })),
+}));
+
+// Mock vue-router's useRouter so navigation to the Restore_Progress_Page is
+// observable without a real router.
+const pushMock = vi.fn();
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: pushMock }),
+}));
+
 const getSettingsMock = vi.mocked(getSettings);
 const updateSettingsMock = vi.mocked(updateSettings);
 const getMeMock = vi.mocked(getMe);
+const downloadBackupMock = vi.mocked(downloadBackup);
+const startRestoreMock = vi.mocked(startRestore);
 
 function makeSettings(overrides: Partial<SettingsViewData> = {}): SettingsViewData {
   return {
@@ -437,4 +455,134 @@ describe('SettingsView contract-valid payload (Batch 4a, Property 4)', () => {
     // Mounts the full view once per enum combination (16); allow headroom over
     // the 5s default when the suite runs with parallel workers.
   }, 30000);
+});
+
+/**
+ * Backup & Restore section tests for SettingsView (Task 10.3).
+ *
+ * The settings page presents the backup download and restore controls at the
+ * bottom of the page (Req 14.3). Downloading triggers the API client
+ * (`downloadBackup`). A restore requires an explicit overwrite confirmation
+ * before it starts (Req 14.5); once confirmed it starts a Restore_Job via
+ * `startRestore(file, lenient)` and routes the operator to the
+ * Restore_Progress_Page (Req 14.6).
+ *
+ * `../api` (downloadBackup, startRestore), `useConfirmDialog` (confirm), and
+ * vue-router's `useRouter` (push) are mocked so the restore flow is observable
+ * without a real backend, dialog, or router. The browser download plumbing
+ * (object URLs + anchor click) is stubbed so the test only needs to assert the
+ * API client was invoked.
+ *
+ * Validates: Requirements 14.1, 14.3, 14.5, 14.6.
+ */
+describe('SettingsView Backup & Restore section (Task 10.3)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getSettingsMock.mockResolvedValue(makeSettings());
+    getMeMock.mockResolvedValue({ username: 'admin' });
+    updateSettingsMock.mockImplementation(async (patch) => makeSettings(patch));
+    vi.mocked(useTheme).mockReturnValue({
+      applyTheme: applyThemeMock,
+    } as unknown as ReturnType<typeof useTheme>);
+    vi.mocked(useConfirmDialog).mockReturnValue({
+      confirm: confirmMock,
+    } as unknown as ReturnType<typeof useConfirmDialog>);
+    downloadBackupMock.mockResolvedValue({
+      blob: new Blob(['backup-bytes'], { type: 'application/zip' }),
+      filename: 'backup-2026-01-02T03-04-05Z.zip',
+    });
+    startRestoreMock.mockResolvedValue({ jobId: 'abc' });
+
+    // Stub the browser download plumbing used by handleDownloadBackup.
+    URL.createObjectURL = vi.fn(() => 'blob:fake-url');
+    URL.revokeObjectURL = vi.fn();
+  });
+
+  /** Set a File on the restore file input and fire a change event. */
+  async function setRestoreFile(wrapper: VueWrapper, file: File): Promise<void> {
+    const input = get(wrapper, 'settings-restore-file');
+    Object.defineProperty(input.element, 'files', { value: [file], configurable: true });
+    await input.trigger('change');
+  }
+
+  it('renders the Backup & Restore section at the bottom of the page (Req 14.1, 14.3)', async () => {
+    const wrapper = mount(SettingsView);
+    await settle();
+
+    // The download/restore controls are present...
+    expect(get(wrapper, 'settings-download-backup').exists()).toBe(true);
+    expect(get(wrapper, 'settings-restore-submit').exists()).toBe(true);
+
+    // ...and the Backup & Restore section is the LAST section on the page,
+    // appearing after the Credentials section in document order.
+    const sections = wrapper.findAll('section.section');
+    expect(sections.length).toBeGreaterThanOrEqual(2);
+    const lastSection = sections[sections.length - 1]!;
+    expect(lastSection.text()).toContain('Backup');
+    expect(lastSection.find('[data-testid="settings-download-backup"]').exists()).toBe(true);
+  });
+
+  it('download triggers the backup API client (Req 14.3)', async () => {
+    const wrapper = mount(SettingsView);
+    await settle();
+
+    await get(wrapper, 'settings-download-backup').trigger('click');
+    await flushPromises();
+
+    expect(downloadBackupMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start a restore when the overwrite confirmation is declined (Req 14.5)', async () => {
+    confirmMock.mockResolvedValue(false);
+    const wrapper = mount(SettingsView);
+    await settle();
+
+    const file = new File(['pk-zip-bytes'], 'backup.zip', { type: 'application/zip' });
+    await setRestoreFile(wrapper, file);
+
+    // The restore form is the last form on the page; submitting it invokes the
+    // handler, which must gate on the overwrite confirmation.
+    await wrapper.findAll('form')[wrapper.findAll('form').length - 1]!.trigger('submit.prevent');
+    await flushPromises();
+
+    expect(confirmMock).toHaveBeenCalled();
+    expect(startRestoreMock).not.toHaveBeenCalled();
+    expect(pushMock).not.toHaveBeenCalled();
+  });
+
+  it('starts a restore and routes to the progress page once confirmed (Req 14.5, 14.6)', async () => {
+    confirmMock.mockResolvedValue(true);
+    const wrapper = mount(SettingsView);
+    await settle();
+
+    const file = new File(['pk-zip-bytes'], 'backup.zip', { type: 'application/zip' });
+    await setRestoreFile(wrapper, file);
+
+    await wrapper.findAll('form')[wrapper.findAll('form').length - 1]!.trigger('submit.prevent');
+    await flushPromises();
+
+    expect(confirmMock).toHaveBeenCalled();
+    // The checkbox ("Require all widget images") defaults to checked = strict,
+    // so lenientAssets is false by default.
+    expect(startRestoreMock).toHaveBeenCalledWith(file, false);
+    expect(pushMock).toHaveBeenCalledWith('/restore/abc');
+  });
+
+  it('does a best-effort (lenient) restore when the require-all-images box is unchecked (Req 14.6)', async () => {
+    confirmMock.mockResolvedValue(true);
+    const wrapper = mount(SettingsView);
+    await settle();
+
+    const file = new File(['pk-zip-bytes'], 'backup.zip', { type: 'application/zip' });
+    await setRestoreFile(wrapper, file);
+    // Unchecking "Require all widget images" opts into a best-effort restore,
+    // which maps to lenientAssets = true.
+    await get(wrapper, 'settings-restore-lenient').setValue(false);
+
+    await wrapper.findAll('form')[wrapper.findAll('form').length - 1]!.trigger('submit.prevent');
+    await flushPromises();
+
+    expect(startRestoreMock).toHaveBeenCalledWith(file, true);
+    expect(pushMock).toHaveBeenCalledWith('/restore/abc');
+  });
 });

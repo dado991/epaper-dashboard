@@ -551,6 +551,121 @@ describe('image-serving endpoint (GET /image)', () => {
     });
   });
 
+  describe('Restore_Gate quiesce (Req 9.3)', () => {
+    /**
+     * **Validates: Requirements 9.3**
+     *
+     * Part of the gate property: *While the Restore_Gate is active, no fresh
+     * device image is produced.* The image endpoint must never trigger a fresh
+     * render while a restore is applying live data (Req 9.3):
+     *   - a cache HIT is served as-is (even past the device's render floor),
+     *     and the renderer's `renderNow` is NOT called
+     *   - a cache MISS 503s rather than rendering — again `renderNow` is never
+     *     called
+     *
+     * Builds a dedicated image app wired with an active gate; `mockFetcher`
+     * (the renderer's screenshot fetcher) standing in as the render spy — if it
+     * is never called, no fresh render occurred.
+     */
+
+    /** Builds an image app wired with the given gate; shares the test db. */
+    function buildGatedImageApp(restoreGate: { isActive: boolean }): FastifyInstance {
+      return buildApp({
+        listener: 'image',
+        db,
+        renderer,
+        renderTimeoutMs: 5000,
+        restoreGate,
+      });
+    }
+
+    it('serves a cached image without rendering while active (even past the floor)', async () => {
+      // A device whose cache is well past its render floor — a lazy device
+      // would normally re-render, but the active gate must suppress that.
+      const dashboardId = await seedDashboard('Gated Dashboard');
+      const device = await createDevice(db, {
+        name: 'Gated Cached Device',
+        resolutionWidth: 800,
+        resolutionHeight: 480,
+        orientation: 'landscape',
+        colorModel: '1bit-mono',
+        conversionAlgorithm: 'dither',
+        imageFormat: 'png',
+      });
+      await seedDevicePage(device.id, 0, dashboardId);
+      await db
+        .update(schema.devices)
+        .set({ renderMode: 'lazy', minRenderIntervalSeconds: 300 })
+        .where(eq(schema.devices.id, device.id));
+
+      // Cache aged 20 minutes → well past the 300s floor.
+      const cachedImage = await createTestPng();
+      await db.insert(schema.renderCache).values({
+        dashboardId,
+        deviceId: device.id,
+        imageData: cachedImage,
+        dataHash: 'gated-cache-hash',
+        generatedAt: new Date(Date.now() - 1200 * 1000).toISOString(),
+      });
+
+      const gatedApp = buildGatedImageApp({ isActive: true });
+      try {
+        const resp = await gatedApp.inject({
+          method: 'GET',
+          url: `/image?device_token=${device.deviceToken}`,
+        });
+
+        // Served the cached image as-is.
+        expect(resp.statusCode).toBe(200);
+        expect(resp.headers['etag']).toBe('"gated-cache-hash"');
+        expect(Buffer.from(resp.rawPayload).equals(cachedImage)).toBe(true);
+        // No fresh render was produced during the restore (Req 9.3).
+        expect(mockFetcher).not.toHaveBeenCalled();
+      } finally {
+        await gatedApp.close();
+      }
+    });
+
+    it('503s on a cache miss without rendering while active', async () => {
+      // A device with NO cache row — normally this triggers a render, but the
+      // active gate must 503 instead of producing a fresh image.
+      const { deviceToken } = await seedDeviceWithDashboard({ skipCache: true });
+
+      const gatedApp = buildGatedImageApp({ isActive: true });
+      try {
+        const resp = await gatedApp.inject({
+          method: 'GET',
+          url: `/image?device_token=${deviceToken}`,
+        });
+
+        expect(resp.statusCode).toBe(503);
+        expect(resp.json()).toEqual({ error: 'Image not yet available' });
+        // No render was triggered on the cache miss during the restore (Req 9.3).
+        expect(mockFetcher).not.toHaveBeenCalled();
+      } finally {
+        await gatedApp.close();
+      }
+    });
+
+    it('renders on a cache miss when the gate is inactive (gate off = normal behavior)', async () => {
+      const { deviceToken } = await seedDeviceWithDashboard({ skipCache: true });
+
+      const gatedApp = buildGatedImageApp({ isActive: false });
+      try {
+        const resp = await gatedApp.inject({
+          method: 'GET',
+          url: `/image?device_token=${deviceToken}`,
+        });
+
+        // With the gate inactive, the cache miss triggers a normal render.
+        expect(resp.statusCode).toBe(200);
+        expect(mockFetcher).toHaveBeenCalledTimes(1);
+      } finally {
+        await gatedApp.close();
+      }
+    });
+  });
+
   describe('render cadence by renderMode (Req 3.2.2, 3.2.3, 3.2.4)', () => {
     /**
      * Sets a device's render cadence directly on the row. `createDevice` does

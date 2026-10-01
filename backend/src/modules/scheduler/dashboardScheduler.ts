@@ -36,6 +36,7 @@ import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { eq } from 'drizzle-orm';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
+import type { RestoreGateLike } from '../backup/routes.js';
 import { resolveDashboardForPage } from './scheduleResolution.js';
 
 // ---------------------------------------------------------------------------
@@ -88,6 +89,13 @@ export interface DashboardSchedulerOptions {
   /** Tick interval in ms. Defaults to 60 000 (reuses SCHEDULER_INTERVAL_MS). */
   intervalMs?: number;
   logger?: Logger;
+  /**
+   * Optional Restore_Gate. When present and active, `tick()` early-returns `0`
+   * so no scheduled render runs during a restore (Req 9.1). Absent in existing
+   * tests — the scheduler behaves unchanged when it is not provided (backward
+   * compatible).
+   */
+  restoreGate?: RestoreGateLike;
 }
 
 export class DashboardScheduler {
@@ -95,6 +103,7 @@ export class DashboardScheduler {
   private readonly renderer: DashboardRenderer;
   private readonly intervalMs: number;
   private readonly logger?: Logger;
+  private readonly restoreGate?: RestoreGateLike;
 
   private timer: ReturnType<typeof setInterval> | null = null;
 
@@ -106,6 +115,7 @@ export class DashboardScheduler {
     this.renderer = options.renderer;
     this.intervalMs = options.intervalMs ?? 60_000;
     this.logger = options.logger;
+    this.restoreGate = options.restoreGate;
   }
 
   /** Starts the periodic scheduler. Fires an immediate first tick. */
@@ -155,8 +165,17 @@ export class DashboardScheduler {
    * `renderNow` invoked (regardless of whether the render itself succeeded).
    *
    * If a tick is already running, returns 0 immediately (overlap guard).
+   *
+   * While a restore is in progress the injected Restore_Gate is active and the
+   * tick is a no-op — it returns 0 before touching the database so no scheduled
+   * render runs during a restore (Req 9.1). When no gate is injected this guard
+   * is skipped and behavior is unchanged (backward compatible).
    */
   async tick(): Promise<number> {
+    if (this.restoreGate?.isActive) {
+      return 0;
+    }
+
     if (this.ticking) {
       return 0;
     }

@@ -7,6 +7,12 @@ import fastifyMultipart from '@fastify/multipart';
 import fastifySession from '@fastify/session';
 import fastifyStatic from '@fastify/static';
 import type { DbClient } from './db/client.js';
+import {
+  registerBackupRoutes,
+  registerRestoreRoutes,
+  type RestoreGateLike,
+} from './modules/backup/routes.js';
+import type { RestoreDeps } from './modules/backup/restoreJob.js';
 import { registerDashboardRoutes } from './modules/dashboards/routes.js';
 import { registerDeviceRoutes } from './modules/devices/routes.js';
 import { registerEventRoutes } from './modules/events/routes.js';
@@ -43,6 +49,14 @@ export interface BuildAppOptions {
   db?: DbClient;
   /** Secret for signing the admin session cookie. Required for the admin listener. */
   sessionSecret?: string;
+  /**
+   * Optional session store for the admin listener's `@fastify/session`. When
+   * provided it is used instead of the plugin's default in-memory store, which
+   * lets the wiring layer (`index.ts`) hold a handle to the backing storage and
+   * clear every session after a successful restore (Req 11.1). When omitted the
+   * plugin falls back to its own default MemoryStore (used by unit tests).
+   */
+  sessionStore?: fastifySession.SessionStore;
   /**
    * Root directory for GUI static assets (gui/dist). Used by the admin listener
    * to serve the Vue SPA. Defaults to `../../gui/dist` relative to this file.
@@ -97,6 +111,22 @@ export interface BuildAppOptions {
    * Useful for local development/debugging. NEVER enable in production.
    */
   disableAuth?: boolean;
+  /**
+   * Optional process-wide Restore_Gate. When present and active, the backup
+   * download route (and, later, the admin write/restore routes) are rejected
+   * with 503. Wired fully in later tasks; absent here keeps the gate inactive.
+   */
+  restoreGate?: RestoreGateLike;
+  /**
+   * Optional factory returning the full {@link RestoreDeps} for a restore. When
+   * provided, the admin listener registers the restore endpoints
+   * (`POST /api/restore`, `GET /api/restore/:jobId`) ahead of the auth hook with
+   * a "setup-incomplete OR authenticated" guard. The full deps (raw sqlite
+   * handle, dirs, version markers, session/scheduler hooks) are only assembled
+   * during end-to-end wiring (`index.ts`, Task 11); when absent the restore
+   * routes are simply not registered (e.g. in current unit tests).
+   */
+  getRestoreDeps?: () => RestoreDeps;
 }
 
 /**
@@ -157,6 +187,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     });
     void app.register(fastifySession, {
       secret: options.sessionSecret,
+      ...(options.sessionStore ? { store: options.sessionStore } : {}),
       cookie: {
         // The admin port is documented as sitting behind the user's existing
         // reverse proxy, which may or may not terminate TLS; default to
@@ -171,6 +202,54 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
     registerSettingsRoutes(app, options.db);
 
+    // Restore endpoints (`POST /api/restore`, `GET /api/restore/:jobId`) are
+    // registered BEFORE the admin auth hook — like the settings/setup routes —
+    // because they must work during first-run setup, before a session exists.
+    // They enforce their own "setup-incomplete OR authenticated" guard (Req
+    // 14.7). Only registered when the full restore deps are available (wired in
+    // index.ts, Task 11); absent in unit tests that don't exercise restore.
+    if (options.getRestoreDeps) {
+      registerRestoreRoutes(app, options.db, {
+        restoreGate: options.restoreGate,
+        getRestoreDeps: options.getRestoreDeps,
+        disableAuth: options.disableAuth,
+      });
+    }
+
+    // Restore_Gate write guard (Req 9.2, 15.1). While a restore is applying
+    // live data, the admin listener must reject administrative WRITES
+    // (POST/PUT/PATCH/DELETE) with 503 so no concurrent change races the
+    // restore. Read requests (GET/HEAD/OPTIONS) pass through — notably the
+    // restore-status GET (`GET /api/restore/:jobId`), which must stay reachable
+    // for the progress page to poll.
+    //
+    // Registered before the auth hook so a quiescing installation sheds writes
+    // uniformly. `POST /api/restore` itself is deliberately NOT blocked here:
+    // the restore must be startable, and rejecting a *second* concurrent
+    // restore with 503 (Req 15.1) is handled by the backup routes themselves.
+    const restoreGate = options.restoreGate;
+    if (restoreGate) {
+      const MUTATING_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+      app.addHook('onRequest', (request, reply, done) => {
+        if (!restoreGate.isActive) {
+          done();
+          return;
+        }
+        if (!MUTATING_METHODS.has(request.method)) {
+          done();
+          return;
+        }
+        // Let the restore-start route through; the backup routes enforce the
+        // second-restore 503 (Req 15.1) themselves.
+        const path = request.url.split('?')[0] ?? request.url;
+        if (path === '/api/restore') {
+          done();
+          return;
+        }
+        reply.status(503).send({ error: 'A restore is in progress' });
+      });
+    }
+
     app.addHook('onRequest', createAuthHook({ disableAuth: options.disableAuth }));
 
     registerDeviceRoutes(app, options.db);
@@ -183,6 +262,10 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     });
     registerEventRoutes(app, options.db);
     registerGeocodingRoutes(app);
+    registerBackupRoutes(app, options.db, {
+      widgetImageDir: path.resolve(process.env.WIDGET_IMAGE_DIR || './data/widget-images'),
+      restoreGate: options.restoreGate,
+    });
 
     // Expose the configured image base URL so the frontend can show a
     // ready-to-use device image URL (pre-compiled with the API key).
@@ -259,6 +342,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       db: options.db,
       renderer: options.renderer,
       renderTimeoutMs: options.renderTimeoutMs,
+      restoreGate: options.restoreGate,
     });
   }
 

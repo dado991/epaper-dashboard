@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
+import { useRouter } from 'vue-router';
 import {
   getSettings,
   updateSettings,
   updateCredentials,
   getMe,
+  downloadBackup,
+  startRestore,
   ApiError,
   type SettingsView,
 } from '../api';
@@ -12,8 +15,11 @@ import { AppSegmented, AppCombobox } from '../components/controls';
 import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
 import { IconSun, IconMoon } from '../components/icons';
 import { useTheme } from '../composables/useTheme';
+import { useConfirmDialog } from '../composables/useConfirmDialog';
 
 const { applyTheme } = useTheme();
+const router = useRouter();
+const { confirm } = useConfirmDialog();
 
 const themeOptions: SegmentedOption<SettingsView['theme']>[] = [
   { value: 'light', label: 'Light', icon: IconSun },
@@ -291,6 +297,95 @@ async function handleSaveCredentials() {
     credSaving.value = false;
   }
 }
+
+// --- Backup & Restore section (independent of the sections above) ---
+
+// Download backup (Req 14.3, 14.4).
+const downloading = ref(false);
+const backupError = ref('');
+
+async function handleDownloadBackup() {
+  if (downloading.value) return;
+  backupError.value = '';
+  downloading.value = true;
+  try {
+    const { blob, filename } = await downloadBackup();
+    // Trigger a browser download of the returned archive via a temporary
+    // object URL + anchor, then revoke the URL to release the blob. The
+    // filename is the server's timestamped name so backups are distinguishable.
+    const url = URL.createObjectURL(blob);
+    try {
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      backupError.value = body?.error ?? `Failed to download backup (${err.status})`;
+    } else {
+      backupError.value = 'An unexpected error occurred';
+    }
+  } finally {
+    downloading.value = false;
+  }
+}
+
+// Restore from backup (Req 14.4, 14.5, 14.6, 14.8).
+const restoreFile = ref<File | null>(null);
+// Checked (default) = strict: fail if any referenced widget image is missing.
+// Unchecked = best-effort: restore anyway, treating missing images as warnings.
+const requireAllAssets = ref(true);
+const restoreError = ref('');
+const restoreSubmitting = ref(false);
+
+function onRestoreFileChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  restoreFile.value = input.files?.[0] ?? null;
+}
+
+async function handleRestore() {
+  if (restoreSubmitting.value) return;
+  restoreError.value = '';
+  const file = restoreFile.value;
+  if (!file) {
+    restoreError.value = 'Select a backup file to restore';
+    return;
+  }
+
+  // Require an explicit overwrite confirmation before starting — a restore
+  // replaces all existing data (Req 14.5).
+  const confirmed = await confirm({
+    title: 'Restore from backup?',
+    message:
+      'Restoring overwrites all current data — devices, dashboards, widgets, settings, and ' +
+      'credentials are replaced with the contents of the backup. This cannot be undone. Continue?',
+    confirmLabel: 'Restore',
+    cancelLabel: 'Cancel',
+    variant: 'danger',
+  });
+  if (!confirmed) return;
+
+  restoreSubmitting.value = true;
+  try {
+    const { jobId } = await startRestore(file, !requireAllAssets.value);
+    await router.push('/restore/' + jobId);
+  } catch (err) {
+    if (err instanceof ApiError) {
+      const body = err.body as { error?: string };
+      restoreError.value = body?.error ?? `Restore failed to start (${err.status})`;
+    } else {
+      restoreError.value = 'An unexpected error occurred';
+    }
+  } finally {
+    restoreSubmitting.value = false;
+  }
+}
 </script>
 
 <template>
@@ -469,6 +564,91 @@ async function handleSaveCredentials() {
         </div>
       </form>
     </section>
+
+    <!-- Backup & Restore section (always at the very bottom of the page) -->
+    <section class="section">
+      <h2 class="section-title">Backup &amp; Restore</h2>
+      <p class="section-help">
+        Download a full backup archive, or restore the installation from a backup. Restoring
+        replaces all current data.
+      </p>
+
+      <div class="backup-group">
+        <!-- Download (Req 14.3, 14.4) -->
+        <div class="backup-row">
+          <div class="backup-row__text">
+            <h3 class="subsection-title">Download backup</h3>
+            <p class="section-help backup-row__help">
+              Exports all devices, dashboards, widgets, settings, and widget images as a single
+              archive.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn"
+            :disabled="downloading"
+            data-testid="settings-download-backup"
+            @click="handleDownloadBackup"
+          >
+            {{ downloading ? 'Preparing...' : 'Download backup' }}
+          </button>
+        </div>
+
+        <div v-if="backupError" class="error-msg" data-testid="settings-backup-error">
+          {{ backupError }}
+        </div>
+
+        <hr class="backup-divider" />
+
+        <!-- Restore (Req 14.4, 14.5, 14.6, 14.8) -->
+        <h3 class="subsection-title">Restore from backup</h3>
+        <p class="section-help">
+          Uploads a backup archive and replaces all current data. You are asked to confirm before
+          the restore starts, and are signed out when it completes.
+        </p>
+
+        <div v-if="restoreError" class="error-msg" data-testid="settings-restore-error">
+          {{ restoreError }}
+        </div>
+
+        <form @submit.prevent="handleRestore">
+          <div class="form-group">
+            <label for="settings-restore-file-input">Backup archive</label>
+            <input
+              id="settings-restore-file-input"
+              type="file"
+              accept=".zip,application/zip"
+              data-testid="settings-restore-file"
+              @change="onRestoreFileChange"
+            />
+          </div>
+
+          <div class="backup-row backup-row--restore">
+            <div class="backup-row__text">
+              <label class="checkbox-label">
+                <input
+                  v-model="requireAllAssets"
+                  type="checkbox"
+                  data-testid="settings-restore-lenient"
+                />
+                <span>Require all widget images</span>
+              </label>
+              <p class="section-help checkbox-help">
+                Uncheck to restore anyway when some widget images are missing (best-effort).
+              </p>
+            </div>
+            <button
+              type="submit"
+              class="btn btn-danger"
+              :disabled="restoreSubmitting || !restoreFile"
+              data-testid="settings-restore-submit"
+            >
+              {{ restoreSubmitting ? 'Starting restore...' : 'Restore from backup' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -510,5 +690,74 @@ async function handleSaveCredentials() {
 .success-msg {
   color: var(--color-success);
   font-size: var(--font-sm);
+}
+
+.subsection-title {
+  font-size: 1rem;
+  margin-bottom: 0.25rem;
+}
+
+.backup-group {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.backup-group:last-child {
+  margin-bottom: 0;
+}
+
+.backup-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.backup-row__text {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+.backup-row__help {
+  margin-bottom: 0;
+}
+
+/* The restore row's button aligns with the checkbox at the top of the text
+   block (the help line sits below the checkbox). */
+.backup-row--restore {
+  align-items: flex-start;
+}
+
+.backup-divider {
+  border: none;
+  border-top: 1px solid var(--color-border);
+  margin: var(--space-4) 0;
+}
+
+.checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-sm);
+  cursor: pointer;
+}
+
+/* Override the global `.form-group input` rule (width:100%; min-height:44px)
+   so the checkbox stays a normal, compact inline control. */
+.checkbox-label input[type='checkbox'] {
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  height: 1rem;
+  flex: none;
+  margin: 0;
+}
+
+.checkbox-help {
+  margin-top: var(--space-1);
+  margin-bottom: 0;
 }
 </style>

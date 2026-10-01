@@ -14,6 +14,17 @@ export const PUBLIC_ADMIN_ROUTES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Admin API route prefixes whose auth is enforced by the route's own guard
+ * rather than this hook. The restore endpoints must work during first-run setup
+ * (before a session exists), so they carry a "setup-incomplete OR
+ * authenticated" guard in the backup routes module (Req 14.7). This hook must
+ * therefore let them through; it must NOT blanket-reject them with 401, which
+ * would make first-run restore impossible. `GET /api/restore/:jobId` has a
+ * `:jobId` segment, so a prefix match is used.
+ */
+const SELF_GUARDED_ADMIN_PREFIXES: readonly string[] = ['/api/restore'];
+
+/**
  * Creates a Fastify `onRequest` hook that enforces session authentication on
  * the admin listener. When `disableAuth` is true, all requests are allowed
  * through without checking the session — useful for local debugging.
@@ -39,6 +50,17 @@ export function createAuthHook(options: { disableAuth?: boolean } = {}) {
 
     // Allow public API routes without auth
     if (PUBLIC_ADMIN_ROUTES.has(path)) {
+      done();
+      return;
+    }
+
+    // Let self-guarded admin routes through — their own handler enforces auth
+    // (e.g. the restore endpoints use a "setup-incomplete OR authenticated"
+    // guard so first-run setup can restore before a session exists). Matched by
+    // prefix so parameterized paths like `/api/restore/:jobId` are covered.
+    if (
+      SELF_GUARDED_ADMIN_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))
+    ) {
       done();
       return;
     }

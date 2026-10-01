@@ -615,3 +615,129 @@ export function listEvents(q?: EventQuery) {
 export function listEventTypes() {
   return request<{ types: string[] }>('GET', '/api/event-types');
 }
+
+// --- Backup & Restore ---
+
+/** The ordered phases a restore passes through (mirrors backend restoreJob.ts). */
+export type RestorePhase = 'validate' | 'transform' | 'snapshot' | 'quiesce' | 'apply' | 'finalize';
+
+/** Terminal/transient status of a restore job. */
+export type RestoreStatus = 'running' | 'completed' | 'failed';
+
+/**
+ * The restore job record returned by the status endpoint, mirroring the backend
+ * `restoreJob.ts` RestoreJobRecord. Poll `getRestoreStatus` to follow progress.
+ */
+export interface RestoreJobRecord {
+  /** Opaque job id (a UUID). */
+  id: string;
+  /** The phase currently running, or the phase a failure occurred in. */
+  phase: RestorePhase;
+  /** `running` until the engine reaches a terminal `completed` / `failed`. */
+  status: RestoreStatus;
+  /** Ordered progress log; each phase appends at least one entry. */
+  steps: Array<{ at: string; phase: RestorePhase; message: string }>;
+  /** A secret-free failure summary, present only when `status === 'failed'`. */
+  error?: string;
+  /** `false` until the apply transaction commits; truthful always. */
+  liveDataChanged: boolean;
+  /** Path of the pre-restore safety snapshot, once it has been written. */
+  safetySnapshotPath?: string;
+}
+
+/** A downloaded backup: the archive bytes plus the server-suggested filename. */
+export interface BackupDownload {
+  blob: Blob;
+  /** Timestamped filename, e.g. `backup-2026-01-02T03-04-05Z.zip`. */
+  filename: string;
+}
+
+/**
+ * Parses the download filename from a `Content-Disposition` header, e.g.
+ * `attachment; filename="backup-2026-01-02T03-04-05Z.zip"`. Returns `null` when
+ * the header is absent or carries no filename.
+ */
+function parseContentDispositionFilename(header: string | null): string | null {
+  if (!header) return null;
+  // Prefer RFC 5987 `filename*=UTF-8''...` when present, else plain `filename=`.
+  const star = /filename\*=(?:UTF-8'')?([^;]+)/i.exec(header);
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1].trim().replace(/^"|"$/g, ''));
+    } catch {
+      /* fall through to the plain form */
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(header);
+  return plain?.[1]?.trim() ?? null;
+}
+
+/** Builds a client-side timestamped fallback filename for a backup download. */
+function fallbackBackupFilename(now: Date = new Date()): string {
+  const stamp = now
+    .toISOString()
+    .replace(/\.\d{3}Z$/, 'Z')
+    .replace(/[:.]/g, '-');
+  return `backup-${stamp}.zip`;
+}
+
+/**
+ * Downloads the full backup archive (GET `/api/backup`). Returns the archive
+ * blob plus a timestamped filename taken from the response's
+ * `Content-Disposition` header (so different backups are distinguishable), with
+ * a client-generated timestamped fallback if the header is missing. Follows the
+ * fetch + ApiError pattern used by `generateWidgetPreview` since the response is
+ * binary rather than JSON.
+ */
+export async function downloadBackup(): Promise<BackupDownload> {
+  const res = await fetch('/api/backup', {
+    method: 'GET',
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+    throw new ApiError(res.status, parsed);
+  }
+  const filename =
+    parseContentDispositionFilename(res.headers.get('content-disposition')) ??
+    fallbackBackupFilename();
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+/**
+ * Uploads a backup archive and starts a restore (multipart POST `/api/restore`).
+ * Returns the new job's id; poll `getRestoreStatus` to follow its progress.
+ */
+export async function startRestore(file: File, lenientAssets: boolean): Promise<{ jobId: string }> {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('lenientAssets', lenientAssets ? 'true' : 'false');
+  const res = await fetch('/api/restore', {
+    method: 'POST',
+    credentials: 'include',
+    body: formData,
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+    throw new ApiError(res.status, parsed);
+  }
+  return res.json() as Promise<{ jobId: string }>;
+}
+
+/** Returns the current state of a restore job (GET `/api/restore/:jobId`). */
+export function getRestoreStatus(jobId: string) {
+  return request<RestoreJobRecord>('GET', `/api/restore/${jobId}`);
+}
