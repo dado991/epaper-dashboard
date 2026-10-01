@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { recordEvent } from '../events/recorder.js';
@@ -320,11 +320,51 @@ export async function updateDevice(
 }
 
 /**
- * Deletes a device by ID. Returns true if a row was deleted, false if not found.
+ * Deletes a device by ID and all of its dependent rows. Returns true if a row
+ * was deleted, false if the device did not exist.
+ *
+ * The device has inbound foreign keys from `render_cache` (deviceId),
+ * `device_pages` (deviceId), and `schedules` (pageId → device_pages). With
+ * foreign_keys ON (production), deleting the device directly fails with a
+ * FOREIGN KEY constraint error once it has any pages or cached renders. So we
+ * remove the dependents first, in FK-safe order, inside a single transaction:
+ *   1. render_cache rows for this device,
+ *   2. schedules belonging to this device's pages,
+ *   3. the device's pages,
+ *   4. the device itself.
  */
 export async function deleteDevice(db: DbClient, id: number): Promise<boolean> {
-  const result = await db.delete(schema.devices).where(eq(schema.devices.id, id)).returning();
-  const [deleted] = result;
+  const deleted = db.transaction((tx) => {
+    const existing = tx
+      .select({ id: schema.devices.id, name: schema.devices.name })
+      .from(schema.devices)
+      .where(eq(schema.devices.id, id))
+      .all();
+    if (existing.length === 0) {
+      return undefined;
+    }
+
+    // Collect this device's page ids so we can remove their schedules.
+    const pageRows = tx
+      .select({ id: schema.devicePages.id })
+      .from(schema.devicePages)
+      .where(eq(schema.devicePages.deviceId, id))
+      .all();
+    const pageIds = pageRows.map((r) => r.id);
+
+    // 1. render_cache rows for this device.
+    tx.delete(schema.renderCache).where(eq(schema.renderCache.deviceId, id)).run();
+    // 2. schedules belonging to this device's pages.
+    if (pageIds.length > 0) {
+      tx.delete(schema.schedules).where(inArray(schema.schedules.pageId, pageIds)).run();
+    }
+    // 3. the device's pages.
+    tx.delete(schema.devicePages).where(eq(schema.devicePages.deviceId, id)).run();
+    // 4. the device itself.
+    tx.delete(schema.devices).where(eq(schema.devices.id, id)).run();
+
+    return existing[0];
+  });
 
   if (deleted) {
     recordEvent(db, {
@@ -334,7 +374,7 @@ export async function deleteDevice(db: DbClient, id: number): Promise<boolean> {
     });
   }
 
-  return result.length > 0;
+  return deleted !== undefined;
 }
 
 /**
@@ -342,7 +382,10 @@ export async function deleteDevice(db: DbClient, id: number): Promise<boolean> {
  * invalidated because the hash is overwritten. Returns the new plaintext token or
  * null if the device doesn't exist.
  */
-export async function regenerateDeviceToken(db: DbClient, id: number): Promise<DeviceWithToken | null> {
+export async function regenerateDeviceToken(
+  db: DbClient,
+  id: number,
+): Promise<DeviceWithToken | null> {
   const existing = await db.query.devices.findFirst({
     where: eq(schema.devices.id, id),
   });
@@ -384,7 +427,10 @@ export async function regenerateDeviceToken(db: DbClient, id: number): Promise<D
  * on deviceTokenHash with a direct DB lookup (still constant-time for the single
  * compare) would be the next step.
  */
-export async function findDeviceByToken(db: DbClient, deviceToken: string): Promise<DeviceRecord | null> {
+export async function findDeviceByToken(
+  db: DbClient,
+  deviceToken: string,
+): Promise<DeviceRecord | null> {
   const candidateHash = hashDeviceToken(deviceToken);
   const allDevices = await db.select().from(schema.devices);
 
@@ -421,10 +467,7 @@ function toDeviceRecord(row: typeof schema.devices.$inferSelect): DeviceRecord {
 /**
  * Lists a device's pages, ordered by `pageOrder` ascending (page 0 first).
  */
-export async function listDevicePages(
-  db: DbClient,
-  deviceId: number,
-): Promise<DevicePageRecord[]> {
+export async function listDevicePages(db: DbClient, deviceId: number): Promise<DevicePageRecord[]> {
   const rows = await db
     .select()
     .from(schema.devicePages)
@@ -467,8 +510,7 @@ export async function createDevicePage(
   assertOrientationMatch(dashboard.orientation, device.orientation);
 
   const existing = await listDevicePages(db, deviceId);
-  const nextOrder =
-    existing.length === 0 ? 0 : Math.max(...existing.map((p) => p.pageOrder)) + 1;
+  const nextOrder = existing.length === 0 ? 0 : Math.max(...existing.map((p) => p.pageOrder)) + 1;
 
   const [inserted] = await db
     .insert(schema.devicePages)

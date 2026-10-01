@@ -966,6 +966,150 @@ describe('device management routes', () => {
     });
   });
 
+  // ─── Regression: empty-body application/json requests (Bug 1) ───────────
+  //
+  // Fastify's default application/json parser rejects a request that sets
+  // `Content-Type: application/json` but sends no body with 400
+  // FST_ERR_CTP_EMPTY_JSON_BODY. HTTP clients and device firmware routinely
+  // send that header on body-less requests (DELETE pages, regenerate-key), so
+  // app.ts installs a custom parser that treats an empty/whitespace body as
+  // "no body" (handler runs) while still erroring on malformed JSON. These
+  // cases reproduce the empty-body path by setting the json content-type header
+  // and omitting `payload`; they fail (400) against the pre-fix code.
+  describe('empty-body application/json requests reach their handler (Bug 1 regression)', () => {
+    const JSON_CT = { 'content-type': 'application/json' } as const;
+
+    /** Creates a landscape device and appends `count` pages, returning its id. */
+    async function deviceWithPages(count: number): Promise<number> {
+      const id = await createLandscapeDevice();
+      for (let i = 0; i < count; i++) {
+        const board = await insertDashboard(db, 'landscape', `Board ${i}`);
+        await app.inject({
+          method: 'POST',
+          url: `/api/devices/${id}/pages`,
+          headers: { cookie: sessionCookie },
+          payload: { defaultDashboardId: board },
+        });
+      }
+      return id;
+    }
+
+    it('DELETE last page with json content-type and no body → 409 (not 400)', async () => {
+      const id = await deviceWithPages(1);
+
+      const delResp = await app.inject({
+        method: 'DELETE',
+        url: `/api/devices/${id}/pages/0`,
+        headers: { cookie: sessionCookie, ...JSON_CT },
+      });
+      // The handler runs and hits the last-page guard; the empty body must NOT
+      // be rejected as FST_ERR_CTP_EMPTY_JSON_BODY (400).
+      expect(delResp.statusCode).toBe(409);
+    });
+
+    it('DELETE a non-last page with json content-type and no body → 204', async () => {
+      const id = await deviceWithPages(2);
+
+      const delResp = await app.inject({
+        method: 'DELETE',
+        url: `/api/devices/${id}/pages/0`,
+        headers: { cookie: sessionCookie, ...JSON_CT },
+      });
+      expect(delResp.statusCode).toBe(204);
+    });
+
+    it('POST regenerate-key with json content-type and no body → 200', async () => {
+      const id = await createLandscapeDevice();
+
+      const regenResp = await app.inject({
+        method: 'POST',
+        url: `/api/devices/${id}/regenerate-key`,
+        headers: { cookie: sessionCookie, ...JSON_CT },
+      });
+      expect(regenResp.statusCode).toBe(200);
+      expect(regenResp.json().deviceToken).toBeTypeOf('string');
+    });
+
+    it('a present-but-malformed JSON body on a body-expecting POST still → 400', async () => {
+      const resp = await app.inject({
+        method: 'POST',
+        url: '/api/dashboards',
+        headers: { cookie: sessionCookie, ...JSON_CT },
+        payload: '{not json',
+      });
+      expect(resp.statusCode).toBe(400);
+    });
+  });
+
+  // ─── Regression: DELETE device with dependents (Bug 2) ──────────────────
+  //
+  // Deleting a device that owns pages / schedules / render_cache rows used to
+  // fail with a FOREIGN KEY constraint error (createTestDb opens the DB with
+  // foreign_keys ON). deleteDevice now removes dependents in FK-safe order
+  // inside a transaction. This route-level case asserts the 204; the full
+  // orphan-row cascade is asserted at the service level in pages.test.ts.
+  describe('DELETE /api/devices/:id with dependents (Bug 2 regression)', () => {
+    it('deletes a device that owns a page + schedule + render_cache row → 204', async () => {
+      const id = await createLandscapeDevice();
+      const board = await insertDashboard(db, 'landscape', 'Dependent board');
+
+      // Page 0 + an appended page.
+      await app.inject({
+        method: 'POST',
+        url: `/api/devices/${id}/pages`,
+        headers: { cookie: sessionCookie },
+        payload: { defaultDashboardId: board },
+      });
+      await app.inject({
+        method: 'POST',
+        url: `/api/devices/${id}/pages`,
+        headers: { cookie: sessionCookie },
+        payload: { defaultDashboardId: board },
+      });
+
+      // A schedule on page 0.
+      await app.inject({
+        method: 'POST',
+        url: `/api/devices/${id}/pages/0/schedules`,
+        headers: { cookie: sessionCookie },
+        payload: { dashboardId: board, startTime: '08:00', endTime: '12:00' },
+      });
+
+      // Seed a render_cache row directly (keyed by (dashboardId, deviceId)).
+      await db.insert(schema.renderCache).values({
+        dashboardId: board,
+        deviceId: id,
+        imageData: Buffer.from([0x1, 0x2, 0x3]),
+        dataHash: 'seed-hash',
+        generatedAt: new Date().toISOString(),
+      });
+
+      const delResp = await app.inject({
+        method: 'DELETE',
+        url: `/api/devices/${id}`,
+        headers: { cookie: sessionCookie },
+      });
+      // Pre-fix: this threw a FOREIGN KEY constraint error (→ 500).
+      expect(delResp.statusCode).toBe(204);
+
+      const getResp = await app.inject({
+        method: 'GET',
+        url: `/api/devices/${id}`,
+        headers: { cookie: sessionCookie },
+      });
+      expect(getResp.statusCode).toBe(404);
+    });
+
+    it('deleting a non-existent device → 404', async () => {
+      const delResp = await app.inject({
+        method: 'DELETE',
+        url: '/api/devices/9999',
+        headers: { cookie: sessionCookie },
+      });
+      expect(delResp.statusCode).toBe(404);
+    });
+  });
+
   describe('findDeviceByToken (lookup)', () => {
     it('resolves a valid token to the correct device', async () => {
       const createResp = await app.inject({

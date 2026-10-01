@@ -111,10 +111,32 @@ export interface BuildAppOptions {
  */
 export function buildApp(options: BuildAppOptions): FastifyInstance {
   const app = Fastify({
-    ...(options.loggerInstance
-      ? { loggerInstance: options.loggerInstance }
-      : { logger: true }),
+    ...(options.loggerInstance ? { loggerInstance: options.loggerInstance } : { logger: true }),
   }) as unknown as FastifyInstance;
+
+  // Treat an empty body on an `application/json` request as "no body" instead
+  // of Fastify's default FST_ERR_CTP_EMPTY_JSON_BODY (400). Body-less requests
+  // that nonetheless set `Content-Type: application/json` are common from HTTP
+  // clients and device firmware (e.g. DELETE /api/devices/:id/pages/:n,
+  // regenerate-key); such requests must reach their handler rather than being
+  // rejected for an empty body. A present-but-malformed JSON body still errors.
+  app.addContentTypeParser(
+    'application/json',
+    { parseAs: 'string' },
+    (_req, bodyStr: string, done) => {
+      const trimmed = typeof bodyStr === 'string' ? bodyStr.trim() : bodyStr;
+      if (trimmed === undefined || trimmed === null || trimmed === '') {
+        done(null, undefined);
+        return;
+      }
+      try {
+        done(null, JSON.parse(trimmed));
+      } catch (err) {
+        (err as { statusCode?: number }).statusCode = 400;
+        done(err as Error, undefined);
+      }
+    },
+  );
 
   app.get('/health', async () => {
     return {
@@ -190,7 +212,11 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       return {
         time: now.toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit' }),
         timezone: tz,
-        serverOsTime: now.toLocaleTimeString('en-GB', { timeZone: osTimezone, hour: '2-digit', minute: '2-digit' }),
+        serverOsTime: now.toLocaleTimeString('en-GB', {
+          timeZone: osTimezone,
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
         serverOsTimezone: osTimezone,
       };
     });
@@ -207,7 +233,9 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
     // Serve widget images on the admin listener so in-browser previews
     // (srcdoc iframes) can load them directly via <img src="/static/widget-images/...">.
-    const adminWidgetImageDir = path.resolve(process.env.WIDGET_IMAGE_DIR || './data/widget-images');
+    const adminWidgetImageDir = path.resolve(
+      process.env.WIDGET_IMAGE_DIR || './data/widget-images',
+    );
     mkdirSync(adminWidgetImageDir, { recursive: true });
     void app.register(fastifyStatic, {
       root: adminWidgetImageDir,
@@ -249,7 +277,8 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
     // Serve cached Immich image assets at /static/immich-cache/ so the
     // render step can reference them without network access (Requirement 10.2)
-    const immichCacheDir = options.immichCacheDir ?? (process.env.IMMICH_CACHE_DIR || './data/immich-cache');
+    const immichCacheDir =
+      options.immichCacheDir ?? (process.env.IMMICH_CACHE_DIR || './data/immich-cache');
     void app.register(fastifyStatic, {
       root: path.resolve(immichCacheDir),
       prefix: '/static/immich-cache/',

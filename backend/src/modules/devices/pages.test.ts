@@ -9,6 +9,7 @@ import {
   createDevice,
   createDevicePage,
   DashboardNotFoundError,
+  deleteDevice,
   deleteDevicePage,
   DeviceNotFoundError,
   LastPageError,
@@ -220,6 +221,90 @@ describe('device pages — invariants', () => {
       expect(await listSchedules(db, page1.id)).toEqual([]);
       expect(await listDevicePages(db, id)).toHaveLength(1);
       expect((await listDevicePages(db, id))[0]!.id).toBe(page0.id);
+    });
+  });
+
+  // ─── Regression: deleteDevice cascades to dependents (Bug 2) ────────────
+  //
+  // A device has inbound foreign keys from render_cache (deviceId),
+  // device_pages (deviceId), and schedules (pageId → device_pages). With
+  // foreign_keys ON (createTestDb opens the DB that way), deleting the device
+  // row directly throws a FOREIGN KEY constraint error once it has any pages or
+  // cached renders. deleteDevice now removes those dependents in FK-safe order
+  // inside a single transaction. These cases assert the delete succeeds AND
+  // leaves no orphaned rows — they fail against the pre-fix (non-cascading)
+  // deleteDevice.
+  describe('deleteDevice cascade (Req: FK-safe device deletion)', () => {
+    /** Seeds a render_cache row for (dashboardId, deviceId) directly via the db client. */
+    async function seedRenderCache(
+      deviceId: number,
+      dashboardId: number,
+    ): Promise<void> {
+      await db.insert(schema.renderCache).values({
+        dashboardId,
+        deviceId,
+        imageData: Buffer.from([0x1, 0x2, 0x3]),
+        dataHash: 'seed-hash',
+        generatedAt: new Date().toISOString(),
+      });
+    }
+
+    it('deletes a device with page + schedule + render_cache dependents and leaves no orphans', async () => {
+      const id = await createBareDevice(db);
+      const board0 = await insertDashboard(db, 'landscape', 'Board 0');
+      const board1 = await insertDashboard(db, 'landscape', 'Board 1');
+
+      // Page 0 + an appended page.
+      const page0 = await createDevicePage(db, id, board0);
+      await createDevicePage(db, id, board1);
+
+      // A schedule on page 0.
+      await createScheduleEntry(db, page0.id, board0, '08:00', '12:00');
+
+      // A seeded render_cache row keyed by (dashboardId, deviceId).
+      await seedRenderCache(id, board0);
+
+      const result = await deleteDevice(db, id);
+      expect(result).toBe(true);
+
+      // The device is gone.
+      const deviceRows = await db
+        .select()
+        .from(schema.devices)
+        .where(eq(schema.devices.id, id));
+      expect(deviceRows).toEqual([]);
+
+      // No orphaned device_pages for this device.
+      const pageRows = await db
+        .select()
+        .from(schema.devicePages)
+        .where(eq(schema.devicePages.deviceId, id));
+      expect(pageRows).toEqual([]);
+
+      // No orphaned schedules for this (now-removed) page.
+      const scheduleRows = await db
+        .select()
+        .from(schema.schedules)
+        .where(eq(schema.schedules.pageId, page0.id));
+      expect(scheduleRows).toEqual([]);
+
+      // No orphaned render_cache rows for this device.
+      const cacheRows = await db
+        .select()
+        .from(schema.renderCache)
+        .where(eq(schema.renderCache.deviceId, id));
+      expect(cacheRows).toEqual([]);
+    });
+
+    it('deletes a device with no dependents → true', async () => {
+      const id = await createBareDevice(db);
+      expect(await deleteDevice(db, id)).toBe(true);
+      const rows = await db.select().from(schema.devices).where(eq(schema.devices.id, id));
+      expect(rows).toEqual([]);
+    });
+
+    it('deleting a non-existent device → false', async () => {
+      expect(await deleteDevice(db, 9999)).toBe(false);
     });
   });
 });
