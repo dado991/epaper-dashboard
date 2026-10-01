@@ -15,6 +15,7 @@ import type { Logger } from 'pino';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
+import { resolveDashboardForPage } from './scheduleResolution.js';
 
 // ---------------------------------------------------------------------------
 // Public helpers
@@ -105,17 +106,21 @@ export class DashboardScheduler {
   }
 
   /**
-   * Runs one tick: loads all devices that have an active dashboard, joins
-   * against `render_cache` (keyed by the composite (dashboardId, deviceId))
-   * for `generatedAt`, filters to due (dashboard, device) pairs via
-   * `isDashboardDue`, and calls `renderer.renderNow(dashboardId, deviceId)`
-   * for each with per-target try/catch.
+   * Runs one tick over the Phase 2 PAGE model: loads all `device_pages`,
+   * resolves each page's active dashboard for the current time via
+   * `resolveDashboardForPage`, joins against `render_cache` (keyed by the
+   * composite (dashboardId, deviceId)) for `generatedAt`, filters to due
+   * (dashboard, device) targets via `isDashboardDue`, and calls
+   * `renderer.renderNow(dashboardId, deviceId)` for each with per-target
+   * try/catch (Property 5).
    *
-   * Renders are device-scoped now — the Device_Profile drives resolution and
-   * conversion — so the scheduler iterates the devices that reference a
-   * dashboard rather than dashboards in isolation. NOTE (Phase 1): a dashboard
-   * with no device pointing at it is never rendered here; Phase 3 (task 18)
-   * will introduce the scheduled/lazy/floor selection logic.
+   * Renders are device-scoped — the render target is the (dashboard, device)
+   * pair a page points at. A dashboard that no page references is never
+   * rendered here.
+   *
+   * NOTE (Phase 2 — MINIMAL): this is deliberately the straightforward
+   * per-page due check. The Phase 3 scheduled/lazy/floor selection logic is
+   * NOT implemented here — task 18 rewrites this file to add it.
    *
    * Returns the count of (dashboard, device) targets that were due and had
    * `renderNow` invoked (regardless of whether the render itself succeeded).
@@ -131,12 +136,16 @@ export class DashboardScheduler {
     let renderedCount = 0;
 
     try {
+      // Read the user-configured timezone once for schedule resolution.
+      const settingsRow = await this.db.query.settings.findFirst();
+      const timezone = settingsRow?.timezone ?? 'UTC';
+
       // Load all dashboards so we can resolve each one's refresh interval.
       const allDashboards = await this.db.select().from(schema.dashboards);
       const dashboardById = new Map(allDashboards.map((d) => [d.id, d]));
 
-      // Load all devices with an active dashboard — these are the render targets.
-      const allDevices = await this.db.select().from(schema.devices);
+      // Load all device pages — each page is a potential render target.
+      const allPages = await this.db.select().from(schema.devicePages);
 
       // Load all render_cache rows so we can look up generatedAt per
       // (dashboardId, deviceId) target.
@@ -147,17 +156,27 @@ export class DashboardScheduler {
 
       const now = new Date();
 
-      for (const device of allDevices) {
-        const dashboardId = device.activeDashboardId;
+      for (const page of allPages) {
+        // Resolve the page's active dashboard for the current time. null means
+        // the page is missing (can't happen while iterating existing pages),
+        // so skip defensively.
+        const dashboardId = await resolveDashboardForPage(
+          this.db,
+          page.deviceId,
+          page.pageOrder,
+          now,
+          timezone,
+        );
         if (dashboardId == null) {
           continue;
         }
+
         const dashboard = dashboardById.get(dashboardId);
         if (!dashboard) {
           continue;
         }
 
-        const cacheRow = cacheByTarget.get(`${dashboardId}:${device.id}`);
+        const cacheRow = cacheByTarget.get(`${dashboardId}:${page.deviceId}`);
         const lastGeneratedAt = cacheRow?.generatedAt ?? null;
 
         if (!isDashboardDue(lastGeneratedAt, dashboard.refreshIntervalSeconds, now)) {
@@ -167,10 +186,10 @@ export class DashboardScheduler {
         // Due — render with per-target error isolation (Property 5)
         renderedCount++;
         try {
-          await this.renderer.renderNow(dashboardId, device.id);
+          await this.renderer.renderNow(dashboardId, page.deviceId);
         } catch (err) {
           this.logger?.error(
-            `Dashboard ${dashboardId} render failed for device ${device.id} during scheduler tick: ${err}`,
+            `Dashboard ${dashboardId} render failed for device ${page.deviceId} during scheduler tick: ${err}`,
           );
           // Continue to next target — do NOT rethrow
         }

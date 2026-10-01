@@ -44,12 +44,12 @@ async function seedDashboard(
 let deviceTokenCounter = 0;
 
 /**
- * Inserts a minimal device whose active dashboard is `activeDashboardId`, so
- * the scheduler treats it as a render target. Renders are device-scoped now.
+ * Inserts a minimal device and returns the row. Phase 2: a device no longer
+ * carries an active dashboard — a `device_pages` row (page 0) points at the
+ * default dashboard instead (see `seedPage` / `seedTarget`).
  */
 async function seedDevice(
   db: DbClient,
-  activeDashboardId: number,
   overrides: Partial<typeof schema.devices.$inferInsert> = {},
 ) {
   const [row] = await db
@@ -62,7 +62,6 @@ async function seedDevice(
       orientation: 'landscape',
       colorModel: '1bit-mono',
       conversionAlgorithm: 'threshold',
-      activeDashboardId,
       ...overrides,
     })
     .returning();
@@ -70,16 +69,36 @@ async function seedDevice(
 }
 
 /**
- * Seeds a dashboard plus a device that has it as its active dashboard, and
- * returns both. This is the common render-target shape the scheduler iterates.
+ * Inserts a `device_pages` row (defaulting to page 0) that points the device
+ * at a default dashboard — this is how a dashboard becomes a render target in
+ * the Phase 2 page model.
+ */
+async function seedPage(
+  db: DbClient,
+  deviceId: number,
+  defaultDashboardId: number,
+  pageOrder = 0,
+) {
+  const [row] = await db
+    .insert(schema.devicePages)
+    .values({ deviceId, pageOrder, defaultDashboardId })
+    .returning();
+  return row!;
+}
+
+/**
+ * Seeds a dashboard plus a device plus page 0 pointing the device at that
+ * dashboard, and returns all three. This is the common render-target shape the
+ * scheduler iterates: a (dashboard, device) pair reachable through a page.
  */
 async function seedTarget(
   db: DbClient,
   overrides: Partial<typeof schema.dashboards.$inferInsert> = {},
 ) {
   const dashboard = await seedDashboard(db, overrides);
-  const device = await seedDevice(db, dashboard.id);
-  return { dashboard, device };
+  const device = await seedDevice(db);
+  const page = await seedPage(db, device.id, dashboard.id);
+  return { dashboard, device, page };
 }
 
 /** Inserts a render_cache row for a given (dashboard, device) target. */
@@ -262,8 +281,9 @@ describe('DashboardScheduler', () => {
       expect(renderer.renderNow).not.toHaveBeenCalled();
     });
 
-    it('skips a dashboard that no device points at', async () => {
-      // Dashboard exists but no device has it active → not a render target.
+    it('skips a dashboard that no device/page points at', async () => {
+      // Dashboard exists but no device_pages row references it → not a render
+      // target.
       await seedDashboard(db, { refreshIntervalSeconds: 3600 });
 
       const renderer = createMockRenderer();

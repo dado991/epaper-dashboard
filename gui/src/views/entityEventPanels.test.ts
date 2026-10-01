@@ -57,9 +57,11 @@ vi.mock('../api', () => {
       conversionThreshold: 128,
       imageFormat: 'png',
       screenType: null,
-      activeDashboardId: null,
     }),
     listDashboards: vi.fn().mockResolvedValue([]),
+    // DeviceEdit now loads page 0's default via listDevicePages on mount.
+    listDevicePages: vi.fn().mockResolvedValue([]),
+    setPageDefault: vi.fn(),
 
     // DashboardEdit loaders
     getDashboard: vi.fn().mockResolvedValue({
@@ -96,7 +98,6 @@ vi.mock('../api', () => {
     generateWidgetPreview: vi.fn(),
     updateDevice: vi.fn(),
     regenerateDeviceToken: vi.fn(),
-    assignDashboardToDevice: vi.fn(),
     resolveImageBaseUrl: vi.fn().mockResolvedValue(''),
     updateDashboard: vi.fn(),
     assignWidgetToSlot: vi.fn(),

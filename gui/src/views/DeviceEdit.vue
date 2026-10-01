@@ -6,7 +6,8 @@ import {
   updateDevice,
   regenerateDeviceToken,
   listDashboards,
-  assignDashboardToDevice,
+  listDevicePages,
+  setPageDefault,
   resolveImageBaseUrl,
   ApiError,
   type Dashboard,
@@ -74,7 +75,9 @@ const imageUrl = ref('');
 const urlCopied = ref(false);
 const tokenBoxRef = ref<HTMLElement | null>(null);
 
-// Dashboard assignment
+// Default dashboard assignment (page 0). The per-device default now lives on
+// page 0's `defaultDashboardId` (Phase 2); the full ordered-page + schedule
+// editor lives on the "Pages & Schedule" view.
 const compatibleDashboards = ref<Dashboard[]>([]);
 const selectedDashboardId = ref<number | ''>('');
 const currentDashboardId = ref<number | null>(null);
@@ -124,15 +127,18 @@ onMounted(async () => {
     conversionAlgorithm.value = device.conversionAlgorithm as ConversionAlgorithm;
     conversionThreshold.value = device.conversionThreshold;
     imageFormat.value = device.imageFormat as ImageFormat;
-    currentDashboardId.value = device.activeDashboardId;
 
     // Load compatible dashboards for assignment — orientation-only match (Req 1.6).
     const allDashboards = await listDashboards();
     compatibleDashboards.value = allDashboards.filter((d) => d.orientation === device.orientation);
 
-    // Pre-select the currently assigned dashboard
-    if (device.activeDashboardId) {
-      selectedDashboardId.value = device.activeDashboardId;
+    // The per-device default dashboard is page 0's default (Phase 2). Load the
+    // pages and pre-select page 0's current default, if any.
+    const pages = await listDevicePages(deviceId);
+    const page0 = pages.find((p) => p.pageOrder === 0);
+    if (page0) {
+      currentDashboardId.value = page0.defaultDashboardId;
+      selectedDashboardId.value = page0.defaultDashboardId;
     }
   } catch {
     error.value = 'Failed to load device';
@@ -205,8 +211,10 @@ async function handleAssignDashboard() {
   assignSuccess.value = false;
   if (!selectedDashboardId.value) return;
   try {
-    await assignDashboardToDevice(deviceId, Number(selectedDashboardId.value));
-    currentDashboardId.value = Number(selectedDashboardId.value);
+    // The per-device default dashboard is page 0's default (Phase 2). This
+    // materializes page 0 if it does not exist yet.
+    const page0 = await setPageDefault(deviceId, 0, Number(selectedDashboardId.value));
+    currentDashboardId.value = page0.defaultDashboardId;
     assignSuccess.value = true;
     setTimeout(() => (assignSuccess.value = false), 3000);
   } catch (err) {
@@ -273,10 +281,13 @@ function fallbackCopy(text: string) {
           <input id="edit-name" v-model="name" type="text" data-testid="device-name" />
         </div>
 
-        <!-- Dashboard assignment — primary action -->
+        <!-- Default dashboard (page 0) — primary action -->
         <div class="section">
-          <h2 class="section-title">Dashboard</h2>
-          <p class="section-help">Select which dashboard to display on this device.</p>
+          <h2 class="section-title">Default Dashboard</h2>
+          <p class="section-help">
+            The dashboard shown on this device's first page when no schedule applies. Use
+            <em>Manage Pages &amp; Schedule</em> for additional pages and time-based switching.
+          </p>
           <div v-if="assignError" class="error-msg">{{ assignError }}</div>
           <div v-if="compatibleDashboards.length === 0" class="meta-muted">
             No compatible dashboards found. Create a dashboard with a matching orientation.
@@ -308,7 +319,7 @@ function fallbackCopy(text: string) {
               @error="($event.target as HTMLImageElement).style.display = 'none'"
             />
           </div>
-          <!-- Link to schedule management -->
+          <!-- Link to pages & schedule management -->
           <div class="schedule-link">
             <button
               type="button"
@@ -316,10 +327,10 @@ function fallbackCopy(text: string) {
               @click="router.push(`/devices/${deviceId}/schedule`)"
               data-testid="manage-schedule-btn"
             >
-              Manage Schedule &rarr;
+              Manage Pages &amp; Schedule &rarr;
             </button>
             <span class="schedule-link-help">
-              Set up time-based dashboard switching throughout the day
+              Add pages and set up time-based dashboard switching throughout the day
             </span>
           </div>
         </div>

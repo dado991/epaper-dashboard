@@ -75,7 +75,13 @@ export function scheduleMatchesTime(
  * Weekday abbreviation → numeric day (matching Date.getDay() convention).
  */
 const WEEKDAY_MAP: Record<string, number> = {
-  Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
 };
 
 /**
@@ -97,13 +103,18 @@ export function getLocalTimeParts(
     tz = 'UTC';
   }
 
+  // Guard against an invalid Date reaching formatToParts (which throws
+  // "Invalid time value"). A bad timestamp should never crash resolution —
+  // fall back to the current time.
+  const safeDate = Number.isNaN(date.getTime()) ? new Date() : date;
+
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
     weekday: 'short',
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-  }).formatToParts(date);
+  }).formatToParts(safeDate);
 
   let weekday = 'Sun';
   let hour = '00';
@@ -259,14 +270,8 @@ export function hasScheduleOverlap(
 /**
  * Lists all schedule entries for a page, ordered by startTime.
  */
-export async function listSchedules(
-  db: DbClient,
-  pageId: number,
-): Promise<ScheduleRow[]> {
-  const rows = await db
-    .select()
-    .from(schema.schedules)
-    .where(eq(schema.schedules.pageId, pageId));
+export async function listSchedules(db: DbClient, pageId: number): Promise<ScheduleRow[]> {
+  const rows = await db.select().from(schema.schedules).where(eq(schema.schedules.pageId, pageId));
 
   // Sort by startTime (null = "00:00" sorts first)
   rows.sort((a, b) => {
@@ -356,10 +361,7 @@ export async function updateScheduleEntry(
  * Deletes a schedule entry by ID.
  * @returns true if deleted, false if not found.
  */
-export async function deleteScheduleEntry(
-  db: DbClient,
-  scheduleId: number,
-): Promise<boolean> {
+export async function deleteScheduleEntry(db: DbClient, scheduleId: number): Promise<boolean> {
   const result = await db
     .delete(schema.schedules)
     .where(eq(schema.schedules.id, scheduleId))

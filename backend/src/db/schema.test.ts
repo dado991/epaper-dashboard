@@ -66,7 +66,7 @@ describe('schema CRUD round-trips', () => {
     expect(deleted).toBeUndefined();
   });
 
-  it('devices: create, read, update, delete, and can reference a dashboard', async () => {
+  it('devices: create, read, update, delete, and a page can reference a dashboard', async () => {
     const client = db();
 
     const [dashboard] = await client
@@ -88,16 +88,27 @@ describe('schema CRUD round-trips', () => {
         orientation: 'landscape',
         colorModel: '1bit-mono',
         conversionAlgorithm: 'threshold',
-        activeDashboardId: dashboard!.id,
       })
       .returning();
     expect(device?.createdAt).toBeTruthy();
+
+    // Phase 2: the per-device default dashboard lives on page 0's
+    // `device_pages.defaultDashboardId` (the former `devices.activeDashboardId`
+    // was removed).
+    const [page] = await client
+      .insert(schema.devicePages)
+      .values({
+        deviceId: device!.id,
+        pageOrder: 0,
+        defaultDashboardId: dashboard!.id,
+      })
+      .returning();
+    expect(page?.defaultDashboardId).toBe(dashboard!.id);
 
     const found = await client.query.devices.findFirst({
       where: eq(schema.devices.id, device!.id),
     });
     expect(found?.deviceTokenHash).toBe('hash-abc');
-    expect(found?.activeDashboardId).toBe(dashboard!.id);
 
     await client
       .update(schema.devices)
@@ -108,6 +119,8 @@ describe('schema CRUD round-trips', () => {
     });
     expect(updated?.name).toBe('reTerminal-1-renamed');
 
+    // Remove the referencing page first (device_pages FKs the device).
+    await client.delete(schema.devicePages).where(eq(schema.devicePages.id, page!.id));
     await client.delete(schema.devices).where(eq(schema.devices.id, device!.id));
     const deleted = await client.query.devices.findFirst({
       where: eq(schema.devices.id, device!.id),
@@ -250,10 +263,21 @@ describe('schema CRUD round-trips', () => {
       })
       .returning();
 
+    // Phase 2: a schedule belongs to a device PAGE (not the device directly),
+    // so create page 0 first and reference its id as the schedule's pageId.
+    const [page] = await client
+      .insert(schema.devicePages)
+      .values({
+        deviceId: device!.id,
+        pageOrder: 0,
+        defaultDashboardId: dashboard!.id,
+      })
+      .returning();
+
     const [schedule] = await client
       .insert(schema.schedules)
       .values({
-        deviceId: device!.id,
+        pageId: page!.id,
         dashboardId: dashboard!.id,
       })
       .returning();
@@ -264,7 +288,7 @@ describe('schema CRUD round-trips', () => {
     const found = await client.query.schedules.findFirst({
       where: eq(schema.schedules.id, schedule!.id),
     });
-    expect(found?.deviceId).toBe(device!.id);
+    expect(found?.pageId).toBe(page!.id);
 
     await client
       .update(schema.schedules)

@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router';
 import {
   createDevice,
   listDashboards,
-  assignDashboardToDevice,
+  setPageDefault,
   resolveImageBaseUrl,
   ApiError,
   type Dashboard,
@@ -160,7 +160,9 @@ async function handleAssign() {
   assignError.value = '';
   assigning.value = true;
   try {
-    await assignDashboardToDevice(deviceId.value, selectedDashboardId.value);
+    // The per-device default dashboard is page 0's default (Phase 2); this
+    // materializes page 0 for the freshly-created device.
+    await setPageDefault(deviceId.value, 0, selectedDashboardId.value);
     step.value = 'token';
   } catch (err) {
     if (err instanceof ApiError) {

@@ -531,9 +531,9 @@ describe('schedule CRUD operations (page-scoped)', () => {
 
     await createScheduleEntry(db, pageId, dashboardId, '08:00', '12:00');
 
-    await expect(
-      createScheduleEntry(db, pageId, dashboardId, '10:00', '14:00'),
-    ).rejects.toThrow(ScheduleOverlapError);
+    await expect(createScheduleEntry(db, pageId, dashboardId, '10:00', '14:00')).rejects.toThrow(
+      ScheduleOverlapError,
+    );
   });
 
   it('allows adjacent (non-overlapping) entries', async () => {
@@ -577,9 +577,9 @@ describe('schedule CRUD operations (page-scoped)', () => {
     await createScheduleEntry(db, pageId, dashboardId, '08:00', '12:00');
     const entry2 = await createScheduleEntry(db, pageId, dashboardId, '14:00', '18:00');
 
-    await expect(
-      updateScheduleEntry(db, entry2.id, { startTime: '10:00' }),
-    ).rejects.toThrow(ScheduleOverlapError);
+    await expect(updateScheduleEntry(db, entry2.id, { startTime: '10:00' })).rejects.toThrow(
+      ScheduleOverlapError,
+    );
   });
 
   it('allows update of an entry to its own time range', async () => {
@@ -660,8 +660,14 @@ describe('resolveDashboardForPage — totality property', () => {
         fc.array(scheduleArb, { maxLength: 12 }),
         // pageOrder for the page we create + query
         fc.integer({ min: 0, max: 3 }),
-        // query time (epoch ms within a plausible range)
-        fc.date({ min: new Date('2020-01-01T00:00:00Z'), max: new Date('2030-01-01T00:00:00Z') }),
+        // query time (epoch ms within a plausible range). noInvalidDate keeps
+        // fast-check from emitting an Invalid Date, which would otherwise reach
+        // Intl.DateTimeFormat.formatToParts and throw "Invalid time value".
+        fc.date({
+          min: new Date('2020-01-01T00:00:00Z'),
+          max: new Date('2030-01-01T00:00:00Z'),
+          noInvalidDate: true,
+        }),
         // which dashboard is the page default
         fc.integer({ min: 0, max: 3 }),
         fc.constantFrom('UTC', 'America/New_York', 'Asia/Tokyo', 'Europe/Rome'),

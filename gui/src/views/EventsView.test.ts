@@ -38,7 +38,6 @@ function makeDevice(overrides: Partial<Device> = {}): Device {
     conversionThreshold: 128,
     imageFormat: 'png',
     screenType: null,
-    activeDashboardId: null,
     createdAt: '2024-01-01T00:00:00.000Z',
     ...overrides,
   };

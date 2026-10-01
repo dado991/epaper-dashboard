@@ -398,14 +398,28 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
       }
 
       // Renders are device-scoped (the Device_Profile drives resolution and
-      // conversion). Re-render the dashboard for every device that currently
-      // has it assigned as its active dashboard. NOTE (Phase 1): this renders
-      // per referencing device; Phase 2/3 will refine target selection.
-      const targetDevices = await db.query.devices.findMany({
-        where: eq(schema.devices.activeDashboardId, id),
+      // conversion). Re-render the dashboard for every device that references
+      // it through one of its pages — either as a page default
+      // (`device_pages.defaultDashboardId`) or via a page schedule
+      // (`schedules.dashboardId` on one of the device's pages). Phase 2: the
+      // per-device `activeDashboardId` is gone; targets are resolved via pages.
+      const defaultPages = await db.query.devicePages.findMany({
+        where: eq(schema.devicePages.defaultDashboardId, id),
       });
+      const scheduleRows = await db
+        .select({ deviceId: schema.devicePages.deviceId })
+        .from(schema.schedules)
+        .innerJoin(schema.devicePages, eq(schema.schedules.pageId, schema.devicePages.id))
+        .where(eq(schema.schedules.dashboardId, id));
 
-      if (targetDevices.length === 0) {
+      const targetDeviceIds = [
+        ...new Set<number>([
+          ...defaultPages.map((p) => p.deviceId),
+          ...scheduleRows.map((r) => r.deviceId),
+        ]),
+      ];
+
+      if (targetDeviceIds.length === 0) {
         return reply
           .code(409)
           .send({ error: 'Dashboard is not assigned to any device' });
@@ -413,7 +427,7 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
 
       try {
         const results = await Promise.all(
-          targetDevices.map((device) => options.renderer!.renderNow(id, device.id)),
+          targetDeviceIds.map((deviceId) => options.renderer!.renderNow(id, deviceId)),
         );
         if (results.some((result) => !result)) {
           return reply.code(503).send({ error: 'Render failed' });

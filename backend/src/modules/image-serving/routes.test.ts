@@ -9,11 +9,13 @@
  * - Content-Type derived from the device's imageFormat (Req 1.4, 6.1)
  * - Conditional request returns 304 when unchanged (Req 6.4)
  * - Image endpoint is only on the LAN port, not admin (Req 6.5)
+ * - Page selection via the optional 0-based `?page=` query parameter: omitted →
+ *   page 0 (Req 2.3.2); explicit pages resolve independently; out-of-range →
+ *   404; invalid param → 400 (Req 2.3.2, 2.3.3)
  */
 
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq } from 'drizzle-orm';
 import { buildApp } from '../../app.js';
 import { createTestDb } from '../../db/testHelpers.js';
 import type { DbClient } from '../../db/client.js';
@@ -83,9 +85,60 @@ describe('image-serving endpoint (GET /image)', () => {
   });
 
   /**
+   * Helper: inserts a dashboard row with the current schema (screen-specific
+   * fields now live on the device, so dashboards only carry name / layout /
+   * orientation).
+   */
+  async function seedDashboard(name = 'Test Dashboard'): Promise<number> {
+    const [dashboard] = await db
+      .insert(schema.dashboards)
+      .values({
+        name,
+        layoutTemplate: 'single',
+        orientation: 'landscape',
+      })
+      .returning();
+    return dashboard!.id;
+  }
+
+  /**
+   * Helper: inserts a `device_pages` row for the device at the given 0-based
+   * page order with the given default dashboard. This is how a dashboard is
+   * assigned to a device page in the Phase 2 model (the former
+   * `devices.activeDashboardId` was removed — the per-device default now lives
+   * on page 0's `device_pages.defaultDashboardId`).
+   */
+  async function seedDevicePage(
+    deviceId: number,
+    pageOrder: number,
+    defaultDashboardId: number,
+  ): Promise<void> {
+    await db.insert(schema.devicePages).values({ deviceId, pageOrder, defaultDashboardId });
+  }
+
+  /**
+   * Helper: inserts a render_cache row for the (dashboardId, deviceId) pair.
+   */
+  async function seedRenderCache(
+    dashboardId: number,
+    deviceId: number,
+    imageData: Buffer,
+    dataHash: string,
+  ): Promise<void> {
+    await db.insert(schema.renderCache).values({
+      dashboardId,
+      deviceId,
+      imageData,
+      dataHash,
+      generatedAt: new Date().toISOString(),
+    });
+  }
+
+  /**
    * Helper: creates a dashboard and a device (with a Device_Profile), assigns
-   * the dashboard to the device, and optionally seeds the per-device render
-   * cache keyed by (dashboardId, deviceId).
+   * the dashboard to the device's page 0 via a `device_pages` row, and
+   * optionally seeds the per-device render cache keyed by (dashboardId,
+   * deviceId).
    *
    * `imageFormat` lets content-type tests create devices with a specific format;
    * the served Content-Type derives from the device's imageFormat, so the
@@ -96,16 +149,7 @@ describe('image-serving endpoint (GET /image)', () => {
     imageFormat?: ImageFormat;
     dataHash?: string;
   }): Promise<{ deviceToken: string; deviceId: number; dashboardId: number }> {
-    // Create a dashboard — dashboards no longer carry resolution/colorMode;
-    // those live on the device's Device_Profile now.
-    const [dashboard] = await db
-      .insert(schema.dashboards)
-      .values({
-        name: 'Test Dashboard',
-        layoutTemplate: 'single',
-        orientation: 'landscape',
-      })
-      .returning();
+    const dashboardId = await seedDashboard();
 
     // Create a device with the new Device_Profile fields.
     const device = await createDevice(db, {
@@ -118,25 +162,16 @@ describe('image-serving endpoint (GET /image)', () => {
       imageFormat: opts?.imageFormat ?? 'png',
     });
 
-    // Assign dashboard to device
-    await db
-      .update(schema.devices)
-      .set({ activeDashboardId: dashboard!.id })
-      .where(eq(schema.devices.id, device.id));
+    // Assign the dashboard to the device's page 0 (Phase 2 model).
+    await seedDevicePage(device.id, 0, dashboardId);
 
     // Populate the per-device render cache unless skipped
     if (!opts?.skipCache) {
       const testImage = await createTestPng();
-      await db.insert(schema.renderCache).values({
-        dashboardId: dashboard!.id,
-        deviceId: device.id,
-        imageData: testImage,
-        dataHash: opts?.dataHash ?? 'abc123hash',
-        generatedAt: new Date().toISOString(),
-      });
+      await seedRenderCache(dashboardId, device.id, testImage, opts?.dataHash ?? 'abc123hash');
     }
 
-    return { deviceToken: device.deviceToken, deviceId: device.id, dashboardId: dashboard!.id };
+    return { deviceToken: device.deviceToken, deviceId: device.id, dashboardId };
   }
 
   describe('authentication (Req 1.3, 1.4)', () => {
@@ -204,8 +239,9 @@ describe('image-serving endpoint (GET /image)', () => {
       expect(resp.rawPayload.length).toBeGreaterThan(0);
     });
 
-    it('returns 404 when device has no assigned dashboard', async () => {
-      // Create a device without a dashboard assignment
+    it('returns 404 when the device has no pages (page 0 does not exist)', async () => {
+      // Create a device with no device_pages rows at all. Resolving page 0 for
+      // such a device returns null → 404 'Page not found' (Req 2.3.3).
       const device = await createDevice(db, {
         name: 'Unassigned Device',
         resolutionWidth: 800,
@@ -222,7 +258,7 @@ describe('image-serving endpoint (GET /image)', () => {
       });
 
       expect(resp.statusCode).toBe(404);
-      expect(resp.json()).toEqual({ error: 'No dashboard assigned to this device' });
+      expect(resp.json()).toEqual({ error: 'Page not found' });
     });
   });
 
@@ -234,14 +270,7 @@ describe('image-serving endpoint (GET /image)', () => {
      */
     it('serves each device its own cached image for the same dashboard', async () => {
       // Create a single shared dashboard.
-      const [dashboard] = await db
-        .insert(schema.dashboards)
-        .values({
-          name: 'Shared Dashboard',
-          layoutTemplate: 'single',
-          orientation: 'landscape',
-        })
-        .returning();
+      const dashboardId = await seedDashboard('Shared Dashboard');
 
       // Two devices assigned to it, each with a distinct cached image + hash.
       const deviceA = await createDevice(db, {
@@ -263,14 +292,8 @@ describe('image-serving endpoint (GET /image)', () => {
         imageFormat: 'png',
       });
 
-      await db
-        .update(schema.devices)
-        .set({ activeDashboardId: dashboard!.id })
-        .where(eq(schema.devices.id, deviceA.id));
-      await db
-        .update(schema.devices)
-        .set({ activeDashboardId: dashboard!.id })
-        .where(eq(schema.devices.id, deviceB.id));
+      await seedDevicePage(deviceA.id, 0, dashboardId);
+      await seedDevicePage(deviceB.id, 0, dashboardId);
 
       const imageA = await sharp({
         create: { width: 800, height: 480, channels: 3, background: { r: 0, g: 0, b: 0 } },
@@ -283,20 +306,8 @@ describe('image-serving endpoint (GET /image)', () => {
         .png()
         .toBuffer();
 
-      await db.insert(schema.renderCache).values({
-        dashboardId: dashboard!.id,
-        deviceId: deviceA.id,
-        imageData: imageA,
-        dataHash: 'hash-device-a',
-        generatedAt: new Date().toISOString(),
-      });
-      await db.insert(schema.renderCache).values({
-        dashboardId: dashboard!.id,
-        deviceId: deviceB.id,
-        imageData: imageB,
-        dataHash: 'hash-device-b',
-        generatedAt: new Date().toISOString(),
-      });
+      await seedRenderCache(dashboardId, deviceA.id, imageA, 'hash-device-a');
+      await seedRenderCache(dashboardId, deviceB.id, imageB, 'hash-device-b');
 
       const respA = await imageApp.inject({
         method: 'GET',
@@ -323,15 +334,8 @@ describe('image-serving endpoint (GET /image)', () => {
      * cached must trigger a fresh render for itself — never serve the other
      * device's cached image.
      */
-    it('renders fresh for a device with no cache row rather than serving another device\'s image', async () => {
-      const [dashboard] = await db
-        .insert(schema.dashboards)
-        .values({
-          name: 'Shared Dashboard',
-          layoutTemplate: 'single',
-          orientation: 'landscape',
-        })
-        .returning();
+    it("renders fresh for a device with no cache row rather than serving another device's image", async () => {
+      const dashboardId = await seedDashboard('Shared Dashboard');
 
       const cachedDevice = await createDevice(db, {
         name: 'Cached Device',
@@ -352,14 +356,8 @@ describe('image-serving endpoint (GET /image)', () => {
         imageFormat: 'png',
       });
 
-      await db
-        .update(schema.devices)
-        .set({ activeDashboardId: dashboard!.id })
-        .where(eq(schema.devices.id, cachedDevice.id));
-      await db
-        .update(schema.devices)
-        .set({ activeDashboardId: dashboard!.id })
-        .where(eq(schema.devices.id, freshDevice.id));
+      await seedDevicePage(cachedDevice.id, 0, dashboardId);
+      await seedDevicePage(freshDevice.id, 0, dashboardId);
 
       const cachedImage = await sharp({
         create: { width: 800, height: 480, channels: 3, background: { r: 0, g: 0, b: 0 } },
@@ -368,13 +366,7 @@ describe('image-serving endpoint (GET /image)', () => {
         .toBuffer();
 
       // Only the cached device has a render_cache row.
-      await db.insert(schema.renderCache).values({
-        dashboardId: dashboard!.id,
-        deviceId: cachedDevice.id,
-        imageData: cachedImage,
-        dataHash: 'cached-device-hash',
-        generatedAt: new Date().toISOString(),
-      });
+      await seedRenderCache(dashboardId, cachedDevice.id, cachedImage, 'cached-device-hash');
 
       const resp = await imageApp.inject({
         method: 'GET',
@@ -383,7 +375,7 @@ describe('image-serving endpoint (GET /image)', () => {
 
       // A fresh render was triggered for the fresh device specifically.
       expect(mockFetcher).toHaveBeenCalledWith(
-        `http://localhost:8082/internal/render/${dashboard!.id}?device=${freshDevice.id}`,
+        `http://localhost:8082/internal/render/${dashboardId}?device=${freshDevice.id}`,
         800,
         480,
       );
@@ -397,14 +389,7 @@ describe('image-serving endpoint (GET /image)', () => {
       // App without a renderer — cache-miss cannot be filled.
       const noRenderApp = buildApp({ listener: 'image', db });
 
-      const [dashboard] = await db
-        .insert(schema.dashboards)
-        .values({
-          name: 'Shared Dashboard',
-          layoutTemplate: 'single',
-          orientation: 'landscape',
-        })
-        .returning();
+      const dashboardId = await seedDashboard('Shared Dashboard');
 
       const device = await createDevice(db, {
         name: 'No-Cache Device',
@@ -415,10 +400,7 @@ describe('image-serving endpoint (GET /image)', () => {
         conversionAlgorithm: 'dither',
         imageFormat: 'png',
       });
-      await db
-        .update(schema.devices)
-        .set({ activeDashboardId: dashboard!.id })
-        .where(eq(schema.devices.id, device.id));
+      await seedDevicePage(device.id, 0, dashboardId);
 
       try {
         const resp = await noRenderApp.inject({
@@ -564,6 +546,133 @@ describe('image-serving endpoint (GET /image)', () => {
 
       expect(resp.statusCode).toBe(503);
       expect(resp.json()).toEqual({ error: 'Image not yet available' });
+    });
+  });
+
+  describe('page selection via ?page= (Req 2.3.2, 2.3.3)', () => {
+    /**
+     * Seeds a device with two pages (0 and 1), each with its own default
+     * dashboard and its own (dashboardId, deviceId) render_cache row.
+     */
+    async function seedTwoPageDevice(): Promise<{
+      deviceToken: string;
+      deviceId: number;
+      page0Dashboard: number;
+      page1Dashboard: number;
+      page0Image: Buffer;
+      page1Image: Buffer;
+    }> {
+      const page0Dashboard = await seedDashboard('Page 0 Dashboard');
+      const page1Dashboard = await seedDashboard('Page 1 Dashboard');
+
+      const device = await createDevice(db, {
+        name: 'Two-Page Device',
+        resolutionWidth: 800,
+        resolutionHeight: 480,
+        orientation: 'landscape',
+        colorModel: '1bit-mono',
+        conversionAlgorithm: 'dither',
+        imageFormat: 'png',
+      });
+
+      await seedDevicePage(device.id, 0, page0Dashboard);
+      await seedDevicePage(device.id, 1, page1Dashboard);
+
+      // Distinct images so page 0 vs page 1 are distinguishable by bytes.
+      const page0Image = await sharp({
+        create: { width: 800, height: 480, channels: 3, background: { r: 0, g: 0, b: 0 } },
+      })
+        .png()
+        .toBuffer();
+      const page1Image = await sharp({
+        create: { width: 800, height: 480, channels: 3, background: { r: 255, g: 255, b: 255 } },
+      })
+        .png()
+        .toBuffer();
+
+      await seedRenderCache(page0Dashboard, device.id, page0Image, 'page-0-hash');
+      await seedRenderCache(page1Dashboard, device.id, page1Image, 'page-1-hash');
+
+      return {
+        deviceToken: device.deviceToken,
+        deviceId: device.id,
+        page0Dashboard,
+        page1Dashboard,
+        page0Image,
+        page1Image,
+      };
+    }
+
+    it('omitted page serves page 0 — identical to explicitly requesting page 0 (Req 2.3.2)', async () => {
+      const { deviceToken, page0Image } = await seedTwoPageDevice();
+
+      const omitted = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}`,
+      });
+      const explicit = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}&page=0`,
+      });
+
+      expect(omitted.statusCode).toBe(200);
+      expect(explicit.statusCode).toBe(200);
+
+      // Omitting the page is equivalent to requesting page 0: same ETag + bytes.
+      expect(omitted.headers['etag']).toBe('"page-0-hash"');
+      expect(omitted.headers['etag']).toBe(explicit.headers['etag']);
+      expect(Buffer.from(omitted.rawPayload).equals(page0Image)).toBe(true);
+      expect(Buffer.from(omitted.rawPayload).equals(Buffer.from(explicit.rawPayload))).toBe(true);
+    });
+
+    it('explicit ?page=0 and ?page=1 resolve independently to their own dashboards', async () => {
+      const { deviceToken, page0Image, page1Image } = await seedTwoPageDevice();
+
+      const page0 = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}&page=0`,
+      });
+      const page1 = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}&page=1`,
+      });
+
+      expect(page0.statusCode).toBe(200);
+      expect(page1.statusCode).toBe(200);
+
+      // Each page serves its own dashboard's cached image — distinct ETags/bytes.
+      expect(page0.headers['etag']).toBe('"page-0-hash"');
+      expect(page1.headers['etag']).toBe('"page-1-hash"');
+      expect(Buffer.from(page0.rawPayload).equals(page0Image)).toBe(true);
+      expect(Buffer.from(page1.rawPayload).equals(page1Image)).toBe(true);
+      expect(Buffer.from(page0.rawPayload).equals(Buffer.from(page1.rawPayload))).toBe(false);
+    });
+
+    it('out-of-range ?page=N returns 404 when the device has no page at that order (Req 2.3.3)', async () => {
+      // The two-page device has pages 0 and 1 only; page 2 does not exist.
+      const { deviceToken } = await seedTwoPageDevice();
+
+      const resp = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}&page=2`,
+      });
+
+      expect(resp.statusCode).toBe(404);
+      expect(resp.json()).toEqual({ error: 'Page not found' });
+    });
+
+    it('invalid page parameter returns 400', async () => {
+      const { deviceToken } = await seedDeviceWithDashboard();
+
+      for (const badPage of ['-1', 'abc', '']) {
+        const resp = await imageApp.inject({
+          method: 'GET',
+          url: `/image?device_token=${deviceToken}&page=${badPage}`,
+        });
+
+        expect(resp.statusCode).toBe(400);
+        expect(resp.json()).toEqual({ error: 'Invalid page parameter' });
+      }
     });
   });
 

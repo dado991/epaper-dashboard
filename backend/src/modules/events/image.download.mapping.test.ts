@@ -123,6 +123,20 @@ describe('image-download event capture (GET /image) — Property 5', () => {
   }
 
   /**
+   * Assigns a dashboard to a device via the Phase 2 page model: inserts page 0
+   * for the device with `defaultDashboardId = dashboardId`, so the image
+   * endpoint resolves page 0 to that dashboard (the former
+   * `devices.activeDashboardId` was removed).
+   */
+  async function assignDashboard(deviceId: number, dashboardId: number): Promise<void> {
+    await db.insert(schema.devicePages).values({
+      deviceId,
+      pageOrder: 0,
+      defaultDashboardId: dashboardId,
+    });
+  }
+
+  /**
    * Asserts exactly one image-download event exists, its description contains
    * the expected status substring, and its refs match. Assumes the events table
    * held no image-download events before the request that produced it.
@@ -190,10 +204,7 @@ describe('image-download event capture (GET /image) — Property 5', () => {
     try {
       const { token, id: deviceId } = await makeDevice('Dashboard Device');
       const dashboardId = await makeDashboard('Assigned Dashboard');
-      await db
-        .update(schema.devices)
-        .set({ activeDashboardId: dashboardId })
-        .where(eq(schema.devices.id, deviceId));
+      await assignDashboard(deviceId, dashboardId);
       await clearEvents(db);
 
       const resp = await app.inject({ method: 'GET', url: `/image?device_token=${token}` });
@@ -210,10 +221,7 @@ describe('image-download event capture (GET /image) — Property 5', () => {
     try {
       const { token, id: deviceId } = await makeDevice('Cached Device');
       const dashboardId = await makeDashboard('Cached Dashboard');
-      await db
-        .update(schema.devices)
-        .set({ activeDashboardId: dashboardId })
-        .where(eq(schema.devices.id, deviceId));
+      await assignDashboard(deviceId, dashboardId);
 
       const dataHash = 'cached-hash-200';
       await db.insert(schema.renderCache).values({
@@ -297,10 +305,7 @@ describe('image-download event capture (GET /image) — Property 5', () => {
             } else if (scenario === '503') {
               const { token, id } = await makeDevice(deviceName);
               const dashboardId = await makeDashboard(`${deviceName}-dash`);
-              await db
-                .update(schema.devices)
-                .set({ activeDashboardId: dashboardId })
-                .where(eq(schema.devices.id, id));
+              await assignDashboard(id, dashboardId);
               expectedStatus = 503;
               expectedDeviceId = id;
               expectedDashboardId = dashboardId;
@@ -309,10 +314,7 @@ describe('image-download event capture (GET /image) — Property 5', () => {
               // 200 or 304: seed a cached image.
               const { token, id } = await makeDevice(deviceName);
               const dashboardId = await makeDashboard(`${deviceName}-dash`);
-              await db
-                .update(schema.devices)
-                .set({ activeDashboardId: dashboardId })
-                .where(eq(schema.devices.id, id));
+              await assignDashboard(id, dashboardId);
               const dataHash = `hash-${Math.random().toString(36).slice(2)}`;
               await db.insert(schema.renderCache).values({
                 dashboardId,
@@ -343,9 +345,11 @@ describe('image-download event capture (GET /image) — Property 5', () => {
             await expectSingleImageDownload(expectedStatus, expectedDeviceId, expectedDashboardId);
           } finally {
             await app.close();
-            // Reset all state so the next iteration starts clean.
+            // Reset all state so the next iteration starts clean. device_pages
+            // must go before devices/dashboards (it FKs both).
             await db.delete(schema.events);
             await db.delete(schema.renderCache);
+            await db.delete(schema.devicePages);
             await db.delete(schema.devices);
             await db.delete(schema.dashboards);
           }

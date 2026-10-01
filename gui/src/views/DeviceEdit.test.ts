@@ -6,9 +6,11 @@ import {
   getDevice,
   updateDevice,
   listDashboards,
-  assignDashboardToDevice,
+  listDevicePages,
+  setPageDefault,
   type Device,
   type Dashboard,
+  type DevicePage,
 } from '../api';
 
 /**
@@ -27,8 +29,10 @@ import {
  *   resolutionHeight → number input (device-height, same section) → number
  *   orientation      → AppSegmented (device-orientation) → 'landscape'|'portrait'
  *   colorMode        → AppSegmented (device-color-mode) → 'monochrome'|'color'
- * Dashboard assignment → AppSelect (assign-dashboard-select) calling
- *   assignDashboardToDevice(id, number) — the id arg is asserted to be a number.
+ * Default dashboard assignment → AppSelect (assign-dashboard-select) calling
+ *   setPageDefault(deviceId, 0, number) — the page-0 default is the per-device
+ *   default dashboard in the Phase 2 page model; the dashboard-id arg is
+ *   asserted to be a number.
  *
  * The view loads via getDevice(id) on mount and embeds an EventLog fed by
  * useEventLog (which imports listEvents from ../api). It also uses
@@ -51,7 +55,8 @@ vi.mock('../api', async (importOriginal) => {
     updateDevice: vi.fn(),
     regenerateDeviceToken: vi.fn(),
     listDashboards: vi.fn(),
-    assignDashboardToDevice: vi.fn(),
+    listDevicePages: vi.fn(),
+    setPageDefault: vi.fn(),
     resolveImageBaseUrl: vi.fn().mockResolvedValue('http://lan.local:8081'),
     // useEventLog imports listEvents from this module; keep it inert.
     listEvents: vi.fn().mockResolvedValue([]),
@@ -65,9 +70,21 @@ vi.mock('../composables/useConfirmDialog', () => ({
 const getDeviceMock = vi.mocked(getDevice);
 const updateDeviceMock = vi.mocked(updateDevice);
 const listDashboardsMock = vi.mocked(listDashboards);
-const assignDashboardToDeviceMock = vi.mocked(assignDashboardToDevice);
+const listDevicePagesMock = vi.mocked(listDevicePages);
+const setPageDefaultMock = vi.mocked(setPageDefault);
 
 const DEVICE_ID = 7;
+
+function makePage(overrides: Partial<DevicePage> = {}): DevicePage {
+  return {
+    id: 1,
+    deviceId: DEVICE_ID,
+    pageOrder: 0,
+    defaultDashboardId: 1,
+    schedules: [],
+    ...overrides,
+  };
+}
 
 function makeDevice(overrides: Partial<Device> = {}): Device {
   return {
@@ -81,7 +98,6 @@ function makeDevice(overrides: Partial<Device> = {}): Device {
     conversionThreshold: 128,
     imageFormat: 'png',
     screenType: null,
-    activeDashboardId: null,
     createdAt: new Date().toISOString(),
     ...overrides,
   };
@@ -138,12 +154,11 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
     vi.clearAllMocks();
     getDeviceMock.mockResolvedValue(makeDevice());
     listDashboardsMock.mockResolvedValue([]);
+    listDevicePagesMock.mockResolvedValue([]);
     updateDeviceMock.mockImplementation(async (_id, patch) => makeDevice(patch));
-    assignDashboardToDeviceMock.mockResolvedValue({
-      success: true,
-      deviceId: DEVICE_ID,
-      dashboardId: 1,
-    });
+    setPageDefaultMock.mockImplementation(async (_deviceId, pageOrder, dashboardId) =>
+      makePage({ pageOrder, defaultDashboardId: dashboardId }),
+    );
   });
 
   it('submits a string name, numeric resolutions, and string enums for orientation + profile (Req 6.5, 7.3)', async () => {
@@ -226,8 +241,9 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
     expect(patch.imageFormat).toBe('bmp');
   });
 
-  it('dashboard assignment (AppSelect) calls assignDashboardToDevice with a numeric dashboard id (Req 7.3)', async () => {
-    getDeviceMock.mockResolvedValue(makeDevice({ activeDashboardId: null }));
+  it('default dashboard assignment (AppSelect) calls setPageDefault(deviceId, 0, numericDashboardId) (Req 7.3)', async () => {
+    getDeviceMock.mockResolvedValue(makeDevice());
+    listDevicePagesMock.mockResolvedValue([]);
     listDashboardsMock.mockResolvedValue([
       makeDashboard({ id: 3, name: 'Home' }),
       makeDashboard({ id: 5, name: 'Office' }),
@@ -244,10 +260,12 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
     await get(wrapper, 'assign-dashboard-btn').trigger('click');
     await flushPromises();
 
-    expect(assignDashboardToDeviceMock).toHaveBeenCalledTimes(1);
-    const [deviceId, dashboardId] = assignDashboardToDeviceMock.mock.calls[0]!;
+    // The per-device default dashboard is page 0's default (Phase 2).
+    expect(setPageDefaultMock).toHaveBeenCalledTimes(1);
+    const [deviceId, pageOrder, dashboardId] = setPageDefaultMock.mock.calls[0]!;
     expect(typeof deviceId).toBe('number');
     expect(deviceId).toBe(DEVICE_ID);
+    expect(pageOrder).toBe(0);
     expect(typeof dashboardId).toBe('number');
     expect(dashboardId).toBe(5);
   });

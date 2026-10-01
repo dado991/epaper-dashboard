@@ -1,10 +1,16 @@
 /**
  * Device image-serving endpoint (Requirements 1.3, 1.4, 6.1–6.5).
  *
- * `GET /image?device_token=...` on the LAN-only port. Resolves the device by
- * device token (constant-time hash comparison), reads the cached render for
- * the device's active dashboard, and serves the image with conditional
- * request support (ETag / If-None-Match / Last-Modified / If-Modified-Since).
+ * `GET /image?device_token=...&page=<n>` on the LAN-only port. Resolves the
+ * device by device token (constant-time hash comparison), resolves the
+ * dashboard for the requested 0-based page (page omitted → page 0, Req 2.3.2),
+ * reads the cached render for that `(dashboardId, deviceId)` pair, and serves
+ * the image with conditional request support (ETag / If-None-Match /
+ * Last-Modified / If-Modified-Since).
+ *
+ * The page is selected purely by the query parameter each request — no
+ * server-side "current page" state (Req 2.3, 2.3.4). A page that does not
+ * exist for the device resolves to null → HTTP 404 (Req 2.3.3).
  *
  * If no cached render exists, synchronously triggers a render (bounded by
  * a timeout) rather than returning an empty/error response (Requirement 6.2).
@@ -17,7 +23,7 @@ import * as schema from '../../db/schema.js';
 import { findDeviceByToken } from '../devices/service.js';
 import { recordEvent } from '../events/recorder.js';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
-import { resolveDashboardForDevice } from '../scheduler/scheduleResolution.js';
+import { resolveDashboardForPage } from '../scheduler/scheduleResolution.js';
 
 /** Uniform 401 response body — identical regardless of failure reason (Req 1.4). */
 const UNAUTHORIZED_RESPONSE = { error: 'Unauthorized' };
@@ -51,7 +57,9 @@ export interface ImageServingOptions {
 export function registerImageServingRoutes(app: FastifyInstance, options: ImageServingOptions): void {
   const { db, renderer, renderTimeoutMs = 30_000 } = options;
 
-  app.get<{ Querystring: { device_token?: string } }>('/image', async (request, reply) => {
+  app.get<{ Querystring: { device_token?: string; page?: string } }>(
+    '/image',
+    async (request, reply) => {
     /**
      * Records one `image-download` trace event per terminal response
      * (Req 2.1–2.5). The HTTP status is the first integer in the description
@@ -82,6 +90,23 @@ export function registerImageServingRoutes(app: FastifyInstance, options: ImageS
       return reply.status(401).send(UNAUTHORIZED_RESPONSE);
     }
 
+    // Resolve the requested page (Req 2.3). The page is selected purely by the
+    // optional 0-based `page` query parameter — no server-side page state
+    // (Req 2.3.4). Omitted → page 0 (Req 2.3.2). If provided it must be a
+    // non-negative integer; a negative or non-integer value is a bad request.
+    const rawPage = request.query.page;
+    let pageOrder = 0;
+    if (rawPage !== undefined) {
+      // Number('') and Number('  ') coerce to 0, so reject empty/blank input
+      // explicitly rather than silently treating it as page 0.
+      const parsed = rawPage.trim() === '' ? NaN : Number(rawPage);
+      if (!Number.isInteger(parsed) || parsed < 0) {
+        traceImageDownload(400, `invalid page '${rawPage}'`, null, null);
+        return reply.status(400).send({ error: 'Invalid page parameter' });
+      }
+      pageOrder = parsed;
+    }
+
     // Look up device by token (constant-time hash comparison)
     const device = await findDeviceByToken(db, deviceToken);
 
@@ -95,21 +120,22 @@ export function registerImageServingRoutes(app: FastifyInstance, options: ImageS
     const settingsRow = await db.query.settings.findFirst();
     const timezone = settingsRow?.timezone ?? 'UTC';
 
-    // Resolve which dashboard to serve via schedule-based resolution
-    // (Requirement 7.2-7.4). Queries active schedules for the device,
-    // falls back to activeDashboardId if no schedule matches.
-    const dashboardId = await resolveDashboardForDevice(
+    // Resolve which dashboard to serve for the requested page (Req 2.3, 2.4).
+    // Matches the page's active schedules and falls back to the page's NOT NULL
+    // default dashboard. Returns null only when the page does not exist for
+    // this device (Req 2.3.3) — an existing page always resolves (Req 2.2.4).
+    const dashboardId = await resolveDashboardForPage(
       db,
       device.id,
-      device.activeDashboardId,
+      pageOrder,
       undefined,
       timezone,
     );
 
-    if (!dashboardId) {
-      // Device has no assigned dashboard — nothing to serve
-      traceImageDownload(404, 'no dashboard', device.id, null);
-      return reply.status(404).send({ error: 'No dashboard assigned to this device' });
+    if (dashboardId === null) {
+      // Page out of range — the device has no page at this order (Req 2.3.3).
+      traceImageDownload(404, `page ${pageOrder} not found`, device.id, null);
+      return reply.status(404).send({ error: 'Page not found' });
     }
 
     // Read the render cache for this (dashboard, device) pair — render_cache is

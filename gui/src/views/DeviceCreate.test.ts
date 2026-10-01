@@ -73,7 +73,6 @@ describe('DeviceCreate contract-valid payload (Batch 4b, Property 4)', () => {
       conversionThreshold: 128,
       imageFormat: 'png',
       screenType: null,
-      activeDashboardId: null,
       createdAt: new Date().toISOString(),
       deviceToken: 'tok_abc123',
     });

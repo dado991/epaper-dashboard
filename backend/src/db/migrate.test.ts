@@ -22,6 +22,31 @@ function applyMigrationSql(sqlite: Database.Database, migrationTag: string): voi
   }
 }
 
+/**
+ * Applies a single migration file the way drizzle's better-sqlite3 migrator
+ * does in production: as one unit INSIDE A TRANSACTION. This is the critical
+ * detail that `applyMigrationSql` (statement-by-statement, auto-commit) does
+ * NOT reproduce — SQLite's `PRAGMA foreign_keys` is a NO-OP while a transaction
+ * is open, so any `PRAGMA foreign_keys=OFF ... ON` toggle inside the file is
+ * silently ignored and FK enforcement stays at the connection's setting
+ * (production opens with `foreign_keys = ON`, see db/client.ts). Use this to
+ * reproduce the production migration path for FK-sensitive table rebuilds.
+ */
+function applyMigrationInTransaction(sqlite: Database.Database, migrationTag: string): void {
+  const sqlPath = path.join(migrationsFolder, `${migrationTag}.sql`);
+  const raw = readFileSync(sqlPath, 'utf8');
+  const statements = raw
+    .split('--> statement-breakpoint')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  const runAll = sqlite.transaction(() => {
+    for (const stmt of statements) {
+      sqlite.exec(stmt);
+    }
+  });
+  runAll();
+}
+
 /** Migration tags applied before 0006 adds the language/locale columns. */
 const MIGRATIONS_BEFORE_0006 = [
   '0000_calm_big_bertha',
@@ -570,6 +595,133 @@ describe('migration 0010: device_pages creation + schedule re-parenting on a pop
     for (const s of schedules) {
       expect(pages.some((p) => p.id === s.page_id)).toBe(true);
     }
+
+    sqlite.close();
+  });
+
+  // Production reproduction (regression guard). The populated-DB test above
+  // runs 0010 statement-by-statement in auto-commit mode on a connection with
+  // foreign_keys at SQLite's default (OFF), so the migration's `DROP TABLE
+  // devices` succeeded even while device_pages/schedules/render_cache still
+  // referenced devices. Production is different on BOTH axes:
+  //   * db/client.ts opens the connection with `foreign_keys = ON`, and
+  //   * drizzle's better-sqlite3 migrator runs each migration file INSIDE A
+  //     TRANSACTION, where `PRAGMA foreign_keys=OFF/ON` is a no-op.
+  // So in production FK enforcement is ON for the whole migration and
+  // `DROP TABLE devices` must not be reachable while any table still references
+  // it. This test recreates both conditions (FK ON + single transaction) and
+  // seeds a render_cache row (an inbound FK the older test never seeded), so it
+  // FAILS on the PRAGMA-toggle version of 0010 and PASSES on the dependency-
+  // ordered rewrite.
+  it('applies 0010 with foreign_keys ON inside a transaction on a populated DB (prod repro)', () => {
+    const sqlite = new Database(dbPath);
+    // Match production: FK enforcement ON for the whole connection.
+    sqlite.pragma('foreign_keys = ON');
+    for (const tag of MIGRATIONS_BEFORE_0010) {
+      applyMigrationSql(sqlite, tag);
+    }
+
+    // Confirm the connection really has FK enforcement on (createDb/migrateAndOpen
+    // set this in production; the test mirrors it explicitly).
+    const fkState = sqlite.pragma('foreign_keys', { simple: true });
+    expect(fkState).toBe(1);
+
+    // Seed dashboards + devices + schedules.
+    sqlite
+      .prepare(`INSERT INTO dashboards (id, name, layout_template, orientation) VALUES (?, ?, ?, ?)`)
+      .run(1, 'Kitchen', 'single', 'landscape');
+    sqlite
+      .prepare(`INSERT INTO dashboards (id, name, layout_template, orientation) VALUES (?, ?, ?, ?)`)
+      .run(2, 'Office', '2x2', 'landscape');
+
+    const insertDevice = sqlite.prepare(
+      `INSERT INTO devices (id, name, device_token_hash, resolution_width, resolution_height, orientation, active_dashboard_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    insertDevice.run(1, 'has-default', 'hash-1', 800, 480, 'landscape', 1);
+    insertDevice.run(2, 'null-default-with-schedule', 'hash-2', 480, 800, 'portrait', null);
+    insertDevice.run(3, 'null-default-no-schedule', 'hash-3', 800, 480, 'landscape', null);
+
+    const insertSchedule = sqlite.prepare(
+      `INSERT INTO schedules (id, device_id, dashboard_id, days_of_week, start_time, end_time, priority, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    insertSchedule.run(10, 1, 1, null, '08:00', '12:00', 5, 1);
+    insertSchedule.run(11, 1, 2, '[1,2,3]', '12:00', '18:00', 3, 1);
+    insertSchedule.run(20, 2, 2, null, null, null, 0, 1);
+
+    // Seed at least one render_cache row — an inbound FK to devices. This is the
+    // row the original test never created; its presence makes `DROP TABLE
+    // devices` an FK violation when enforcement is on.
+    sqlite
+      .prepare(
+        `INSERT INTO render_cache (dashboard_id, device_id, image_data, data_hash, generated_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(1, 1, Buffer.from([0x1, 0x2, 0x3]), 'hash-rc', '2025-01-01T00:00:00.000Z');
+
+    // Apply 0010 EXACTLY as production does: inside a transaction, FK ON.
+    // On the broken (PRAGMA-toggle) SQL this throws
+    //   "FOREIGN KEY constraint failed" at `DROP TABLE devices`.
+    expect(() => applyMigrationInTransaction(sqlite, '0010_device_pages_and_schedule_pageid')).not.toThrow();
+
+    // Structure + data preserved identically to the auto-commit test.
+    const postDeviceCols = (
+      sqlite.prepare(`PRAGMA table_info('devices')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(postDeviceCols).not.toContain('active_dashboard_id');
+
+    const postScheduleCols = (
+      sqlite.prepare(`PRAGMA table_info('schedules')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(postScheduleCols).toContain('page_id');
+    expect(postScheduleCols).not.toContain('device_id');
+
+    const pages = sqlite
+      .prepare(`SELECT id, device_id, page_order, default_dashboard_id FROM device_pages ORDER BY device_id`)
+      .all() as Array<{ id: number; device_id: number; page_order: number; default_dashboard_id: number }>;
+    expect(pages).toHaveLength(2);
+    const page1 = pages.find((p) => p.device_id === 1);
+    const page2 = pages.find((p) => p.device_id === 2);
+    expect(page1?.page_order).toBe(0);
+    expect(page1?.default_dashboard_id).toBe(1);
+    expect(page2?.page_order).toBe(0);
+    expect(page2?.default_dashboard_id).toBe(2);
+    expect(pages.find((p) => p.device_id === 3)).toBeUndefined();
+
+    const schedules = sqlite
+      .prepare(`SELECT id, page_id FROM schedules ORDER BY id`)
+      .all() as Array<{ id: number; page_id: number }>;
+    expect(schedules).toHaveLength(3);
+    expect(schedules.find((s) => s.id === 10)?.page_id).toBe(page1?.id);
+    expect(schedules.find((s) => s.id === 11)?.page_id).toBe(page1?.id);
+    expect(schedules.find((s) => s.id === 20)?.page_id).toBe(page2?.id);
+
+    // render_cache recreated (empty is fine — regenerable cache, not preserved)
+    // and still has the composite (dashboard_id, device_id) primary key.
+    const renderCacheColumns = sqlite.prepare(`PRAGMA table_info('render_cache')`).all() as Array<{
+      name: string;
+      pk: number;
+    }>;
+    const rcNames = renderCacheColumns.map((c) => c.name);
+    expect(rcNames).toContain('device_id');
+    expect(rcNames).toContain('dashboard_id');
+    const pkColumns = renderCacheColumns.filter((c) => c.pk > 0).map((c) => c.name);
+    expect(pkColumns.sort()).toEqual(['dashboard_id', 'device_id']);
+    const rcCount = (
+      sqlite.prepare(`SELECT COUNT(*) AS n FROM render_cache`).get() as { n: number }
+    ).n;
+    expect(rcCount).toBe(0);
+
+    // The migration's TEMP stash tables were cleaned up.
+    const tempTables = sqlite
+      .prepare(`SELECT name FROM sqlite_temp_master WHERE type='table' AND name LIKE '_mig0010%'`)
+      .all() as Array<{ name: string }>;
+    expect(tempTables).toHaveLength(0);
+
+    // Full FK integrity check now that enforcement is on.
+    const fkViolations = sqlite.pragma('foreign_key_check') as Array<unknown>;
+    expect(fkViolations).toHaveLength(0);
 
     sqlite.close();
   });

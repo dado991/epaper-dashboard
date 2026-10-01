@@ -473,7 +473,6 @@ describe('Cross-form control-mapping matrix — migrated forms preserve their su
       conversionThreshold: 128,
       imageFormat: 'png',
       screenType: null,
-      activeDashboardId: null,
       createdAt: new Date().toISOString(),
       deviceToken: 'tok_abc123',
     });
