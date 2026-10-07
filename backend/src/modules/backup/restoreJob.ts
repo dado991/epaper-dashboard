@@ -40,14 +40,14 @@ import { exportBackup } from './exportService.js';
 import { WIDGET_IMAGES_ASSET_DIR, type LogicalData } from './format.js';
 import { applyRestore } from './importService.js';
 import type { RestoreGate } from './restoreGate.js';
-import { transformToCurrent } from './transform.js';
+import { transformToCurrent, type SkippedItem } from './transform.js';
 import { validateArchive } from './validate.js';
 
 /** The ordered phases a restore passes through. */
 export type RestorePhase = 'validate' | 'transform' | 'snapshot' | 'quiesce' | 'apply' | 'finalize';
 
 /** Terminal/transient status of a restore job. */
-export type RestoreStatus = 'running' | 'completed' | 'failed';
+export type RestoreStatus = 'running' | 'completed' | 'failed' | 'needs-confirmation';
 
 /** A single ordered entry in a job's step log. */
 export interface RestoreStep {
@@ -75,6 +75,12 @@ export interface RestoreJobRecord {
   liveDataChanged: boolean;
   /** Path of the pre-restore safety snapshot, once it has been written. */
   safetySnapshotPath?: string;
+  /**
+   * Old-format rows that could not be migrated forward. Non-empty only when an
+   * older backup needs a user partial-restore / abort decision; empty for a
+   * clean upgrade or a current-version backup.
+   */
+  skipped?: SkippedItem[];
 }
 
 /**
@@ -119,6 +125,14 @@ export interface RestoreInput {
   zip: Buffer;
   /** When true, a missing referenced asset is a warning rather than an error. */
   lenientAssets: boolean;
+  /**
+   * When true, the operator has reviewed the skipped-rows report from an
+   * older-format backup and chosen to proceed with a PARTIAL restore (migrate
+   * everything mappable, drop the rest). When false (default) and the upgrade
+   * would skip rows, the job stops at `needs-confirmation` without mutating
+   * anything, so the GUI can present the partial / abort choice.
+   */
+  confirmPartial?: boolean;
 }
 
 /**
@@ -239,8 +253,36 @@ async function runRestore(
     // ── Phase 2: transform to the current format version ────────────────────
     step(job, 'transform', 'Transforming backup to the current format version');
     const fromVersion = result.manifest.backupFormatVersion;
-    const data: LogicalData = transformToCurrent(result.data, fromVersion);
+    const transformResult = transformToCurrent(result.data, fromVersion);
+    const data: LogicalData = transformResult.data;
     step(job, 'transform', `Backup transformed from format version ${fromVersion}`);
+
+    // When the upgrade had to drop old-format rows it could not migrate, pause
+    // for an explicit operator decision BEFORE touching any live data. The job
+    // ends (for now) in a non-terminal `needs-confirmation` status carrying the
+    // skip report; nothing has been mutated and no snapshot was taken. The GUI
+    // re-submits with `confirmPartial: true` to proceed with a partial restore,
+    // or the operator abandons the job to abort. A clean upgrade (no skips)
+    // falls through and restores transparently.
+    if (transformResult.skipped.length > 0 && !input.confirmPartial) {
+      job.skipped = transformResult.skipped;
+      job.status = 'needs-confirmation';
+      step(
+        job,
+        'transform',
+        `Backup is an older format and ${transformResult.skipped.length} item(s) ` +
+          `cannot be migrated; awaiting partial-restore confirmation. Live data not changed.`,
+      );
+      return;
+    }
+    if (transformResult.skipped.length > 0) {
+      job.skipped = transformResult.skipped;
+      step(
+        job,
+        'transform',
+        `Proceeding with partial restore; ${transformResult.skipped.length} unmigratable item(s) will be dropped.`,
+      );
+    }
 
     // ── Phase 3: safety snapshot of the CURRENT state (Req 8.1–8.3) ─────────
     // Captured before any live mutation. A snapshot failure throws here, so the

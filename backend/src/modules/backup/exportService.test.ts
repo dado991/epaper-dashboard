@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTestDb } from '../../db/testHelpers.js';
 import * as schema from '../../db/schema.js';
 import type { DbClient } from '../../db/client.js';
+import { LAYOUT_TEMPLATE_KEYS } from '../dashboards/layoutTemplates.js';
 import { exportBackup } from './exportService.js';
 import {
   CURRENT_BACKUP_FORMAT_VERSION,
@@ -447,6 +448,7 @@ function seedState(
   const expectedCounts: Record<EntityKind, number> = {
     settings: state.withSettings ? 1 : 0,
     appConfig: state.appConfig.length,
+    layouts: LAYOUT_TEMPLATE_KEYS.length,
     dashboards: state.dashboards.length,
     widgets: state.widgets.length,
     devices: state.devices.length,

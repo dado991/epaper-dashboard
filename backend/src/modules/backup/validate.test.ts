@@ -43,6 +43,7 @@ function emptyData(): LogicalData {
   return {
     settings: [],
     appConfig: [],
+    layouts: [],
     dashboards: [],
     widgets: [],
     devices: [],
@@ -148,6 +149,7 @@ describe('validateArchive — fixtures', () => {
 
   it('accepts a populated, referentially-consistent archive', () => {
     const data = emptyData();
+    data.layouts = [makeLayout(1)];
     data.dashboards = [makeDashboard(1), makeDashboard(2)];
     data.widgets = [makeWidget(1)];
     data.devices = [makeDevice(1)];
@@ -296,6 +298,7 @@ describe('validateArchive — fixtures', () => {
 
   it('fails on a dangling device_page -> device reference regardless of mode', () => {
     const data = emptyData();
+    data.layouts = [makeLayout(1)];
     data.dashboards = [makeDashboard(1)];
     // device_page references device 7, which does not exist.
     data.devices = [];
@@ -311,6 +314,7 @@ describe('validateArchive — fixtures', () => {
 
   it('fails on a dangling schedule -> device_page reference regardless of mode', () => {
     const data = emptyData();
+    data.layouts = [makeLayout(1)];
     data.dashboards = [makeDashboard(1)];
     // schedule references page 5 and dashboard 1; page 5 does not exist.
     data.schedules = [makeSchedule(1, 5, 1)];
@@ -325,6 +329,7 @@ describe('validateArchive — fixtures', () => {
 
   it('fails on a dangling dashboard_widget -> widget reference regardless of mode', () => {
     const data = emptyData();
+    data.layouts = [makeLayout(1)];
     data.dashboards = [makeDashboard(1)];
     data.widgets = []; // widget 1 referenced below does not exist
     data.dashboardWidgets = [makeDashboardWidget(1, 1, 0)];
@@ -378,6 +383,22 @@ describe('validateArchive — fixtures', () => {
 // be accurate; the validator ignores the rest).
 // ---------------------------------------------------------------------------
 
+/**
+ * The single built-in layout every fixture dashboard references. v2 archives
+ * require each dashboard's `layoutId` to resolve to a layout in the backup, so
+ * fixtures include this layout (id 1) whenever they include any dashboard.
+ */
+function makeLayout(id: number): LogicalData['layouts'][number] {
+  return {
+    id,
+    name: 'Single',
+    builtinKey: 'single',
+    readOnly: 1,
+    basePresetKey: 'single',
+    dividerPercentages: JSON.stringify({ columnSizes: [100], rowSizes: [100] }),
+  };
+}
+
 function makeDashboard(id: number): LogicalData['dashboards'][number] {
   return {
     id,
@@ -388,7 +409,9 @@ function makeDashboard(id: number): LogicalData['dashboards'][number] {
     boxBorderColor: '#000000',
     boxBackground: 'transparent',
     refreshIntervalSeconds: 10800,
-    layoutId: null,
+    // v2 archives require a resolvable layout reference; fixtures that add a
+    // dashboard also add the matching layout (id 1) via makeLayout.
+    layoutId: 1,
   };
 }
 
@@ -514,6 +537,10 @@ function isConsistent(g: FkGraph): boolean {
 /** Builds LogicalData from an FK graph (used to construct the archive). */
 function graphToData(g: FkGraph): LogicalData {
   const data = emptyData();
+  // v2 archives require every dashboard's layoutId to resolve. makeDashboard
+  // points every dashboard at layout id 1, so include that layout whenever the
+  // graph has any dashboards.
+  data.layouts = g.dashboardIds.length > 0 ? [makeLayout(1)] : [];
   data.dashboards = g.dashboardIds.map((id) => makeDashboard(id));
   data.widgets = g.widgetIds.map((id) => makeWidget(id));
   data.devices = g.deviceIds.map((id) => makeDevice(id));

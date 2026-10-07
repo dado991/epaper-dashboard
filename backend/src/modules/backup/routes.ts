@@ -262,7 +262,19 @@ export function registerRestoreRoutes(
         : lenientField;
     const lenientAssets = parseLenientAssets(lenientValue);
 
-    const jobId = startRestore(getRestoreDeps(), { zip, lenientAssets });
+    // `confirmPartial` (same multipart-field shape) signals the operator has
+    // reviewed an older backup's skipped-rows report and chose to proceed with a
+    // partial restore. Absent/false => a backup that would skip rows pauses at
+    // `needs-confirmation` instead of mutating anything (Req: partial-restore
+    // confirmation for older-format backups).
+    const confirmField = (part.fields as Record<string, unknown> | undefined)?.confirmPartial;
+    const confirmValue =
+      confirmField && typeof confirmField === 'object' && 'value' in confirmField
+        ? (confirmField as { value: unknown }).value
+        : confirmField;
+    const confirmPartial = parseLenientAssets(confirmValue);
+
+    const jobId = startRestore(getRestoreDeps(), { zip, lenientAssets, confirmPartial });
     return reply.status(202).send({ jobId });
   });
 

@@ -1,11 +1,19 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { postSetup, startRestore, ApiError } from '../api';
+import {
+  postSetup,
+  startRestore,
+  getRestoreStatus,
+  ApiError,
+  type RestoreJobRecord,
+} from '../api';
 import { AppSegmented, AppCombobox } from '../components/controls';
 import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
+import { useConfirmDialog } from '../composables/useConfirmDialog';
 
 const router = useRouter();
+const { confirm } = useConfirmDialog();
 
 // First-run choice: start a fresh install (the existing setup form) or restore
 // from a backup archive. Defaults to 'new' so the setup form is present on
@@ -36,7 +44,25 @@ async function handleRestore() {
 
   restoreSubmitting.value = true;
   try {
+    // An older backup that can only be partially migrated pauses the job at
+    // `needs-confirmation` (no live data touched) so we can show what would be
+    // dropped and let the operator proceed with a partial restore or abort.
     const { jobId } = await startRestore(file, !requireAllAssets.value);
+    const settled = await waitForDecisionPoint(jobId);
+
+    if (settled?.status === 'needs-confirmation') {
+      const proceed = await confirmPartialRestore(settled);
+      if (!proceed) {
+        restoreError.value =
+          'Restore aborted. No data was changed. The backup is an older format and ' +
+          'some items could not be migrated.';
+        return;
+      }
+      const confirmedRun = await startRestore(file, !requireAllAssets.value, true);
+      await router.push('/restore/' + confirmedRun.jobId);
+      return;
+    }
+
     await router.push('/restore/' + jobId);
   } catch (err) {
     if (err instanceof ApiError) {
@@ -48,6 +74,53 @@ async function handleRestore() {
   } finally {
     restoreSubmitting.value = false;
   }
+}
+
+/**
+ * Polls a freshly-started restore job until it leaves `running` — reaching
+ * `needs-confirmation` (older backup, partial migration) or a terminal status.
+ * No live data is mutated until after any confirmation.
+ */
+async function waitForDecisionPoint(jobId: string): Promise<RestoreJobRecord | null> {
+  const DEADLINE_MS = 30_000;
+  const INTERVAL_MS = 300;
+  const start = Date.now();
+  for (;;) {
+    let record: RestoreJobRecord;
+    try {
+      record = await getRestoreStatus(jobId);
+    } catch {
+      return null;
+    }
+    if (record.status !== 'running') {
+      return record;
+    }
+    if (Date.now() - start > DEADLINE_MS) {
+      return record;
+    }
+    await new Promise((resolve) => setTimeout(resolve, INTERVAL_MS));
+  }
+}
+
+/**
+ * Presents the skipped-rows report from an older backup and asks the operator
+ * to proceed with a partial restore or abort. Returns true to proceed.
+ */
+function confirmPartialRestore(job: RestoreJobRecord): Promise<boolean> {
+  const skipped = job.skipped ?? [];
+  const MAX_LINES = 10;
+  const lines = skipped.slice(0, MAX_LINES).map((s) => `• ${s.label} — ${s.reason}`);
+  const more = skipped.length > MAX_LINES ? `\n…and ${skipped.length - MAX_LINES} more.` : '';
+  return confirm({
+    title: 'Older backup — partial restore?',
+    message:
+      `This backup is an older format. ${skipped.length} item(s) cannot be migrated to the ` +
+      `current version and will be SKIPPED if you proceed:\n\n${lines.join('\n')}${more}\n\n` +
+      `Proceed with a partial restore, or abort?`,
+    confirmLabel: 'Restore what is possible',
+    cancelLabel: 'Abort',
+    variant: 'danger',
+  });
 }
 
 const unitSystemOptions: SegmentedOption<string>[] = [

@@ -13,6 +13,7 @@ import {
   type LogicalData,
   type AppConfigRow,
   type DashboardRow,
+  type LayoutRow,
   type DashboardWidgetRow,
   type DeviceRow,
   type DevicePageRow,
@@ -49,6 +50,18 @@ function appConfigRow(key: string, value: string): AppConfigRow {
   return { key, value };
 }
 
+function layoutRow(id: number, overrides: Partial<LayoutRow> = {}): LayoutRow {
+  return {
+    id,
+    name: `Layout ${id}`,
+    builtinKey: 'single',
+    readOnly: 1,
+    basePresetKey: 'single',
+    dividerPercentages: JSON.stringify({ columnSizes: [100], rowSizes: [100] }),
+    ...overrides,
+  };
+}
+
 function dashboardRow(id: number, overrides: Partial<DashboardRow> = {}): DashboardRow {
   return {
     id,
@@ -59,8 +72,8 @@ function dashboardRow(id: number, overrides: Partial<DashboardRow> = {}): Dashbo
     boxBorderColor: '#000000',
     boxBackground: 'transparent',
     refreshIntervalSeconds: 10800,
-    // References a seeded Built_In_Layout (ids 1..7 survive a restore wipe,
-    // which does not clear the `layouts` table).
+    // References a Layout present in the backup payload (the restore wipes
+    // and replaces the `layouts` table from the backup — see layoutRow()).
     layoutId: 1,
     ...overrides,
   };
@@ -154,6 +167,7 @@ function emptyData(): LogicalData {
   return {
     settings: [],
     appConfig: [],
+    layouts: [],
     dashboards: [],
     widgets: [],
     devices: [],
@@ -258,6 +272,7 @@ function distinctBackup(): LogicalData {
   return {
     settings: [settingsRow({ adminUsername: 'restored', timezone: 'America/New_York' })],
     appConfig: [appConfigRow('session_secret', 'restored-secret'), appConfigRow('extra', 'v')],
+    layouts: [layoutRow(1)],
     dashboards: [dashboardRow(1), dashboardRow(2, { name: 'Second' })],
     widgets: [widgetRow(3), widgetRow(4)],
     devices: [deviceRow(5)],
@@ -362,6 +377,7 @@ describe('applyRestore', () => {
     // A device_pages row referencing a non-existent device id (99) violates the
     // FK — the INSERT throws inside the transaction, forcing a full rollback.
     const data = emptyData();
+    data.layouts = [layoutRow(1)];
     data.dashboards = [dashboardRow(1)];
     data.devicePages = [devicePageRow(1, 99, 1, 0)];
 
@@ -485,6 +501,10 @@ function materialize(state: GenState): LogicalData {
   data.appConfig = state.appConfig.map((r) => appConfigRow(r.key, r.value));
 
   const dashboardIds = Array.from({ length: state.dashboardCount }, (_v, i) => i + 1);
+  // Every dashboardRow points at layout id 1 (see dashboardRow); include that
+  // layout whenever any dashboard exists so the dashboard inserts satisfy the
+  // layouts FK (the restore wipes + re-inserts layouts before dashboards).
+  if (dashboardIds.length > 0) data.layouts = [layoutRow(1)];
   data.dashboards = dashboardIds.map((id) => dashboardRow(id));
 
   const widgetIds = Array.from({ length: state.widgetCount }, (_v, i) => i + 1);
@@ -616,6 +636,10 @@ describe('applyRestore — property: full replace preserves ids; any failure lea
         // device_pages row pointing at a device id that does not exist in the
         // payload. This insert throws inside the txn, forcing a full rollback.
         const backup = materialize(backupState);
+        // dashboardRow(1) references layout 1; include it so the dashboard
+        // insert succeeds and the FK violation we assert comes from the bogus
+        // device_pages.deviceId (999999), not a missing layout.
+        backup.layouts = [layoutRow(1)];
         backup.dashboards = [dashboardRow(1)];
         backup.devicePages = [devicePageRow(1, 999999, 1, 0)];
 

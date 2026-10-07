@@ -20,7 +20,12 @@ let pollTimer: ReturnType<typeof setInterval> | null = null;
 let redirectTimer: ReturnType<typeof setTimeout> | null = null;
 
 const status = computed<RestoreStatus | null>(() => job.value?.status ?? null);
-const isTerminal = computed(() => status.value === 'completed' || status.value === 'failed');
+const isTerminal = computed(
+  () =>
+    status.value === 'completed' ||
+    status.value === 'failed' ||
+    status.value === 'needs-confirmation',
+);
 
 function stopPolling() {
   if (pollTimer !== null) {
@@ -40,7 +45,11 @@ async function poll() {
     const record = await getRestoreStatus(id);
     job.value = record;
     loadError.value = '';
-    if (record.status === 'completed' || record.status === 'failed') {
+    if (
+      record.status === 'completed' ||
+      record.status === 'failed' ||
+      record.status === 'needs-confirmation'
+    ) {
       stopPolling();
       if (record.status === 'completed' && redirectTimer === null) {
         redirectTimer = setTimeout(() => {
@@ -157,6 +166,24 @@ onUnmounted(() => {
             <code class="snapshot-path">{{ job.safetySnapshotPath }}</code
             >.
           </p>
+        </div>
+
+        <!-- Awaiting partial-restore confirmation (older backup) -->
+        <div
+          v-else-if="job.status === 'needs-confirmation'"
+          class="outcome outcome--fail"
+          data-testid="restore-needs-confirmation"
+        >
+          <p class="outcome-title">Older backup — awaiting confirmation.</p>
+          <p class="outcome-text">
+            This backup is an older format and
+            <strong>{{ job.skipped?.length ?? 0 }}</strong> item(s) cannot be migrated. No live
+            data has been changed. Return to the restore screen to choose a partial restore or
+            abort.
+          </p>
+          <ul v-if="job.skipped?.length" class="skip-list" data-testid="restore-skipped">
+            <li v-for="(item, i) in job.skipped" :key="i">{{ item.label }} — {{ item.reason }}</li>
+          </ul>
         </div>
 
         <!-- Running -->
@@ -283,6 +310,17 @@ onUnmounted(() => {
 
 .outcome-error {
   color: var(--color-danger);
+}
+
+.skip-list {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-4);
+  font-size: var(--font-sm);
+  color: var(--color-text);
+}
+
+.skip-list li {
+  margin-bottom: var(--space-1);
 }
 
 .snapshot-path {

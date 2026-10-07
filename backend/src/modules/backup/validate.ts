@@ -5,6 +5,7 @@ import {
   DATA_FILE_PATHS,
   ENTITY_INSERT_ORDER,
   MANIFEST_PATH,
+  entityKindsForVersion,
   type BackupManifest,
   type EntityKind,
   type LogicalData,
@@ -148,8 +149,11 @@ export function validateArchive(zip: Buffer, opts: ValidationOptions): Validatio
   }
 
   // ── Check 3: every required data/*.json declared + present (Req 5.4) ──────
+  // The required set is version-dependent: a v1 archive legitimately has no
+  // `data/layouts.json` (the Flexible Layouts entity did not exist yet).
+  const expectedKinds = entityKindsForVersion(manifest.backupFormatVersion);
   let missingFile = false;
-  for (const kind of ENTITY_INSERT_ORDER) {
+  for (const kind of expectedKinds) {
     const archivePath = DATA_FILE_PATHS[kind as EntityKind];
     if (!(archivePath in manifest.files)) {
       errors.push(`Manifest does not declare required data file "${archivePath}".`);
@@ -208,6 +212,11 @@ export function validateArchive(zip: Buffer, opts: ValidationOptions): Validatio
     data = {
       settings: parseRows(entries, DATA_FILE_PATHS.settings),
       appConfig: parseRows(entries, DATA_FILE_PATHS.appConfig),
+      // `layouts` is absent in a v1 archive; default to [] so the shape is
+      // uniform. The transform chain synthesizes the built-ins on upgrade.
+      layouts: entries[DATA_FILE_PATHS.layouts]
+        ? parseRows(entries, DATA_FILE_PATHS.layouts)
+        : [],
       dashboards: parseRows(entries, DATA_FILE_PATHS.dashboards),
       widgets: parseRows(entries, DATA_FILE_PATHS.widgets),
       devices: parseRows(entries, DATA_FILE_PATHS.devices),
@@ -222,7 +231,7 @@ export function validateArchive(zip: Buffer, opts: ValidationOptions): Validatio
   }
 
   // ── Check 5: referential integrity across the parsed LogicalData (Req 5.6) ─
-  const refErrors = checkReferentialIntegrity(data);
+  const refErrors = checkReferentialIntegrity(data, manifest.backupFormatVersion);
   if (refErrors.length > 0) {
     errors.push(...refErrors);
     return fail(errors, warnings, { manifest, data });
@@ -267,6 +276,7 @@ function parseRows<T>(entries: Record<string, Uint8Array>, archivePath: string):
  * Verifies every foreign-key reference in the logical data resolves to an
  * entity present in the backup (Req 5.6). The FK graph (see schema.ts):
  *
+ *   dashboards        -> layouts (layoutId)   [v2+ archives only]
  *   device_pages      -> devices (deviceId), dashboards (defaultDashboardId)
  *   dashboard_widgets -> dashboards (dashboardId), widgets (widgetId)
  *   schedules         -> device_pages (pageId), dashboards (dashboardId)
@@ -275,13 +285,30 @@ function parseRows<T>(entries: Record<string, Uint8Array>, archivePath: string):
  * meant to outlive the entities it references), so it is restored as-is and not
  * checked here.
  */
-function checkReferentialIntegrity(data: LogicalData): string[] {
+function checkReferentialIntegrity(data: LogicalData, version: number): string[] {
   const errors: string[] = [];
 
   const deviceIds = new Set(data.devices.map((d) => d.id));
   const dashboardIds = new Set(data.dashboards.map((d) => d.id));
   const widgetIds = new Set(data.widgets.map((w) => w.id));
   const devicePageIds = new Set(data.devicePages.map((p) => p.id));
+
+  // dashboards -> layouts (layoutId) only exists in a current-shape (v2+)
+  // archive. In a v1 archive dashboards still carry `layoutTemplate`; the
+  // layout reference is created by the v1 -> v2 transform, which validates its
+  // own mapping (unmappable dashboards are skipped, not silently broken).
+  if (version >= 2) {
+    const layoutIds = new Set(data.layouts.map((l) => l.id));
+    for (const dashboard of data.dashboards) {
+      if (dashboard.layoutId === null) {
+        errors.push(`dashboard ${dashboard.id} has no layout assigned.`);
+      } else if (!layoutIds.has(dashboard.layoutId)) {
+        errors.push(
+          `dashboard ${dashboard.id} references missing layout ${dashboard.layoutId}.`,
+        );
+      }
+    }
+  }
 
   for (const page of data.devicePages) {
     if (!deviceIds.has(page.deviceId)) {

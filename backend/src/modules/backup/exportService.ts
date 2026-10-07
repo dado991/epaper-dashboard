@@ -78,6 +78,7 @@ function readLogicalData(db: DbClient): LogicalData {
   return {
     settings: db.select().from(schema.settings).all(),
     appConfig: db.select().from(schema.appConfig).all(),
+    layouts: db.select().from(schema.layouts).all(),
     dashboards: db.select().from(schema.dashboards).all(),
     widgets: db.select().from(schema.widgets).all(),
     devices: db.select().from(schema.devices).all(),

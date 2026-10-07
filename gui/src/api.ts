@@ -701,7 +701,19 @@ export function listEventTypes() {
 export type RestorePhase = 'validate' | 'transform' | 'snapshot' | 'quiesce' | 'apply' | 'finalize';
 
 /** Terminal/transient status of a restore job. */
-export type RestoreStatus = 'running' | 'completed' | 'failed';
+export type RestoreStatus = 'running' | 'completed' | 'failed' | 'needs-confirmation';
+
+/**
+ * A single old-format row that could not be migrated forward when restoring an
+ * older backup. Shown to the operator so they can choose a partial restore or
+ * abort.
+ */
+export interface RestoreSkippedItem {
+  entity: string;
+  id: number | string | null;
+  label: string;
+  reason: string;
+}
 
 /**
  * The restore job record returned by the status endpoint, mirroring the backend
@@ -722,6 +734,12 @@ export interface RestoreJobRecord {
   liveDataChanged: boolean;
   /** Path of the pre-restore safety snapshot, once it has been written. */
   safetySnapshotPath?: string;
+  /**
+   * Old-format rows that could not be migrated forward. Non-empty only when the
+   * job is `needs-confirmation` (an older backup needs a partial-restore / abort
+   * decision).
+   */
+  skipped?: RestoreSkippedItem[];
 }
 
 /** A downloaded backup: the archive bytes plus the server-suggested filename. */
@@ -794,10 +812,15 @@ export async function downloadBackup(): Promise<BackupDownload> {
  * Uploads a backup archive and starts a restore (multipart POST `/api/restore`).
  * Returns the new job's id; poll `getRestoreStatus` to follow its progress.
  */
-export async function startRestore(file: File, lenientAssets: boolean): Promise<{ jobId: string }> {
+export async function startRestore(
+  file: File,
+  lenientAssets: boolean,
+  confirmPartial = false,
+): Promise<{ jobId: string }> {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('lenientAssets', lenientAssets ? 'true' : 'false');
+  formData.append('confirmPartial', confirmPartial ? 'true' : 'false');
   const res = await fetch('/api/restore', {
     method: 'POST',
     credentials: 'include',

@@ -29,7 +29,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { createTestDb } from '../../db/testHelpers.js';
-import { DATA_FILE_PATHS, MANIFEST_PATH, type BackupManifest } from './format.js';
+import {
+  CURRENT_BACKUP_FORMAT_VERSION,
+  DATA_FILE_PATHS,
+  MANIFEST_PATH,
+  type BackupManifest,
+} from './format.js';
 import { registerBackupRoutes, type RestoreGateLike } from './routes.js';
 
 /** Flushes the fire-and-forget `recordEvent` continuation (setImmediate + insert). */
@@ -135,7 +140,7 @@ describe('GET /api/backup — backup download route', () => {
     expect(Object.keys(entries)).toContain(MANIFEST_PATH);
 
     const manifest = JSON.parse(strFromU8(entries[MANIFEST_PATH]!)) as BackupManifest;
-    expect(manifest.backupFormatVersion).toBe(1);
+    expect(manifest.backupFormatVersion).toBe(CURRENT_BACKUP_FORMAT_VERSION);
     // Every per-entity data file declared by the format is present in the archive.
     for (const dataPath of Object.values(DATA_FILE_PATHS)) {
       expect(Object.keys(entries)).toContain(dataPath);
