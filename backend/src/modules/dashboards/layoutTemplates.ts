@@ -50,6 +50,12 @@ export const LAYOUT_TEMPLATE_KEYS = [
   '2x2',
   '1large2small',
   '2small1large',
+  '3x1',
+  '2x3',
+  '3x2',
+  '3x3',
+  '4x2',
+  '2x4',
 ] as const;
 
 export type LayoutTemplateKey = (typeof LAYOUT_TEMPLATE_KEYS)[number];
@@ -144,6 +150,106 @@ export const LAYOUT_TEMPLATES: Record<LayoutTemplateKey, LayoutTemplate> = {
       { colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 2 }, // small top-left
       { colStart: 1, colEnd: 2, rowStart: 2, rowEnd: 3 }, // small bottom-left
       { colStart: 2, colEnd: 3, rowStart: 1, rowEnd: 3 }, // large (full height right)
+    ],
+  },
+
+  /** Uniform 3x1 grid (3 equal slots). */
+  '3x1': {
+    label: '3 Columns',
+    slotCount: 3,
+    columns: 3,
+    rows: 1,
+    slots: [
+      { colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 2 },
+      { colStart: 2, colEnd: 3, rowStart: 1, rowEnd: 2 },
+      { colStart: 3, colEnd: 4, rowStart: 1, rowEnd: 2 },
+    ],
+  },
+
+  /** Uniform 2x3 grid (6 equal slots). */
+  '2x3': {
+    label: '3x2 Grid',
+    slotCount: 6,
+    columns: 2,
+    rows: 3,
+    slots: [
+      { colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 2 },
+      { colStart: 2, colEnd: 3, rowStart: 1, rowEnd: 2 },
+      { colStart: 1, colEnd: 2, rowStart: 2, rowEnd: 3 },
+      { colStart: 2, colEnd: 3, rowStart: 2, rowEnd: 3 },
+      { colStart: 1, colEnd: 2, rowStart: 3, rowEnd: 4 },
+      { colStart: 2, colEnd: 3, rowStart: 3, rowEnd: 4 },
+    ],
+  },
+
+  /** Uniform 3x2 grid (6 equal slots). */
+  '3x2': {
+    label: '2x3 Grid',
+    slotCount: 6,
+    columns: 3,
+    rows: 2,
+    slots: [
+      { colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 2 },
+      { colStart: 2, colEnd: 3, rowStart: 1, rowEnd: 2 },
+      { colStart: 3, colEnd: 4, rowStart: 1, rowEnd: 2 },
+      { colStart: 1, colEnd: 2, rowStart: 2, rowEnd: 3 },
+      { colStart: 2, colEnd: 3, rowStart: 2, rowEnd: 3 },
+      { colStart: 3, colEnd: 4, rowStart: 2, rowEnd: 3 },
+    ],
+  },
+
+  /** Uniform 3x3 grid (9 equal slots). */
+  '3x3': {
+    label: '3x3 Grid',
+    slotCount: 9,
+    columns: 3,
+    rows: 3,
+    slots: [
+      { colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 2 },
+      { colStart: 2, colEnd: 3, rowStart: 1, rowEnd: 2 },
+      { colStart: 3, colEnd: 4, rowStart: 1, rowEnd: 2 },
+      { colStart: 1, colEnd: 2, rowStart: 2, rowEnd: 3 },
+      { colStart: 2, colEnd: 3, rowStart: 2, rowEnd: 3 },
+      { colStart: 3, colEnd: 4, rowStart: 2, rowEnd: 3 },
+      { colStart: 1, colEnd: 2, rowStart: 3, rowEnd: 4 },
+      { colStart: 2, colEnd: 3, rowStart: 3, rowEnd: 4 },
+      { colStart: 3, colEnd: 4, rowStart: 3, rowEnd: 4 },
+    ],
+  },
+
+  /** Uniform 4x2 grid (8 equal slots). */
+  '4x2': {
+    label: '2x4 Grid',
+    slotCount: 8,
+    columns: 4,
+    rows: 2,
+    slots: [
+      { colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 2 },
+      { colStart: 2, colEnd: 3, rowStart: 1, rowEnd: 2 },
+      { colStart: 3, colEnd: 4, rowStart: 1, rowEnd: 2 },
+      { colStart: 4, colEnd: 5, rowStart: 1, rowEnd: 2 },
+      { colStart: 1, colEnd: 2, rowStart: 2, rowEnd: 3 },
+      { colStart: 2, colEnd: 3, rowStart: 2, rowEnd: 3 },
+      { colStart: 3, colEnd: 4, rowStart: 2, rowEnd: 3 },
+      { colStart: 4, colEnd: 5, rowStart: 2, rowEnd: 3 },
+    ],
+  },
+
+  /** Uniform 2x4 grid (8 equal slots). */
+  '2x4': {
+    label: '4x2 Grid',
+    slotCount: 8,
+    columns: 2,
+    rows: 4,
+    slots: [
+      { colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 2 },
+      { colStart: 2, colEnd: 3, rowStart: 1, rowEnd: 2 },
+      { colStart: 1, colEnd: 2, rowStart: 2, rowEnd: 3 },
+      { colStart: 2, colEnd: 3, rowStart: 2, rowEnd: 3 },
+      { colStart: 1, colEnd: 2, rowStart: 3, rowEnd: 4 },
+      { colStart: 2, colEnd: 3, rowStart: 3, rowEnd: 4 },
+      { colStart: 1, colEnd: 2, rowStart: 4, rowEnd: 5 },
+      { colStart: 2, colEnd: 3, rowStart: 4, rowEnd: 5 },
     ],
   },
 };
