@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { createDashboard, getLayoutTemplates, ApiError, type LayoutTemplate } from '../api';
+import { createDashboard, listLayouts, ApiError, type Layout } from '../api';
 import { AppSegmented, AppSelect, AppSwitch } from '../components/controls';
 import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
 import { IconLandscape, IconPortrait, IconMoon, IconSun } from '../components/icons';
@@ -9,7 +9,7 @@ import { IconLandscape, IconPortrait, IconMoon, IconSun } from '../components/ic
 const router = useRouter();
 
 const name = ref('');
-const layoutTemplate = ref('single');
+const layoutId = ref<number | ''>('');
 const resolutionWidth = ref(800);
 const resolutionHeight = ref(480);
 const orientation = ref('landscape');
@@ -21,7 +21,7 @@ const boxBackground = ref('transparent');
 const refreshIntervalMinutes = ref(180);
 const error = ref('');
 const submitting = ref(false);
-const templates = ref<Record<string, LayoutTemplate>>({});
+const layouts = ref<Layout[]>([]);
 
 // Orientation/color-mode keep their string-enum value contract; AppSegmented
 // renders labeled (icon) options (design §4 control-mapping).
@@ -43,14 +43,16 @@ const borderStyleOptions: { value: string; label: string }[] = [
   { value: 'dotted', label: 'Dotted' },
 ];
 
-// Layout template options built from the loaded templates map; the key is the
-// string layout-template value the backend expects.
-const layoutOptions = computed<{ value: string; label: string }[]>(() =>
-  Object.entries(templates.value).map(([key, tmpl]) => ({
-    value: key,
-    label: `${tmpl.label} (${tmpl.slotCount} slot${tmpl.slotCount > 1 ? 's' : ''})`,
+// Layout_Picker: a single combined list from `listLayouts()` — built-ins first
+// (ordered by `builtinKey`), then customs (ascending id). The API already
+// returns that order, so we preserve it. Binds `layoutId` (number). Req 9.8.
+const layoutOptions = computed<{ value: number | ''; label: string }[]>(() => [
+  { value: '', label: 'Select a layout...' },
+  ...layouts.value.map((l) => ({
+    value: l.id,
+    label: l.builtinKey ? `${l.name} (built-in)` : l.name,
   })),
-);
+]);
 
 // The Transparent switch flips boxBackground between the 'transparent' sentinel
 // and an opaque hex; the color picker is disabled while transparent (preserves
@@ -80,19 +82,27 @@ watch(orientation, (newVal, oldVal) => {
 
 onMounted(async () => {
   try {
-    templates.value = await getLayoutTemplates();
+    layouts.value = await listLayouts();
+    // Default to the first layout (built-in `single`) when available.
+    if (layoutId.value === '' && layouts.value.length > 0) {
+      layoutId.value = layouts.value[0]!.id;
+    }
   } catch {
-    error.value = 'Failed to load layout templates';
+    error.value = 'Failed to load layouts';
   }
 });
 
 async function handleSubmit() {
   error.value = '';
+  if (typeof layoutId.value !== 'number') {
+    error.value = 'Please select a layout';
+    return;
+  }
   submitting.value = true;
   try {
     const dashboard = await createDashboard({
       name: name.value.trim(),
-      layoutTemplate: layoutTemplate.value,
+      layoutId: layoutId.value,
       resolutionWidth: resolutionWidth.value,
       resolutionHeight: resolutionHeight.value,
       orientation: orientation.value,
@@ -131,12 +141,8 @@ async function handleSubmit() {
         </div>
 
         <div class="form-group form-grid__full">
-          <label for="dash-layout">Layout Template</label>
-          <AppSelect
-            v-model="layoutTemplate"
-            :options="layoutOptions"
-            data-testid="dashboard-layout"
-          />
+          <label for="dash-layout">Layout</label>
+          <AppSelect v-model="layoutId" :options="layoutOptions" data-testid="dashboard-layout" />
         </div>
 
         <div class="form-group">

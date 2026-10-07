@@ -6,9 +6,11 @@ import {
   getDashboard,
   updateDashboard,
   getLayoutTemplates,
+  listLayouts,
   getDashboardWidgets,
   listWidgets,
   type Dashboard,
+  type Layout,
   type LayoutTemplate,
 } from '../api';
 
@@ -51,6 +53,7 @@ vi.mock('../api', async (importOriginal) => {
     getDashboard: vi.fn(),
     updateDashboard: vi.fn(),
     getLayoutTemplates: vi.fn(),
+    listLayouts: vi.fn(),
     getDashboardWidgets: vi.fn(),
     listWidgets: vi.fn(),
     refreshDashboard: vi.fn(),
@@ -65,6 +68,7 @@ vi.mock('../api', async (importOriginal) => {
 const getDashboardMock = vi.mocked(getDashboard);
 const updateDashboardMock = vi.mocked(updateDashboard);
 const getLayoutTemplatesMock = vi.mocked(getLayoutTemplates);
+const listLayoutsMock = vi.mocked(listLayouts);
 const getDashboardWidgetsMock = vi.mocked(getDashboardWidgets);
 const listWidgetsMock = vi.mocked(listWidgets);
 
@@ -73,17 +77,78 @@ const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
 function makeTemplates(): Record<string, LayoutTemplate> {
   return {
-    single: { label: 'Single', slotCount: 1, columns: 1, rows: 1, slots: [] },
-    '2x1': { label: '2 x 1', slotCount: 2, columns: 2, rows: 1, slots: [] },
-    '2x2': { label: '2 x 2', slotCount: 4, columns: 2, rows: 2, slots: [] },
+    single: {
+      label: 'Single',
+      slotCount: 1,
+      columns: 1,
+      rows: 1,
+      slots: [{ colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 2 }],
+    },
+    '2x1': {
+      label: '2 x 1',
+      slotCount: 2,
+      columns: 2,
+      rows: 1,
+      slots: [
+        { colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 2 },
+        { colStart: 2, colEnd: 3, rowStart: 1, rowEnd: 2 },
+      ],
+    },
+    '2x2': {
+      label: '2 x 2',
+      slotCount: 4,
+      columns: 2,
+      rows: 2,
+      slots: [
+        { colStart: 1, colEnd: 2, rowStart: 1, rowEnd: 2 },
+        { colStart: 2, colEnd: 3, rowStart: 1, rowEnd: 2 },
+        { colStart: 1, colEnd: 2, rowStart: 2, rowEnd: 3 },
+        { colStart: 2, colEnd: 3, rowStart: 2, rowEnd: 3 },
+      ],
+    },
   };
+}
+
+/**
+ * The combined layout list the Layout_Picker binds against — built-ins first
+ * (by `builtinKey`) then customs (by id), as returned by `listLayouts()`. Each
+ * built-in's `basePresetKey` keys into `makeTemplates()` for slot resolution.
+ */
+function makeLayouts(): Layout[] {
+  const dp = { columnSizes: [100], rowSizes: [100] };
+  return [
+    {
+      id: 1,
+      name: 'Single',
+      builtinKey: 'single',
+      readOnly: 1,
+      basePresetKey: 'single',
+      dividerPercentages: dp,
+    },
+    {
+      id: 2,
+      name: '2 Columns',
+      builtinKey: '2x1',
+      readOnly: 1,
+      basePresetKey: '2x1',
+      dividerPercentages: dp,
+    },
+    {
+      id: 3,
+      name: '2x2 Grid',
+      builtinKey: '2x2',
+      readOnly: 1,
+      basePresetKey: '2x2',
+      dividerPercentages: dp,
+    },
+  ];
 }
 
 function makeDashboard(overrides: Partial<Dashboard> = {}): Dashboard {
   return {
     id: DASHBOARD_ID,
     name: 'Home',
-    layoutTemplate: 'single',
+    layoutId: 1,
     resolutionWidth: 800,
     resolutionHeight: 480,
     orientation: 'landscape',
@@ -128,8 +193,8 @@ async function settle(): Promise<void> {
 /** Assert an update patch preserves the value-type/enum contract. */
 function expectContractValid(patch: NonNullable<Parameters<typeof updateDashboard>[1]>): void {
   expect(typeof patch.name).toBe('string');
-  expect(typeof patch.layoutTemplate).toBe('string');
-  expect((patch.layoutTemplate ?? '').length).toBeGreaterThan(0);
+  expect(typeof patch.layoutId).toBe('number');
+  expect(Number.isFinite(patch.layoutId)).toBe(true);
   expect(typeof patch.resolutionWidth).toBe('number');
   expect(typeof patch.resolutionHeight).toBe('number');
   expect(typeof patch.boxBorderWidth).toBe('number');
@@ -148,6 +213,7 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
     vi.clearAllMocks();
     getDashboardMock.mockResolvedValue(makeDashboard());
     getLayoutTemplatesMock.mockResolvedValue(makeTemplates());
+    listLayoutsMock.mockResolvedValue(makeLayouts());
     listWidgetsMock.mockResolvedValue([]);
     getDashboardWidgetsMock.mockResolvedValue([]);
     updateDashboardMock.mockImplementation(async (_id, patch) => ({
@@ -163,7 +229,8 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
     await settle();
 
     await get(wrapper, 'dashboard-name').setValue('Office');
-    await get(wrapper, 'dashboard-layout').setValue('2x1');
+    // Switch to the '2x1' built-in layout (id 2) via the combined picker.
+    await get(wrapper, 'dashboard-layout').setValue('2');
     await get(wrapper, 'dashboard-width').setValue(1024);
     await get(wrapper, 'dashboard-height').setValue(600);
     await selectSegmented(wrapper, 'dashboard-orientation', /portrait/i);
@@ -185,7 +252,7 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
 
     expectContractValid(patch);
     expect(patch.name).toBe('Office');
-    expect(patch.layoutTemplate).toBe('2x1');
+    expect(patch.layoutId).toBe(2);
     expect(patch.orientation).toBe('portrait');
     expect(patch.colorMode).toBe('color');
     expect(patch.boxBorderStyle).toBe('solid');
@@ -198,7 +265,7 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
     getDashboardMock.mockResolvedValue(
       makeDashboard({
         name: 'Bedroom',
-        layoutTemplate: '2x2',
+        layoutId: 3,
         resolutionWidth: 480,
         resolutionHeight: 800,
         orientation: 'portrait',
@@ -221,7 +288,7 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
 
     expectContractValid(patch);
     expect(patch.name).toBe('Bedroom');
-    expect(patch.layoutTemplate).toBe('2x2');
+    expect(patch.layoutId).toBe(3);
     expect(patch.orientation).toBe('portrait');
     expect(patch.colorMode).toBe('color');
     expect(patch.boxBorderStyle).toBe('dotted');
@@ -318,4 +385,46 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
       { numRuns: orientations.length * colorModes.length * borderStyles.length },
     );
   }, 30000);
+
+  // Req 12.5: switching to a layout with fewer slots removes the now
+  // out-of-range widget assignments; the backend reports them in `removedSlots`
+  // and the view surfaces that to the admin.
+  it('surfaces removedSlots when switching to a smaller layout (Req 12.5)', async () => {
+    // Start on the 4-slot 2x2 layout (id 3) with widgets in all slots.
+    getDashboardMock.mockResolvedValue(makeDashboard({ layoutId: 3 }));
+    getDashboardWidgetsMock
+      .mockResolvedValueOnce([
+        { slotIndex: 0, widgetId: 10 },
+        { slotIndex: 1, widgetId: 11 },
+        { slotIndex: 2, widgetId: 12 },
+        { slotIndex: 3, widgetId: 13 },
+      ])
+      // After the switch the backend has dropped slots 2 and 3.
+      .mockResolvedValueOnce([
+        { slotIndex: 0, widgetId: 10 },
+        { slotIndex: 1, widgetId: 11 },
+      ]);
+    // The PATCH response carries the removed-slot indices.
+    updateDashboardMock.mockResolvedValue({
+      ...makeDashboard({ layoutId: 2 }),
+      removedSlots: [2, 3],
+    });
+
+    const wrapper = mount(DashboardEdit);
+    await settle();
+
+    // Switch to the 2-slot '2x1' layout (id 2).
+    await get(wrapper, 'dashboard-layout').setValue('2');
+    await wrapper.get('form.details-form').trigger('submit.prevent');
+    await flushPromises();
+    await flushPromises();
+
+    const [, patch] = updateDashboardMock.mock.calls[0]!;
+    expect(patch.layoutId).toBe(2);
+
+    // The removed slots are surfaced to the admin.
+    const banner = wrapper.find('[data-testid="removed-slots"]');
+    expect(banner.exists()).toBe(true);
+    expect(banner.text()).toContain('2, 3');
+  });
 });

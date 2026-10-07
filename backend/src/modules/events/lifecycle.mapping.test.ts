@@ -166,9 +166,12 @@ describe('lifecycle + token-refresh event mapping (Property 7)', () => {
       return d.id;
     }
     if (kind === 'dashboard') {
+      const singleLayout = await db.query.layouts.findFirst({
+        where: (l, { eq }) => eq(l.builtinKey, 'single'),
+      });
       const d = await createDashboard(db, {
         name,
-        layoutTemplate: 'single',
+        layoutId: singleLayout!.id,
         orientation: 'landscape',
       });
       return d.id;

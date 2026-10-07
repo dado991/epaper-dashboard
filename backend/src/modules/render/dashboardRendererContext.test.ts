@@ -27,6 +27,7 @@ import type { MockInstance } from 'vitest';
 import fc from 'fast-check';
 import sharp from 'sharp';
 import type Database from 'better-sqlite3';
+import { eq } from 'drizzle-orm';
 import { createTestDb } from '../../db/testHelpers.js';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
@@ -52,11 +53,14 @@ async function fakePng(): Promise<Buffer> {
 
 /** Inserts a minimal 4x4 dashboard and returns it. */
 async function seedDashboard(db: DbClient) {
+  const layout = await db.query.layouts.findFirst({
+    where: eq(schema.layouts.builtinKey, 'single'),
+  });
   const [row] = await db
     .insert(schema.dashboards)
     .values({
       name: 'Ctx Dashboard',
-      layoutTemplate: 'single',
+      layoutId: layout!.id,
       orientation: 'landscape',
     })
     .returning();

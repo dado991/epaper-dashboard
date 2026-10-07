@@ -15,6 +15,7 @@ import {
   type LayoutTemplateKey,
   type SlotGeometry,
 } from '../dashboards/layoutTemplates.js';
+import { isAxisValid, isEqualShareAxis } from '../layouts/dividers.js';
 import { getProvider } from '../widgets/providers/index.js';
 import { FONT_FAMILIES } from '../widgets/providers/typography.js';
 
@@ -88,10 +89,19 @@ export interface SlotData {
 
 export interface RenderDashboardInput {
   dashboardId: number;
+  /** The layout's base preset key — carries the grid geometry (columns/rows/slots). */
   layoutTemplate: LayoutTemplateKey;
   resolutionWidth: number;
   resolutionHeight: number;
   slots: SlotData[];
+  /**
+   * Per-column track sizing from the layout's `Divider_Percentages`. When
+   * absent or invalid for the base preset, the engine falls back to equal
+   * tracks (`repeat(N, 1fr)`) — Req 11.3/11.4.
+   */
+  columnSizes?: number[];
+  /** Per-row track sizing from the layout's `Divider_Percentages`. */
+  rowSizes?: number[];
   boxBorderStyle?: string;
   boxBorderWidth?: number;
   boxBorderColor?: string;
@@ -101,21 +111,81 @@ export interface RenderDashboardInput {
 }
 
 /**
+ * Identifies which grid axis an invalid-fallback diagnostic refers to.
+ */
+export type AxisName = 'columns' | 'rows';
+
+/**
+ * Optional callback invoked when an axis's percentages are present but invalid
+ * for the base preset (count mismatch, non-positive track, or sum ≠ 100). The
+ * engine itself stays pure (no logger dependency); the render route passes this
+ * callback to record a warning identifying the invalid `Divider_Percentages`
+ * (Req 11.4). It is NOT called for a simply-absent axis (the expected default).
+ */
+export type OnInvalidAxis = (axis: AxisName, sizes: number[], trackCount: number) => void;
+
+/**
+ * Computes the CSS `grid-template-{columns,rows}` value for one axis.
+ *
+ * Resolution order (Req 11.1/11.2/11.3/11.4/13.3):
+ *   1. Missing or invalid percentages → `repeat(N, 1fr)` — byte-identical to
+ *      the pre-migration legacy output. The invalid case (percentages present
+ *      but not valid for the preset) is reported via `onInvalid` for logging.
+ *   2. Equal-share percentages → `repeat(N, 1fr)` — again byte-identical, so an
+ *      unmodified (migrated) dashboard emits exactly the legacy string.
+ *   3. Otherwise → explicit `p₁fr p₂fr … pNfr`, preserving input order.
+ */
+function axisTemplate(
+  sizes: number[] | undefined,
+  trackCount: number,
+  axis: AxisName,
+  onInvalid?: OnInvalidAxis,
+): string {
+  if (!sizes) {
+    return `repeat(${trackCount}, 1fr)`;
+  }
+  if (!isAxisValid(sizes, trackCount)) {
+    onInvalid?.(axis, sizes, trackCount);
+    return `repeat(${trackCount}, 1fr)`;
+  }
+  if (isEqualShareAxis(sizes)) {
+    return `repeat(${trackCount}, 1fr)`;
+  }
+  return sizes.map((p) => `${p}fr`).join(' ');
+}
+
+/**
  * Renders a full HTML page for a dashboard. The page is a CSS grid sized
  * exactly to the dashboard's resolution, with each widget slot positioned
  * according to the layout template's grid geometry.
  *
  * @param input - Dashboard rendering input including layout, resolution, and slot data.
  * @param baseUrl - Base URL for local static assets (fonts, icons). Defaults to '/static'.
+ * @param onInvalidAxis - Optional callback invoked when an axis's percentages
+ *   are present but invalid for the base preset, so the render route can log a
+ *   warning identifying the offending `Divider_Percentages` (Req 11.4). The
+ *   engine still falls back to equal tracks regardless.
  * @returns Complete HTML document string.
  */
-export function renderDashboardHtml(input: RenderDashboardInput, baseUrl = '/static'): string {
+export function renderDashboardHtml(
+  input: RenderDashboardInput,
+  baseUrl = '/static',
+  onInvalidAxis?: OnInvalidAxis,
+): string {
   const template = LAYOUT_TEMPLATES[input.layoutTemplate];
   if (!template) {
     throw new Error(`Unknown layout template: ${input.layoutTemplate}`);
   }
 
   const slotFragments = buildSlotFragments(template.slots, input.slots);
+
+  const columnsTemplate = axisTemplate(
+    input.columnSizes,
+    template.columns,
+    'columns',
+    onInvalidAxis,
+  );
+  const rowsTemplate = axisTemplate(input.rowSizes, template.rows, 'rows', onInvalidAxis);
 
   // Box style CSS
   const borderStyle = input.boxBorderStyle ?? 'none';
@@ -124,12 +194,8 @@ export function renderDashboardHtml(input: RenderDashboardInput, baseUrl = '/sta
   const background = input.boxBackground ?? 'transparent';
 
   const hasBorder = borderStyle !== 'none';
-  const slotBorderCss = hasBorder
-    ? `border: ${borderWidth}px ${borderStyle} ${borderColor};`
-    : '';
-  const slotBackgroundCss = background !== 'transparent'
-    ? `background: ${background};`
-    : '';
+  const slotBorderCss = hasBorder ? `border: ${borderWidth}px ${borderStyle} ${borderColor};` : '';
+  const slotBackgroundCss = background !== 'transparent' ? `background: ${background};` : '';
   // Add gap when borders are visible so slots don't merge their borders
   const gridGap = hasBorder ? `gap: ${borderWidth}px;` : 'gap: 0;';
 
@@ -168,8 +234,8 @@ html, body {
   display: grid;
   width: 100%;
   height: 100%;
-  grid-template-columns: repeat(${template.columns}, 1fr);
-  grid-template-rows: repeat(${template.rows}, 1fr);
+  grid-template-columns: ${columnsTemplate};
+  grid-template-rows: ${rowsTemplate};
   ${gridGap}
 }
 .slot {
@@ -312,10 +378,7 @@ ${content}
 /**
  * Builds HTML fragments for each slot in the grid, ordered by slot index.
  */
-function buildSlotFragments(
-  slotGeometries: SlotGeometry[],
-  slots: SlotData[],
-): string {
+function buildSlotFragments(slotGeometries: SlotGeometry[], slots: SlotData[]): string {
   const slotMap = new Map<number, SlotData>();
   for (const s of slots) {
     slotMap.set(s.slotIndex, s);

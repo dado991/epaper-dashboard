@@ -5,6 +5,7 @@ import type {
   devicePages,
   devices,
   events,
+  layouts,
   schedules,
   settings,
   widgets,
@@ -26,8 +27,13 @@ import type {
  * The current backup format version. Independent of the database schema
  * version. Bumped only when the logical backup layout changes in a way that
  * requires a transform.
+ *
+ * v2 (Flexible Layouts): adds the `layouts` entity and replaces the dashboard
+ * `layoutTemplate` string with a `layoutId` reference. The 1 -> 2 transform
+ * (see transform.ts) synthesizes the built-in layouts and remaps each legacy
+ * dashboard's `layoutTemplate` to the matching built-in `layoutId`.
  */
-export const CURRENT_BACKUP_FORMAT_VERSION = 1;
+export const CURRENT_BACKUP_FORMAT_VERSION = 2;
 
 /**
  * FK-safe insertion order (parents before children). Deletion on restore uses
@@ -35,7 +41,8 @@ export const CURRENT_BACKUP_FORMAT_VERSION = 1;
  *
  * The graph (see design.md "Data Models"):
  *   settings (single row), app_config (k/v)   — no FKs
- *   dashboards                                 — no FKs
+ *   layouts                                    — no FKs
+ *   dashboards      -> layouts (layoutId)
  *   widgets                                    — no FKs
  *   devices                                    — no FKs
  *   device_pages    -> devices, dashboards
@@ -46,6 +53,7 @@ export const CURRENT_BACKUP_FORMAT_VERSION = 1;
 export const ENTITY_INSERT_ORDER = [
   'settings',
   'appConfig',
+  'layouts',
   'dashboards',
   'widgets',
   'devices',
@@ -57,9 +65,27 @@ export const ENTITY_INSERT_ORDER = [
 
 export type EntityKind = (typeof ENTITY_INSERT_ORDER)[number];
 
+/**
+ * The entity kinds present in a Backup_Archive written at `version`, in FK-safe
+ * order. The logical layout is version-dependent: v1 predates Flexible Layouts
+ * and has no `layouts` entity (its dashboards carried a `layoutTemplate`
+ * string). From v2 on, `layouts` is a first-class entity and dashboards
+ * reference it by `layoutId`.
+ *
+ * The validator uses this to decide which `data/*.json` files a given archive
+ * is required to contain; the transform chain upgrades older layouts forward.
+ */
+export function entityKindsForVersion(version: number): readonly EntityKind[] {
+  if (version < 2) {
+    return ENTITY_INSERT_ORDER.filter((k) => k !== 'layouts');
+  }
+  return ENTITY_INSERT_ORDER;
+}
+
 // Row types mirror the Drizzle `$inferSelect` types from db/schema.ts.
 export type SettingsRow = typeof settings.$inferSelect;
 export type AppConfigRow = typeof appConfig.$inferSelect;
+export type LayoutRow = typeof layouts.$inferSelect;
 export type DashboardRow = typeof dashboards.$inferSelect;
 export type WidgetRow = typeof widgets.$inferSelect;
 export type DeviceRow = typeof devices.$inferSelect;
@@ -69,12 +95,24 @@ export type ScheduleRow = typeof schedules.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
 
 /**
+ * The pre-v2 (Flexible Layouts) dashboard row shape, as serialized in a v1
+ * Backup_Archive: it carried a `layoutTemplate` base-preset string and had no
+ * `layoutId`. The 1 -> 2 transform maps `layoutTemplate` to the synthesized
+ * built-in `layoutId`. All other dashboard columns are unchanged, so we model
+ * the legacy row as the current row minus `layoutId`, plus `layoutTemplate`.
+ */
+export type LegacyDashboardRowV1 = Omit<DashboardRow, 'layoutId'> & {
+  layoutTemplate: string;
+};
+
+/**
  * The logical backup payload — one array of rows per in-scope table. The
  * exporter, validator, transform chain, and importer all share this shape.
  */
 export interface LogicalData {
   settings: SettingsRow[]; // 0..1 row
   appConfig: AppConfigRow[];
+  layouts: LayoutRow[];
   dashboards: DashboardRow[];
   widgets: WidgetRow[];
   devices: DeviceRow[];
@@ -137,6 +175,7 @@ export const WIDGET_IMAGES_ASSET_DIR = `${ASSETS_DIR}/widget-images`;
 export const DATA_FILE_PATHS: Record<EntityKind, string> = {
   settings: `${DATA_DIR}/settings.json`,
   appConfig: `${DATA_DIR}/app_config.json`,
+  layouts: `${DATA_DIR}/layouts.json`,
   dashboards: `${DATA_DIR}/dashboards.json`,
   widgets: `${DATA_DIR}/widgets.json`,
   devices: `${DATA_DIR}/devices.json`,

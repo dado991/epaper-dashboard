@@ -23,9 +23,12 @@ describe('deleteWidget', () => {
       config: { text: 'Hello' },
     });
 
+    const singleLayout = await db.query.layouts.findFirst({
+      where: eq(schema.layouts.builtinKey, 'single'),
+    });
     const dashboard = await createDashboard(db, {
       name: 'Host',
-      layoutTemplate: 'single',
+      layoutId: singleLayout!.id,
       orientation: 'landscape',
     });
 
@@ -54,9 +57,12 @@ describe('deleteWidget', () => {
       type: 'static_text',
       config: { text: 'Hello' },
     });
+    const singleLayout = await db.query.layouts.findFirst({
+      where: eq(schema.layouts.builtinKey, 'single'),
+    });
     const dashboard = await createDashboard(db, {
       name: 'Host',
-      layoutTemplate: 'single',
+      layoutId: singleLayout!.id,
       orientation: 'landscape',
     });
     await assignWidgetToSlot(db, dashboard.id, 0, widget.id);

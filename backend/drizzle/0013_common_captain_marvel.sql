@@ -1,0 +1,1 @@
+ALTER TABLE `dashboards` DROP COLUMN `layout_template`;

@@ -115,7 +115,6 @@ describe('image-download event capture (GET /image) — Property 5', () => {
       .insert(schema.dashboards)
       .values({
         name,
-        layoutTemplate: 'single',
         orientation: 'landscape',
       })
       .returning();

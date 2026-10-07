@@ -16,7 +16,13 @@ import { eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { type LayoutTemplateKey, isValidLayoutTemplate } from '../dashboards/layoutTemplates.js';
-import { renderDashboardHtml, renderWidgetPreviewHtml, type SlotData } from './templateEngine.js';
+import { parseDividerPercentages } from '../layouts/dividers.js';
+import {
+  renderDashboardHtml,
+  renderWidgetPreviewHtml,
+  type OnInvalidAxis,
+  type SlotData,
+} from './templateEngine.js';
 import { getProvider } from '../widgets/providers/index.js';
 
 export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
@@ -56,9 +62,31 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
         return reply.status(404).send({ error: 'Device not found' });
       }
 
-      if (!isValidLayoutTemplate(dashboard.layoutTemplate)) {
+      // Flexible Layouts: the dashboard references its layout by `layoutId`
+      // (the former `layoutTemplate` column has been dropped). Resolve the
+      // layout row and read its `basePresetKey` — that preset key carries the
+      // grid geometry the render engine expects — plus its stored
+      // `Divider_Percentages`, which drive per-axis track sizing (Req 11.1).
+      if (dashboard.layoutId === null) {
+        return reply.status(500).send({ error: 'Dashboard has no layout assigned' });
+      }
+
+      const layout = await db.query.layouts.findFirst({
+        where: eq(schema.layouts.id, dashboard.layoutId),
+      });
+
+      if (!layout) {
+        return reply.status(500).send({ error: 'Referenced layout not found for dashboard' });
+      }
+
+      if (!isValidLayoutTemplate(layout.basePresetKey)) {
         return reply.status(500).send({ error: 'Invalid layout template on dashboard' });
       }
+
+      // Parse the layout's stored track sizing. Malformed JSON (or a shape
+      // mismatch) yields `null` → pass `undefined` so the engine falls back to
+      // equal tracks (`repeat(N, 1fr)`) — Req 11.4.
+      const dividers = parseDividerPercentages(layout.dividerPercentages);
 
       // Fetch slot assignments for the dashboard
       const assignments = await db.query.dashboardWidgets.findMany({
@@ -111,18 +139,34 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
       // 10.2). Falls back to 'en' when no settings row / language is present.
       const settingsRow = await db.query.settings.findFirst();
 
-      const html = renderDashboardHtml({
-        dashboardId,
-        layoutTemplate: dashboard.layoutTemplate as LayoutTemplateKey,
-        resolutionWidth: device.resolutionWidth,
-        resolutionHeight: device.resolutionHeight,
-        slots,
-        boxBorderStyle: dashboard.boxBorderStyle,
-        boxBorderWidth: dashboard.boxBorderWidth,
-        boxBorderColor: dashboard.boxBorderColor,
-        boxBackground: dashboard.boxBackground,
-        language: settingsRow?.language ?? 'en',
-      });
+      // Log a warning when an axis's percentages are present but invalid for
+      // the base preset; the engine still falls back to equal tracks (Req 11.4).
+      const onInvalidAxis: OnInvalidAxis = (axis, sizes, trackCount) => {
+        request.log.warn(
+          `Invalid Divider_Percentages for layout ${layout.id} (dashboard ${dashboardId}): ` +
+            `${axis} axis ${JSON.stringify(sizes)} invalid for base preset ` +
+            `"${layout.basePresetKey}" (expected ${trackCount} track(s)); falling back to equal tracks`,
+        );
+      };
+
+      const html = renderDashboardHtml(
+        {
+          dashboardId,
+          layoutTemplate: layout.basePresetKey as LayoutTemplateKey,
+          resolutionWidth: device.resolutionWidth,
+          resolutionHeight: device.resolutionHeight,
+          slots,
+          columnSizes: dividers?.columnSizes,
+          rowSizes: dividers?.rowSizes,
+          boxBorderStyle: dashboard.boxBorderStyle,
+          boxBorderWidth: dashboard.boxBorderWidth,
+          boxBorderColor: dashboard.boxBorderColor,
+          boxBackground: dashboard.boxBackground,
+          language: settingsRow?.language ?? 'en',
+        },
+        '/static',
+        onInvalidAxis,
+      );
 
       return reply.type('text/html; charset=utf-8').send(html);
     },
@@ -169,7 +213,11 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
         // preview would otherwise render "No image available" for a widget
         // that actually has an uploaded/downloaded image. This mirrors the
         // preservation logic in updateWidget (widgets/service.ts).
-        if (widget.type === 'static_image' && configOverride && typeof configOverride === 'object') {
+        if (
+          widget.type === 'static_image' &&
+          configOverride &&
+          typeof configOverride === 'object'
+        ) {
           const overrideCfg = configOverride as Record<string, unknown>;
           if (overrideCfg.src === undefined) {
             try {

@@ -6,11 +6,13 @@ import {
   updateDevice,
   regenerateDeviceToken,
   listDashboards,
+  listLayouts,
   listDevicePages,
   setPageDefault,
   resolveImageBaseUrl,
   ApiError,
   type Dashboard,
+  type Layout,
   type EventQuery,
 } from '../api';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
@@ -90,6 +92,7 @@ const tokenBoxRef = ref<HTMLElement | null>(null);
 // page 0's `defaultDashboardId` (Phase 2); the full ordered-page + schedule
 // editor lives on the "Pages & Schedule" view.
 const compatibleDashboards = ref<Dashboard[]>([]);
+const layouts = ref<Layout[]>([]);
 const selectedDashboardId = ref<number | ''>('');
 const currentDashboardId = ref<number | null>(null);
 const assignError = ref('');
@@ -103,9 +106,14 @@ const dashboardSelectOptions = computed<{ value: number | ''; label: string }[]>
   { value: '', label: 'Select a dashboard...' },
   ...compatibleDashboards.value.map((d) => ({
     value: d.id,
-    label: `${d.name} (${d.layoutTemplate})`,
+    label: `${d.name} (${layoutName(d.layoutId)})`,
   })),
 ]);
+
+// Map a dashboard's `layoutId` → the layout's display name (Flexible Layouts).
+function layoutName(id: number): string {
+  return layouts.value.find((l) => l.id === id)?.name ?? `Layout #${id}`;
+}
 
 // Hardware section toggle
 const showHardware = ref(false);
@@ -148,7 +156,8 @@ onMounted(async () => {
     minRenderIntervalSeconds.value = device.minRenderIntervalSeconds;
 
     // Load compatible dashboards for assignment — orientation-only match (Req 1.6).
-    const allDashboards = await listDashboards();
+    const [allDashboards, allLayouts] = await Promise.all([listDashboards(), listLayouts()]);
+    layouts.value = allLayouts;
     compatibleDashboards.value = allDashboards.filter((d) => d.orientation === device.orientation);
 
     // The per-device default dashboard is page 0's default (Phase 2). Load the

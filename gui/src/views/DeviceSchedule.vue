@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   getDevice,
   listDashboards,
+  listLayouts,
   listDevicePages,
   createDevicePage,
   setPageDefault,
@@ -14,6 +15,7 @@ import {
   ApiError,
   type Device,
   type Dashboard,
+  type Layout,
   type DevicePage,
   type Schedule,
 } from '../api';
@@ -29,6 +31,12 @@ const deviceId = Number(route.params.id);
 // State
 const device = ref<Device | null>(null);
 const compatibleDashboards = ref<Dashboard[]>([]);
+const layouts = ref<Layout[]>([]);
+
+// Map a dashboard's `layoutId` → the layout's display name (Flexible Layouts).
+function layoutName(id: number): string {
+  return layouts.value.find((l) => l.id === id)?.name ?? `Layout #${id}`;
+}
 const pages = ref<DevicePage[]>([]);
 const loading = ref(true);
 const error = ref('');
@@ -80,7 +88,7 @@ const dashboardOptions = computed<{ value: number | ''; label: string }[]>(() =>
   { value: '', label: 'Select a dashboard...' },
   ...compatibleDashboards.value.map((d) => ({
     value: d.id,
-    label: `${d.name} (${d.layoutTemplate})`,
+    label: `${d.name} (${layoutName(d.layoutId)})`,
   })),
 ]);
 
@@ -96,9 +104,14 @@ async function loadPages() {
 
 onMounted(async () => {
   try {
-    const [dev, allDashboards] = await Promise.all([getDevice(deviceId), listDashboards()]);
+    const [dev, allDashboards, allLayouts] = await Promise.all([
+      getDevice(deviceId),
+      listDashboards(),
+      listLayouts(),
+    ]);
 
     device.value = dev;
+    layouts.value = allLayouts;
     // Orientation-only compatibility match (Req 1.6).
     compatibleDashboards.value = allDashboards.filter((d) => d.orientation === dev.orientation);
 

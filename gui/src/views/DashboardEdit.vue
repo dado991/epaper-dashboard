@@ -5,6 +5,7 @@ import {
   getDashboard,
   updateDashboard,
   getLayoutTemplates,
+  listLayouts,
   getDashboardWidgets,
   listWidgets,
   assignWidgetToSlot,
@@ -16,6 +17,7 @@ import {
   type Dashboard,
   type DashboardWidget,
   type Widget,
+  type Layout,
   type LayoutTemplate,
   type EventQuery,
 } from '../api';
@@ -37,10 +39,13 @@ const { events, loading: eventsLoading, reload: reloadEvents } = useEventLog(eve
 
 const dashboard = ref<Dashboard | null>(null);
 const templates = ref<Record<string, LayoutTemplate>>({});
+const layouts = ref<Layout[]>([]);
 const slots = ref<(DashboardWidget | null)[]>([]);
 const allWidgets = ref<Widget[]>([]);
 const error = ref('');
 const saved = ref(false);
+/** Slots removed by the last layout switch to a smaller layout (Req 12.5). */
+const removedSlots = ref<number[]>([]);
 const loading = ref(true);
 const saving = ref(false);
 const previewUrl = ref(`/api/dashboards/${dashboardId.value}/preview.png?t=${Date.now()}`);
@@ -49,7 +54,7 @@ const previewHidden = ref(false);
 
 // Edit form fields
 const name = ref('');
-const layoutTemplate = ref('');
+const layoutId = ref<number | ''>('');
 const resolutionWidth = ref(800);
 const resolutionHeight = ref(480);
 const orientation = ref('landscape');
@@ -60,7 +65,16 @@ const boxBorderColor = ref('#000000');
 const boxBackground = ref('transparent');
 const refreshIntervalMinutes = ref(180);
 
-const currentTemplate = computed(() => templates.value[layoutTemplate.value]);
+// Resolve the selected layout → its base preset → the template geometry, so
+// the slot grid reflects the layout the dashboard references (Flexible Layouts).
+const currentLayout = computed<Layout | undefined>(() =>
+  typeof layoutId.value === 'number'
+    ? layouts.value.find((l) => l.id === layoutId.value)
+    : undefined,
+);
+const currentTemplate = computed<LayoutTemplate | undefined>(() =>
+  currentLayout.value ? templates.value[currentLayout.value.basePresetKey] : undefined,
+);
 const slotCount = computed(() => currentTemplate.value?.slotCount ?? 0);
 
 // Orientation/color-mode keep their string-enum value contract (design §4).
@@ -81,12 +95,13 @@ const borderStyleOptions: { value: string; label: string }[] = [
   { value: 'dotted', label: 'Dotted' },
 ];
 
-// Layout options built from the loaded templates; the key is the string value
-// the backend expects.
-const layoutOptions = computed<{ value: string; label: string }[]>(() =>
-  Object.entries(templates.value).map(([key, tmpl]) => ({
-    value: key,
-    label: `${tmpl.label} (${tmpl.slotCount} slots)`,
+// Layout_Picker: a single combined list from `listLayouts()` — built-ins first
+// (by `builtinKey`), then customs (ascending id); the API returns that order.
+// Binds `layoutId` (number). Req 9.8.
+const layoutOptions = computed<{ value: number | ''; label: string }[]>(() =>
+  layouts.value.map((l) => ({
+    value: l.id,
+    label: l.builtinKey ? `${l.name} (built-in)` : l.name,
   })),
 );
 
@@ -138,19 +153,21 @@ watch(orientation, (newVal, oldVal) => {
 
 async function loadAll() {
   try {
-    const [dash, tmpls, widgets, dashWidgets] = await Promise.all([
+    const [dash, tmpls, allLayouts, widgets, dashWidgets] = await Promise.all([
       getDashboard(dashboardId.value),
       getLayoutTemplates(),
+      listLayouts(),
       listWidgets(),
       getDashboardWidgets(dashboardId.value),
     ]);
 
     dashboard.value = dash;
     templates.value = tmpls;
+    layouts.value = allLayouts;
     allWidgets.value = widgets;
 
     name.value = dash.name;
-    layoutTemplate.value = dash.layoutTemplate;
+    layoutId.value = dash.layoutId;
     resolutionWidth.value = dash.resolutionWidth;
     resolutionHeight.value = dash.resolutionHeight;
     orientation.value = dash.orientation;
@@ -161,7 +178,7 @@ async function loadAll() {
     boxBackground.value = dash.boxBackground;
     refreshIntervalMinutes.value = dash.refreshIntervalMinutes;
 
-    rebuildSlots(dash.layoutTemplate, dashWidgets);
+    rebuildSlots(dash.layoutId, dashWidgets);
   } catch {
     error.value = 'Failed to load dashboard';
   } finally {
@@ -169,8 +186,15 @@ async function loadAll() {
   }
 }
 
-function rebuildSlots(templateKey: string, dashWidgets: DashboardWidget[]) {
-  const tmpl = templates.value[templateKey];
+/** Resolves a layout id → its base-preset template geometry. */
+function templateForLayout(id: number | ''): LayoutTemplate | undefined {
+  if (typeof id !== 'number') return undefined;
+  const layout = layouts.value.find((l) => l.id === id);
+  return layout ? templates.value[layout.basePresetKey] : undefined;
+}
+
+function rebuildSlots(id: number | '', dashWidgets: DashboardWidget[]) {
+  const tmpl = templateForLayout(id);
   if (!tmpl) return;
   const arr: (DashboardWidget | null)[] = Array(tmpl.slotCount).fill(null);
   for (const dw of dashWidgets) {
@@ -194,7 +218,7 @@ async function handleSaveDetails() {
   try {
     const result = await updateDashboard(dashboardId.value, {
       name: name.value.trim(),
-      layoutTemplate: layoutTemplate.value,
+      layoutId: typeof layoutId.value === 'number' ? layoutId.value : undefined,
       resolutionWidth: resolutionWidth.value,
       resolutionHeight: resolutionHeight.value,
       orientation: orientation.value,
@@ -205,11 +229,15 @@ async function handleSaveDetails() {
       boxBackground: boxBackground.value,
       refreshIntervalMinutes: refreshIntervalMinutes.value,
     });
-    // If layout changed, slots may have been removed
+    // If the layout changed to one with fewer slots, the backend removes the
+    // now-out-of-range slot assignments and reports them in `removedSlots`.
+    // Surface them to the admin (Req 12.5) and rebuild the slot grid.
     if (result.removedSlots && result.removedSlots.length > 0) {
-      // Reload widgets for slots
+      removedSlots.value = [...result.removedSlots];
       const dashWidgets = await getDashboardWidgets(dashboardId.value);
-      rebuildSlots(layoutTemplate.value, dashWidgets);
+      rebuildSlots(layoutId.value, dashWidgets);
+    } else {
+      removedSlots.value = [];
     }
     saved.value = true;
   } catch (err) {
@@ -362,11 +390,7 @@ watch(dashboardId, () => {
           </div>
           <div class="form-group form-grid__full">
             <label for="dash-layout">Layout</label>
-            <AppSelect
-              v-model="layoutTemplate"
-              :options="layoutOptions"
-              data-testid="dashboard-layout"
-            />
+            <AppSelect v-model="layoutId" :options="layoutOptions" data-testid="dashboard-layout" />
           </div>
 
           <div class="form-group">
@@ -499,6 +523,14 @@ watch(dashboardId, () => {
             >Properties saved.</span
           >
         </div>
+
+        <!-- Slots removed by switching to a smaller layout (Req 12.5). -->
+        <div v-if="removedSlots.length > 0" class="removed-slots" data-testid="removed-slots">
+          Switching layout removed {{ removedSlots.length }} widget assignment{{
+            removedSlots.length === 1 ? '' : 's'
+          }}
+          (slot{{ removedSlots.length === 1 ? '' : 's' }} {{ removedSlots.join(', ') }}).
+        </div>
       </form>
 
       <hr class="section-divider" />
@@ -603,6 +635,15 @@ watch(dashboardId, () => {
 
 .form-actions {
   margin-top: var(--space-4);
+}
+
+.removed-slots {
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-warning, #d08700);
+  background: var(--color-badge-warn-bg, #fff6e0);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-sm);
 }
 
 .bg-row {

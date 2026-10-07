@@ -2,7 +2,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import fc from 'fast-check';
 import SettingsView from './SettingsView.vue';
-import { getSettings, updateSettings, getMe, downloadBackup, startRestore, ApiError } from '../api';
+import {
+  getSettings,
+  updateSettings,
+  getMe,
+  downloadBackup,
+  startRestore,
+  getRestoreStatus,
+  ApiError,
+  type RestoreJobRecord,
+} from '../api';
 import type { SettingsView as SettingsViewData } from '../api';
 import { useTheme } from '../composables/useTheme';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
@@ -33,6 +42,7 @@ vi.mock('../api', async (importOriginal) => {
     getMe: vi.fn(),
     downloadBackup: vi.fn(),
     startRestore: vi.fn(),
+    getRestoreStatus: vi.fn(),
   };
 });
 
@@ -60,6 +70,22 @@ const updateSettingsMock = vi.mocked(updateSettings);
 const getMeMock = vi.mocked(getMe);
 const downloadBackupMock = vi.mocked(downloadBackup);
 const startRestoreMock = vi.mocked(startRestore);
+const getRestoreStatusMock = vi.mocked(getRestoreStatus);
+
+/** Builds a minimal RestoreJobRecord with the given status/skipped for tests. */
+function makeJob(
+  status: RestoreJobRecord['status'],
+  skipped: RestoreJobRecord['skipped'] = [],
+): RestoreJobRecord {
+  return {
+    id: 'abc',
+    phase: status === 'needs-confirmation' ? 'transform' : 'finalize',
+    status,
+    steps: [],
+    liveDataChanged: status === 'completed',
+    skipped,
+  };
+}
 
 function makeSettings(overrides: Partial<SettingsViewData> = {}): SettingsViewData {
   return {
@@ -492,6 +518,9 @@ describe('SettingsView Backup & Restore section (Task 10.3)', () => {
       filename: 'backup-2026-01-02T03-04-05Z.zip',
     });
     startRestoreMock.mockResolvedValue({ jobId: 'abc' });
+    // Default: a current-format backup settles straight to `completed`, so
+    // `waitForDecisionPoint` resolves without a confirmation prompt.
+    getRestoreStatusMock.mockResolvedValue(makeJob('completed'));
 
     // Stub the browser download plumbing used by handleDownloadBackup.
     URL.createObjectURL = vi.fn(() => 'blob:fake-url');
@@ -584,5 +613,57 @@ describe('SettingsView Backup & Restore section (Task 10.3)', () => {
 
     expect(startRestoreMock).toHaveBeenCalledWith(file, true);
     expect(pushMock).toHaveBeenCalledWith('/restore/abc');
+  });
+
+  it('prompts for a partial restore on an older backup and proceeds with confirmPartial when accepted', async () => {
+    // Overwrite confirmation accepted; the job then settles at needs-confirmation.
+    confirmMock.mockResolvedValueOnce(true); // initial overwrite confirmation
+    getRestoreStatusMock.mockResolvedValue(
+      makeJob('needs-confirmation', [
+        { entity: 'dashboards', id: 7, label: 'Old Dash', reason: 'layout template "x" unknown' },
+      ]),
+    );
+    // The partial-restore confirmation is accepted.
+    confirmMock.mockResolvedValueOnce(true);
+
+    const wrapper = mount(SettingsView);
+    await settle();
+
+    const file = new File(['pk-zip-bytes'], 'backup.zip', { type: 'application/zip' });
+    await setRestoreFile(wrapper, file);
+    await wrapper.findAll('form')[wrapper.findAll('form').length - 1]!.trigger('submit.prevent');
+    await flushPromises();
+
+    // Two confirms: overwrite, then partial-restore. The partial-restore prompt
+    // mentions the skipped item.
+    expect(confirmMock).toHaveBeenCalledTimes(2);
+    const partialPrompt = confirmMock.mock.calls[1]![0] as { message: string };
+    expect(partialPrompt.message).toContain('Old Dash');
+    // Re-started with confirmPartial = true, then routed to the progress page.
+    expect(startRestoreMock).toHaveBeenCalledWith(file, false, true);
+    expect(pushMock).toHaveBeenCalledWith('/restore/abc');
+  });
+
+  it('aborts an older-backup restore when the partial-restore prompt is declined (no data changed)', async () => {
+    confirmMock.mockResolvedValueOnce(true); // overwrite confirmation
+    getRestoreStatusMock.mockResolvedValue(
+      makeJob('needs-confirmation', [
+        { entity: 'dashboards', id: 7, label: 'Old Dash', reason: 'unknown layout' },
+      ]),
+    );
+    confirmMock.mockResolvedValueOnce(false); // decline the partial restore
+
+    const wrapper = mount(SettingsView);
+    await settle();
+
+    const file = new File(['pk-zip-bytes'], 'backup.zip', { type: 'application/zip' });
+    await setRestoreFile(wrapper, file);
+    await wrapper.findAll('form')[wrapper.findAll('form').length - 1]!.trigger('submit.prevent');
+    await flushPromises();
+
+    // Only the initial start happened; no confirmPartial re-run, no navigation.
+    expect(startRestoreMock).toHaveBeenCalledTimes(1);
+    expect(startRestoreMock).not.toHaveBeenCalledWith(file, false, true);
+    expect(pushMock).not.toHaveBeenCalled();
   });
 });

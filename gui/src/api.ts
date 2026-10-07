@@ -481,7 +481,13 @@ export interface DashboardWidget {
 export interface Dashboard {
   id: number;
   name: string;
-  layoutTemplate: string;
+  /**
+   * The id of the `layouts` row this dashboard renders with (Flexible
+   * Layouts). Replaces the former `layoutTemplate` string key: a layout now
+   * owns the base-preset structure plus per-axis divider percentages, and the
+   * dashboard references it by id.
+   */
+  layoutId: number;
   resolutionWidth: number;
   resolutionHeight: number;
   orientation: string;
@@ -506,6 +512,79 @@ export function getLayoutTemplates() {
   return request<Record<string, LayoutTemplate>>('GET', '/api/layout-templates');
 }
 
+// --- Layouts (Flexible Layouts) ---
+
+/**
+ * Per-axis track sizing for a layout. Both arrays are always present; a
+ * single-track axis is stored as `[100]`. Percentages are integers in normal
+ * use (snap step 5) and sum to ~100 per axis.
+ */
+export interface DividerPercentages {
+  columnSizes: number[];
+  rowSizes: number[];
+}
+
+/**
+ * A layout: the base-preset structure (`basePresetKey`) plus the per-axis
+ * divider percentages that size its grid tracks. Built-ins carry a
+ * `builtinKey` and `readOnly = 1`; customs have `builtinKey = null` and
+ * `readOnly = 0`.
+ */
+export interface Layout {
+  id: number;
+  name: string;
+  builtinKey: string | null;
+  readOnly: number;
+  basePresetKey: string;
+  dividerPercentages: DividerPercentages;
+}
+
+/** A dashboard referencing a layout, as returned by the references endpoint. */
+export interface LayoutDashboardRef {
+  id: number;
+  name: string;
+}
+
+/** Lists all layouts: built-ins first (by `builtinKey`), then customs (by id). */
+export function listLayouts() {
+  return request<Layout[]>('GET', '/api/layouts');
+}
+
+/** Fetches a single layout by id. */
+export function getLayout(id: number) {
+  return request<Layout>('GET', `/api/layouts/${id}`);
+}
+
+/** Lists the dashboards referencing a layout, in ascending dashboard-id order. */
+export function getLayoutDashboards(id: number) {
+  return request<LayoutDashboardRef[]>('GET', `/api/layouts/${id}/dashboards`);
+}
+
+/** Creates a custom layout from a base preset and its divider percentages. */
+export function createLayout(data: {
+  name: string;
+  basePresetKey: string;
+  dividerPercentages: DividerPercentages;
+}) {
+  return request<Layout>('POST', '/api/layouts', data);
+}
+
+/** Updates a custom layout's name and/or divider percentages. */
+export function updateLayout(
+  id: number,
+  data: {
+    name?: string;
+    dividerPercentages?: DividerPercentages;
+  },
+) {
+  return request<Layout>('PATCH', `/api/layouts/${id}`, data);
+}
+
+/** Deletes a custom layout (409 if still referenced by dashboards). */
+export function deleteLayout(id: number) {
+  return request<void>('DELETE', `/api/layouts/${id}`);
+}
+
 export function listDashboards() {
   return request<Dashboard[]>('GET', '/api/dashboards');
 }
@@ -516,7 +595,7 @@ export function getDashboard(id: number) {
 
 export function createDashboard(data: {
   name: string;
-  layoutTemplate: string;
+  layoutId: number;
   resolutionWidth: number;
   resolutionHeight: number;
   orientation: string;
@@ -534,7 +613,7 @@ export function updateDashboard(
   id: number,
   data: {
     name?: string;
-    layoutTemplate?: string;
+    layoutId?: number;
     resolutionWidth?: number;
     resolutionHeight?: number;
     orientation?: string;
@@ -622,7 +701,19 @@ export function listEventTypes() {
 export type RestorePhase = 'validate' | 'transform' | 'snapshot' | 'quiesce' | 'apply' | 'finalize';
 
 /** Terminal/transient status of a restore job. */
-export type RestoreStatus = 'running' | 'completed' | 'failed';
+export type RestoreStatus = 'running' | 'completed' | 'failed' | 'needs-confirmation';
+
+/**
+ * A single old-format row that could not be migrated forward when restoring an
+ * older backup. Shown to the operator so they can choose a partial restore or
+ * abort.
+ */
+export interface RestoreSkippedItem {
+  entity: string;
+  id: number | string | null;
+  label: string;
+  reason: string;
+}
 
 /**
  * The restore job record returned by the status endpoint, mirroring the backend
@@ -643,6 +734,12 @@ export interface RestoreJobRecord {
   liveDataChanged: boolean;
   /** Path of the pre-restore safety snapshot, once it has been written. */
   safetySnapshotPath?: string;
+  /**
+   * Old-format rows that could not be migrated forward. Non-empty only when the
+   * job is `needs-confirmation` (an older backup needs a partial-restore / abort
+   * decision).
+   */
+  skipped?: RestoreSkippedItem[];
 }
 
 /** A downloaded backup: the archive bytes plus the server-suggested filename. */
@@ -715,10 +812,15 @@ export async function downloadBackup(): Promise<BackupDownload> {
  * Uploads a backup archive and starts a restore (multipart POST `/api/restore`).
  * Returns the new job's id; poll `getRestoreStatus` to follow its progress.
  */
-export async function startRestore(file: File, lenientAssets: boolean): Promise<{ jobId: string }> {
+export async function startRestore(
+  file: File,
+  lenientAssets: boolean,
+  confirmPartial = false,
+): Promise<{ jobId: string }> {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('lenientAssets', lenientAssets ? 'true' : 'false');
+  formData.append('confirmPartial', confirmPartial ? 'true' : 'false');
   const res = await fetch('/api/restore', {
     method: 'POST',
     credentials: 'include',

@@ -6,10 +6,12 @@ import {
   getDevice,
   updateDevice,
   listDashboards,
+  listLayouts,
   listDevicePages,
   setPageDefault,
   type Device,
   type Dashboard,
+  type Layout,
   type DevicePage,
 } from '../api';
 
@@ -55,6 +57,7 @@ vi.mock('../api', async (importOriginal) => {
     updateDevice: vi.fn(),
     regenerateDeviceToken: vi.fn(),
     listDashboards: vi.fn(),
+    listLayouts: vi.fn(),
     listDevicePages: vi.fn(),
     setPageDefault: vi.fn(),
     resolveImageBaseUrl: vi.fn().mockResolvedValue('http://lan.local:8081'),
@@ -70,6 +73,7 @@ vi.mock('../composables/useConfirmDialog', () => ({
 const getDeviceMock = vi.mocked(getDevice);
 const updateDeviceMock = vi.mocked(updateDevice);
 const listDashboardsMock = vi.mocked(listDashboards);
+const listLayoutsMock = vi.mocked(listLayouts);
 const listDevicePagesMock = vi.mocked(listDevicePages);
 const setPageDefaultMock = vi.mocked(setPageDefault);
 
@@ -105,11 +109,23 @@ function makeDevice(overrides: Partial<Device> = {}): Device {
   };
 }
 
+function makeLayout(overrides: Partial<Layout> = {}): Layout {
+  return {
+    id: 1,
+    name: 'Single',
+    builtinKey: 'single',
+    readOnly: 1,
+    basePresetKey: 'single',
+    dividerPercentages: { columnSizes: [100], rowSizes: [100] },
+    ...overrides,
+  };
+}
+
 function makeDashboard(overrides: Partial<Dashboard> = {}): Dashboard {
   return {
     id: 1,
     name: 'Home',
-    layoutTemplate: 'single',
+    layoutId: 1,
     resolutionWidth: 800,
     resolutionHeight: 480,
     orientation: 'landscape',
@@ -156,6 +172,7 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
     vi.clearAllMocks();
     getDeviceMock.mockResolvedValue(makeDevice());
     listDashboardsMock.mockResolvedValue([]);
+    listLayoutsMock.mockResolvedValue([makeLayout()]);
     listDevicePagesMock.mockResolvedValue([]);
     updateDeviceMock.mockImplementation(async (_id, patch) => makeDevice(patch));
     setPageDefaultMock.mockImplementation(async (_deviceId, pageOrder, dashboardId) =>
@@ -292,7 +309,9 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
   });
 
   it('edits the render-mode toggle + min-interval and sends the new values (Phase 3)', async () => {
-    getDeviceMock.mockResolvedValue(makeDevice({ renderMode: 'lazy', minRenderIntervalSeconds: 300 }));
+    getDeviceMock.mockResolvedValue(
+      makeDevice({ renderMode: 'lazy', minRenderIntervalSeconds: 300 }),
+    );
     const wrapper = mount(DeviceEdit);
     await settle();
 

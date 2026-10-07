@@ -27,8 +27,6 @@ import {
 export const dashboards = sqliteTable('dashboards', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   name: text('name').notNull(),
-  // 'single' | '2x1' | '1x3' | '2x2' | '1large2small' | ...
-  layoutTemplate: text('layout_template').notNull(),
   // 'landscape' | 'portrait' — retained for device-assignment orientation validation
   orientation: text('orientation').notNull(),
   // Box style: border
@@ -41,6 +39,47 @@ export const dashboards = sqliteTable('dashboards', {
   boxBackground: text('box_background').notNull().default('transparent'),
   // seconds; default 3h — governs how often the dashboard scheduler re-renders this dashboard
   refreshIntervalSeconds: integer('refresh_interval_seconds').notNull().default(10800),
+  // Flexible Layouts: FK to the referenced `layouts` row. Modeled nullable so
+  // the earlier ADD COLUMN migration was backfill-safe (SQLite rejects a NOT
+  // NULL column with no default on a populated table). The non-null invariant
+  // (Req 9.1) is established by the seed/backfill before the former
+  // `layoutTemplate` column is dropped (this migration), and enforced
+  // thereafter at the service layer (every create/update sets a validated
+  // `layoutId`). The former `layoutTemplate` text column has now been dropped.
+  layoutId: integer('layout_id').references(() => layouts.id),
+});
+
+/**
+ * Flexible Layouts — a Layout is a reusable, named grid track-sizing on top of
+ * one of the seven fixed Base_Presets (whose geometry stays in
+ * `modules/dashboards/layoutTemplates.ts`). Dashboards reference a layout by
+ * `layoutId`; editing a layout's divider percentages affects every referencing
+ * dashboard on its next render (shared live binding).
+ *
+ *   - `builtinKey` is non-null for seeded Built_In_Layouts (equals the
+ *     Base_Preset key) and null for user-created Custom_Layouts (Req 1.3, 1.4).
+ *   - `readOnly` (0/1) is 1 for built-ins, 0 for custom layouts.
+ *   - `basePresetKey` is exactly one of the seven Base_Preset keys (validated
+ *     in Layouts_Service, not a DB CHECK — matching the dashboards.name pattern).
+ *   - `dividerPercentages` is a JSON string
+ *     `{ "columnSizes": number[], "rowSizes": number[] }` (Req 1.1).
+ *
+ * No DB-level UNIQUE on `builtinKey`: the uniqueness of the seven built-ins is
+ * guaranteed by the idempotent seed (keyed on `builtinKey`). Names are
+ * intentionally not unique (Req 3.7).
+ */
+export const layouts = sqliteTable('layouts', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  // 1..100 chars enforced in Layouts_Service (not a DB CHECK).
+  name: text('name').notNull(),
+  // Non-null for Built_In_Layout (equals basePresetKey); null for Custom_Layout.
+  builtinKey: text('builtin_key'),
+  // Boolean 0/1. 1 for built-ins; 0 for custom (Req 1.3, 1.4).
+  readOnly: integer('read_only').notNull().default(0),
+  // Exactly one of the seven Base_Preset keys (Req 1.6); validated in service.
+  basePresetKey: text('base_preset_key').notNull(),
+  // JSON string: { "columnSizes": number[], "rowSizes": number[] } (Req 1.1).
+  dividerPercentages: text('divider_percentages').notNull(),
 });
 
 export const devices = sqliteTable('devices', {

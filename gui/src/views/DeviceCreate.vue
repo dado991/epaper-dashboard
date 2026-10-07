@@ -4,10 +4,12 @@ import { useRouter } from 'vue-router';
 import {
   createDevice,
   listDashboards,
+  listLayouts,
   setPageDefault,
   resolveImageBaseUrl,
   ApiError,
   type Dashboard,
+  type Layout,
 } from '../api';
 import { AppSegmented, AppSelect } from '../components/controls';
 import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
@@ -94,6 +96,13 @@ function applyScreenType(value: ScreenType | ''): void {
 // Step 2 — Dashboard assignment
 const deviceId = ref(0);
 const compatibleDashboards = ref<Dashboard[]>([]);
+const layouts = ref<Layout[]>([]);
+
+// Map a dashboard's `layoutId` → the layout's display name (Flexible Layouts
+// replaced the former `layoutTemplate` string with a `layoutId` reference).
+function layoutName(id: number): string {
+  return layouts.value.find((l) => l.id === id)?.name ?? `Layout #${id}`;
+}
 const selectedDashboardId = ref<number | null>(null);
 const loadingDashboards = ref(false);
 const assigning = ref(false);
@@ -152,7 +161,8 @@ async function handleSubmit() {
     loadingDashboards.value = true;
     step.value = 'assign';
     try {
-      const allDashboards = await listDashboards();
+      const [allDashboards, allLayouts] = await Promise.all([listDashboards(), listLayouts()]);
+      layouts.value = allLayouts;
       // Orientation-only compatibility match (Req 1.6).
       compatibleDashboards.value = allDashboards.filter((d) => d.orientation === orientation.value);
     } catch {
@@ -325,7 +335,7 @@ async function copyUrl() {
               <span class="card-title">{{ dashboard.name }}</span>
             </div>
             <div class="card-meta">
-              <span class="meta-item">{{ dashboard.layoutTemplate }}</span>
+              <span class="meta-item">{{ layoutName(dashboard.layoutId) }}</span>
               <span class="meta-item">
                 {{ dashboard.resolutionWidth }}×{{ dashboard.resolutionHeight }}
               </span>
@@ -472,7 +482,9 @@ async function copyUrl() {
             step="30"
             data-testid="device-min-render-interval"
           />
-          <p class="field-help">Minimum seconds between renders (the lazy floor and scheduler floor).</p>
+          <p class="field-help">
+            Minimum seconds between renders (the lazy floor and scheduler floor).
+          </p>
         </div>
 
         <div v-if="comboWarning" class="form-group form-grid__full">

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { DbClient } from '../../db/client.js';
-import { LAYOUT_TEMPLATE_KEYS, LAYOUT_TEMPLATES, isValidLayoutTemplate } from './layoutTemplates.js';
+import { LAYOUT_TEMPLATES } from './layoutTemplates.js';
 import {
   assignWidgetToSlot,
   cloneDashboard,
@@ -10,6 +10,7 @@ import {
   deleteDashboard,
   getDashboard,
   InvalidLayoutTemplateError,
+  LayoutReferenceNotFoundError,
   listDashboards,
   listDashboardWidgets,
   removeWidgetFromSlot,
@@ -28,7 +29,7 @@ const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 
 interface CreateDashboardBody {
   name?: unknown;
-  layoutTemplate?: unknown;
+  layoutId?: unknown;
   orientation?: unknown;
   boxBorderStyle?: unknown;
   boxBorderWidth?: unknown;
@@ -39,7 +40,7 @@ interface CreateDashboardBody {
 
 interface UpdateDashboardBody {
   name?: unknown;
-  layoutTemplate?: unknown;
+  layoutId?: unknown;
   orientation?: unknown;
   boxBorderStyle?: unknown;
   boxBorderWidth?: unknown;
@@ -70,17 +71,15 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
   // ─── Dashboard CRUD ─────────────────────────────────────────────────────
 
   app.post<{ Body: CreateDashboardBody }>('/api/dashboards', async (request, reply) => {
-    const { name, layoutTemplate, orientation,
+    const { name, layoutId, orientation,
       boxBorderStyle, boxBorderWidth, boxBorderColor, boxBackground, refreshIntervalMinutes } =
       request.body ?? {};
 
     if (typeof name !== 'string' || name.trim().length === 0) {
       return reply.code(400).send({ error: 'name is required' });
     }
-    if (typeof layoutTemplate !== 'string' || !isValidLayoutTemplate(layoutTemplate)) {
-      return reply.code(400).send({
-        error: `layoutTemplate must be one of: ${LAYOUT_TEMPLATE_KEYS.join(', ')}`,
-      });
+    if (typeof layoutId !== 'number' || !Number.isFinite(layoutId)) {
+      return reply.code(400).send({ error: 'layoutId must be a number' });
     }
     if (typeof orientation !== 'string' || !VALID_ORIENTATIONS.has(orientation)) {
       return reply.code(400).send({ error: "orientation must be 'landscape' or 'portrait'" });
@@ -103,18 +102,25 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
       }
     }
 
-    const dashboard = await createDashboard(db, {
-      name: name.trim(),
-      layoutTemplate,
-      orientation,
-      ...(boxBorderStyle !== undefined && { boxBorderStyle }),
-      ...(boxBorderWidth !== undefined && { boxBorderWidth }),
-      ...(boxBorderColor !== undefined && { boxBorderColor }),
-      ...(boxBackground !== undefined && { boxBackground: boxBackground as string }),
-      ...(refreshIntervalMinutes != null && { refreshIntervalSeconds: (refreshIntervalMinutes as number) * 60 }),
-    });
+    try {
+      const dashboard = await createDashboard(db, {
+        name: name.trim(),
+        layoutId,
+        orientation,
+        ...(boxBorderStyle !== undefined && { boxBorderStyle }),
+        ...(boxBorderWidth !== undefined && { boxBorderWidth }),
+        ...(boxBorderColor !== undefined && { boxBorderColor }),
+        ...(boxBackground !== undefined && { boxBackground: boxBackground as string }),
+        ...(refreshIntervalMinutes != null && { refreshIntervalSeconds: (refreshIntervalMinutes as number) * 60 }),
+      });
 
-    return reply.code(201).send(dashboard);
+      return reply.code(201).send(dashboard);
+    } catch (error) {
+      if (error instanceof LayoutReferenceNotFoundError) {
+        return reply.code(400).send({ error: error.message });
+      }
+      throw error;
+    }
   });
 
   app.get('/api/dashboards', async () => {
@@ -146,7 +152,7 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
         return reply.code(400).send({ error: 'id must be a number' });
       }
 
-      const { name, layoutTemplate, orientation,
+      const { name, layoutId, orientation,
         boxBorderStyle, boxBorderWidth, boxBorderColor, boxBackground, refreshIntervalMinutes } =
         request.body ?? {};
 
@@ -158,13 +164,11 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
         }
         updates.name = name.trim();
       }
-      if (layoutTemplate !== undefined) {
-        if (typeof layoutTemplate !== 'string' || !isValidLayoutTemplate(layoutTemplate)) {
-          return reply.code(400).send({
-            error: `layoutTemplate must be one of: ${LAYOUT_TEMPLATE_KEYS.join(', ')}`,
-          });
+      if (layoutId !== undefined) {
+        if (typeof layoutId !== 'number' || !Number.isFinite(layoutId)) {
+          return reply.code(400).send({ error: 'layoutId must be a number' });
         }
-        updates.layoutTemplate = layoutTemplate;
+        updates.layoutId = layoutId;
       }
       if (orientation !== undefined) {
         if (typeof orientation !== 'string' || !VALID_ORIENTATIONS.has(orientation)) {
@@ -213,6 +217,9 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
       } catch (error) {
         if (error instanceof DashboardNotFoundError) {
           return reply.code(404).send({ error: error.message });
+        }
+        if (error instanceof LayoutReferenceNotFoundError) {
+          return reply.code(400).send({ error: error.message });
         }
         if (error instanceof InvalidLayoutTemplateError) {
           return reply.code(400).send({ error: error.message });

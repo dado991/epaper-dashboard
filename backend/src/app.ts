@@ -18,6 +18,7 @@ import { registerDeviceRoutes } from './modules/devices/routes.js';
 import { registerEventRoutes } from './modules/events/routes.js';
 import { registerGeocodingRoutes } from './modules/geocoding/routes.js';
 import { registerImageServingRoutes } from './modules/image-serving/routes.js';
+import { registerLayoutRoutes } from './modules/layouts/routes.js';
 import { registerRenderRoutes } from './modules/render/routes.js';
 import type { Logger } from './logger.js';
 import type { DashboardRenderer } from './modules/render/dashboardRenderer.js';
@@ -260,6 +261,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     registerDashboardRoutes(app, options.db, {
       renderer: options.renderer,
     });
+    registerLayoutRoutes(app, options.db);
     registerEventRoutes(app, options.db);
     registerGeocodingRoutes(app);
     registerBackupRoutes(app, options.db, {

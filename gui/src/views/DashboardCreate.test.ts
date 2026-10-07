@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import fc from 'fast-check';
 import DashboardCreate from './DashboardCreate.vue';
-import { createDashboard, getLayoutTemplates, type LayoutTemplate } from '../api';
+import { createDashboard, listLayouts, type Layout } from '../api';
 
 /**
  * Contract-valid payload tests for Batch 4d — DashboardCreate (Task 13.2).
@@ -16,7 +16,7 @@ import { createDashboard, getLayoutTemplates, type LayoutTemplate } from '../api
  *
  * Migrated controls (Task 13.1):
  *   name                 → text input (dashboard-name) → string
- *   layoutTemplate       → AppSelect (dashboard-layout) → string key
+ *   layoutId             → AppSelect (dashboard-layout) → number (layout id)
  *   resolutionWidth      → number input (dashboard-width) → number
  *   resolutionHeight     → number input (dashboard-height) → number
  *   orientation          → AppSegmented (dashboard-orientation)
@@ -33,9 +33,9 @@ import { createDashboard, getLayoutTemplates, type LayoutTemplate } from '../api
  *                          → either 'transparent' or a hex string
  *   refreshIntervalMinutes → number input (dashboard-refresh-interval) → number
  *
- * `../api` (createDashboard, getLayoutTemplates) and vue-router's `useRouter`
+ * `../api` (createDashboard, listLayouts) and vue-router's `useRouter`
  * are mocked so submission is observable without a real backend or router.
- * getLayoutTemplates() is called on mount; createDashboard resolves { id }.
+ * listLayouts() is called on mount; createDashboard resolves { id }.
  *
  * Requirements: 7.3, 9.1, 9.3.
  */
@@ -45,7 +45,7 @@ vi.mock('../api', async (importOriginal) => {
   return {
     ...actual,
     createDashboard: vi.fn(),
-    getLayoutTemplates: vi.fn(),
+    listLayouts: vi.fn(),
   };
 });
 
@@ -55,16 +55,51 @@ vi.mock('vue-router', () => ({
 }));
 
 const createDashboardMock = vi.mocked(createDashboard);
-const getLayoutTemplatesMock = vi.mocked(getLayoutTemplates);
+const listLayoutsMock = vi.mocked(listLayouts);
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
-function makeTemplates(): Record<string, LayoutTemplate> {
-  return {
-    single: { label: 'Single', slotCount: 1, columns: 1, rows: 1, slots: [] },
-    '2x1': { label: '2 x 1', slotCount: 2, columns: 2, rows: 1, slots: [] },
-    '2x2': { label: '2 x 2', slotCount: 4, columns: 2, rows: 2, slots: [] },
-  };
+/**
+ * The combined layout list the Layout_Picker binds against — built-ins first
+ * (by `builtinKey`) then customs (by id), as returned by `listLayouts()`
+ * (Req 9.8). The picker binds `layoutId` (number).
+ */
+function makeLayouts(): Layout[] {
+  const dp = { columnSizes: [100], rowSizes: [100] };
+  return [
+    {
+      id: 1,
+      name: 'Single',
+      builtinKey: 'single',
+      readOnly: 1,
+      basePresetKey: 'single',
+      dividerPercentages: dp,
+    },
+    {
+      id: 2,
+      name: '2 Columns',
+      builtinKey: '2x1',
+      readOnly: 1,
+      basePresetKey: '2x1',
+      dividerPercentages: dp,
+    },
+    {
+      id: 3,
+      name: '2x2 Grid',
+      builtinKey: '2x2',
+      readOnly: 1,
+      basePresetKey: '2x2',
+      dividerPercentages: dp,
+    },
+    {
+      id: 4,
+      name: 'My Custom',
+      builtinKey: null,
+      readOnly: 0,
+      basePresetKey: '2x1',
+      dividerPercentages: dp,
+    },
+  ];
 }
 
 function get(wrapper: VueWrapper, testId: string) {
@@ -92,8 +127,8 @@ async function setSwitch(wrapper: VueWrapper, testId: string, on: boolean): Prom
 /** Assert a payload preserves the value-type/enum contract the backend accepts. */
 function expectContractValid(payload: Parameters<typeof createDashboard>[0]): void {
   expect(typeof payload.name).toBe('string');
-  expect(typeof payload.layoutTemplate).toBe('string');
-  expect(payload.layoutTemplate.length).toBeGreaterThan(0);
+  expect(typeof payload.layoutId).toBe('number');
+  expect(Number.isFinite(payload.layoutId)).toBe(true);
   expect(typeof payload.resolutionWidth).toBe('number');
   expect(typeof payload.resolutionHeight).toBe('number');
   expect(typeof payload.boxBorderWidth).toBe('number');
@@ -111,11 +146,11 @@ function expectContractValid(payload: Parameters<typeof createDashboard>[0]): vo
 describe('DashboardCreate contract-valid payload (Batch 4d, Property 4)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    getLayoutTemplatesMock.mockResolvedValue(makeTemplates());
+    listLayoutsMock.mockResolvedValue(makeLayouts());
     createDashboardMock.mockResolvedValue({
       id: 42,
       name: 'New',
-      layoutTemplate: 'single',
+      layoutId: 1,
       resolutionWidth: 800,
       resolutionHeight: 480,
       orientation: 'landscape',
@@ -133,7 +168,8 @@ describe('DashboardCreate contract-valid payload (Batch 4d, Property 4)', () => 
     await flushPromises();
 
     await get(wrapper, 'dashboard-name').setValue('Living Room');
-    await get(wrapper, 'dashboard-layout').setValue('2x1');
+    // Select the '2x1' built-in layout (id 2) from the combined picker (Req 9.8).
+    await get(wrapper, 'dashboard-layout').setValue('2');
     await get(wrapper, 'dashboard-width').setValue(1024);
     await get(wrapper, 'dashboard-height').setValue(600);
     await selectSegmented(wrapper, 'dashboard-orientation', /landscape/i);
@@ -151,7 +187,7 @@ describe('DashboardCreate contract-valid payload (Batch 4d, Property 4)', () => 
 
     expectContractValid(payload);
     expect(payload.name).toBe('Living Room');
-    expect(payload.layoutTemplate).toBe('2x1');
+    expect(payload.layoutId).toBe(2);
     // Orientation landscape keeps width >= height (watcher may swap); assert
     // the value TYPE/enum contract, not exact dimensions.
     expect(payload.orientation).toBe('landscape');
@@ -209,6 +245,35 @@ describe('DashboardCreate contract-valid payload (Batch 4d, Property 4)', () => 
     payload = createDashboardMock.mock.calls[0]![0];
     expectContractValid(payload);
     expect(payload.boxBackground).toBe('transparent');
+  });
+
+  // Req 9.8: the Layout_Picker is a single combined list from `listLayouts()`
+  // (built-ins first, then customs, in API order) and binds `layoutId` (number).
+  it('renders the combined layout list in API order and binds layoutId as a number (Req 9.8)', async () => {
+    const wrapper = mount(DashboardCreate);
+    await flushPromises();
+
+    // The picker options mirror the API order (ignoring the leading placeholder).
+    const optionLabels = get(wrapper, 'dashboard-layout')
+      .findAll('option')
+      .map((o) => o.text().trim());
+    expect(optionLabels).toEqual([
+      'Select a layout...',
+      'Single (built-in)',
+      '2 Columns (built-in)',
+      '2x2 Grid (built-in)',
+      'My Custom',
+    ]);
+
+    // Selecting the custom layout (id 4) binds a numeric layoutId on submit.
+    await get(wrapper, 'dashboard-name').setValue('Picker');
+    await get(wrapper, 'dashboard-layout').setValue('4');
+    await wrapper.get('form').trigger('submit.prevent');
+    await flushPromises();
+
+    const payload = createDashboardMock.mock.calls[0]![0];
+    expect(typeof payload.layoutId).toBe('number');
+    expect(payload.layoutId).toBe(4);
   });
 
   // Property 4 (Control value contract round-trips) at the view level. The

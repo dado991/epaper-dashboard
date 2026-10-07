@@ -173,7 +173,7 @@ describe('restore API routes (Task 8.2)', () => {
   async function seedDashboard(): Promise<void> {
     await db
       .insert(schema.dashboards)
-      .values({ name: 'Restore Fixture', layoutTemplate: 'single', orientation: 'landscape' });
+      .values({ name: 'Restore Fixture', layoutId: 1, orientation: 'landscape' });
   }
 
   /** Builds a real Backup_Archive from the current DB state via `exportBackup`. */

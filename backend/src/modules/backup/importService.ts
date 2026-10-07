@@ -12,6 +12,7 @@ import {
   type DevicePageRow,
   type EntityKind,
   type EventRow,
+  type LayoutRow,
   type LogicalData,
   type ScheduleRow,
   type SettingsRow,
@@ -162,12 +163,18 @@ function insertAll(sqlite: Database.Database, data: LogicalData): void {
   const insertAppConfig = sqlite.prepare(
     `INSERT INTO app_config (key, value) VALUES (@key, @value)`,
   );
+  const insertLayout = sqlite.prepare(
+    `INSERT INTO layouts
+       (id, name, builtin_key, read_only, base_preset_key, divider_percentages)
+     VALUES
+       (@id, @name, @builtinKey, @readOnly, @basePresetKey, @dividerPercentages)`,
+  );
   const insertDashboard = sqlite.prepare(
     `INSERT INTO dashboards
-       (id, name, layout_template, orientation, box_border_style, box_border_width,
+       (id, name, layout_id, orientation, box_border_style, box_border_width,
         box_border_color, box_background, refresh_interval_seconds)
      VALUES
-       (@id, @name, @layoutTemplate, @orientation, @boxBorderStyle, @boxBorderWidth,
+       (@id, @name, @layoutId, @orientation, @boxBorderStyle, @boxBorderWidth,
         @boxBorderColor, @boxBackground, @refreshIntervalSeconds)`,
   );
   const insertWidget = sqlite.prepare(
@@ -219,6 +226,9 @@ function insertAll(sqlite: Database.Database, data: LogicalData): void {
       case 'appConfig':
         for (const row of data.appConfig) insertAppConfig.run(row satisfies AppConfigRow);
         break;
+      case 'layouts':
+        for (const row of data.layouts) insertLayout.run(row satisfies LayoutRow);
+        break;
       case 'dashboards':
         for (const row of data.dashboards) insertDashboard.run(row satisfies DashboardRow);
         break;
@@ -268,6 +278,7 @@ function deleteAll(sqlite: Database.Database): void {
     'devices',
     'widgets',
     'dashboards',
+    'layouts',
     'app_config',
     'settings',
   ] as const;

@@ -250,6 +250,17 @@ describe('widget routes', () => {
     expect(widgetRes.statusCode).toBe(201);
     const widget = widgetRes.json();
 
+    // Resolve the seeded built-in `single` layout id via the API.
+    const layoutsRes = await app.inject({
+      method: 'GET',
+      url: '/api/layouts',
+      headers: { cookie },
+    });
+    expect(layoutsRes.statusCode).toBe(200);
+    const singleLayout = (layoutsRes.json() as Array<{ id: number; builtinKey: string | null }>).find(
+      (l) => l.builtinKey === 'single',
+    );
+
     // Create a dashboard
     const dashRes = await app.inject({
       method: 'POST',
@@ -257,7 +268,7 @@ describe('widget routes', () => {
       headers: { cookie },
       payload: {
         name: 'Host Dashboard',
-        layoutTemplate: 'single',
+        layoutId: singleLayout!.id,
         resolutionWidth: 800,
         resolutionHeight: 480,
         orientation: 'landscape',
