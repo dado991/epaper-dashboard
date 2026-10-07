@@ -38,7 +38,6 @@ describe('schema CRUD round-trips', () => {
       .insert(schema.dashboards)
       .values({
         name: 'Kitchen',
-        layoutTemplate: '2x2',
         orientation: 'landscape',
       })
       .returning();
@@ -73,7 +72,6 @@ describe('schema CRUD round-trips', () => {
       .insert(schema.dashboards)
       .values({
         name: 'Hallway',
-        layoutTemplate: 'single',
         orientation: 'landscape',
       })
       .returning();
@@ -196,7 +194,6 @@ describe('schema CRUD round-trips', () => {
       .insert(schema.dashboards)
       .values({
         name: 'Office',
-        layoutTemplate: '2x1',
         orientation: 'landscape',
       })
       .returning();
@@ -246,7 +243,6 @@ describe('schema CRUD round-trips', () => {
       .insert(schema.dashboards)
       .values({
         name: 'Living Room',
-        layoutTemplate: 'single',
         orientation: 'landscape',
       })
       .returning();
@@ -313,7 +309,6 @@ describe('schema CRUD round-trips', () => {
       .insert(schema.dashboards)
       .values({
         name: 'Cache Target',
-        layoutTemplate: 'single',
         orientation: 'landscape',
       })
       .returning();
@@ -589,5 +584,110 @@ describe('events table migration (0007)', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('layouts table + dashboards.layout_id migration (0012)', () => {
+  const ctx = { cleanup: (): void => {} };
+
+  afterEach(() => {
+    ctx.cleanup();
+  });
+
+  function open() {
+    const created = createTestDb();
+    ctx.cleanup = created.cleanup;
+    return created;
+  }
+
+  // _Requirements: 1.1_ — the layouts table exposes the six expected columns
+  // with the right nullability/default.
+  it('creates the layouts table with the expected columns after migration', () => {
+    const { sqlite } = open();
+
+    const columns = sqlite.prepare(`PRAGMA table_info('layouts')`).all() as TableColumnInfo[];
+    const columnNames = columns.map((c) => c.name).sort();
+
+    expect(columnNames).toEqual(
+      ['base_preset_key', 'builtin_key', 'divider_percentages', 'id', 'name', 'read_only'].sort(),
+    );
+
+    const byName = new Map(columns.map((c) => [c.name, c]));
+    // name, base_preset_key, divider_percentages are NOT NULL; builtin_key is nullable.
+    expect(byName.get('name')?.notnull).toBe(1);
+    expect(byName.get('base_preset_key')?.notnull).toBe(1);
+    expect(byName.get('divider_percentages')?.notnull).toBe(1);
+    expect(byName.get('builtin_key')?.notnull).toBe(0);
+    // read_only is NOT NULL and defaults to 0.
+    expect(byName.get('read_only')?.notnull).toBe(1);
+    expect(byName.get('read_only')?.dflt_value).toBe('0');
+  });
+
+  // _Requirements: 9.1_ — dashboards carries a nullable layout_id FK column
+  // (nullable so the earlier ADD COLUMN was backfill-safe; the non-null
+  // invariant is enforced at the service layer). The former layout_template
+  // column has been dropped (Task 7).
+  it('has the nullable dashboards.layout_id column and no layout_template column', () => {
+    const { sqlite } = open();
+
+    const columns = sqlite.prepare(`PRAGMA table_info('dashboards')`).all() as TableColumnInfo[];
+    const layoutId = columns.find((c) => c.name === 'layout_id');
+
+    expect(layoutId).toBeDefined();
+    expect(layoutId!.notnull).toBe(0);
+
+    // layout_template was dropped post-backfill (Req 9.3).
+    expect(columns.some((c) => c.name === 'layout_template')).toBe(false);
+  });
+
+  // _Requirements: 1.1, 9.1_ — a layout row round-trips and a dashboard can
+  // reference it via layout_id through the Drizzle schema.
+  it('inserts a layout and references it from a dashboard via layout_id', async () => {
+    const { db } = open();
+
+    const [layout] = await db
+      .insert(schema.layouts)
+      .values({
+        name: 'Even halves',
+        builtinKey: '2x1',
+        readOnly: 1,
+        basePresetKey: '2x1',
+        dividerPercentages: JSON.stringify({ columnSizes: [50, 50], rowSizes: [100] }),
+      })
+      .returning();
+    expect(layout?.id).toBeTypeOf('number');
+    // read_only defaults to 0 when omitted.
+    expect(layout?.builtinKey).toBe('2x1');
+
+    const [custom] = await db
+      .insert(schema.layouts)
+      .values({
+        name: 'Custom',
+        basePresetKey: 'single',
+        dividerPercentages: JSON.stringify({ columnSizes: [100], rowSizes: [100] }),
+      })
+      .returning();
+    expect(custom?.builtinKey).toBeNull();
+    expect(custom?.readOnly).toBe(0);
+
+    const [dashboard] = await db
+      .insert(schema.dashboards)
+      .values({
+        name: 'Bound',
+        orientation: 'landscape',
+        layoutId: layout!.id,
+      })
+      .returning();
+    expect(dashboard?.layoutId).toBe(layout!.id);
+
+    // layout_id is nullable: a dashboard may be inserted without it.
+    const [unbound] = await db
+      .insert(schema.dashboards)
+      .values({
+        name: 'Unbound',
+        orientation: 'landscape',
+      })
+      .returning();
+    expect(unbound?.layoutId).toBeNull();
   });
 });

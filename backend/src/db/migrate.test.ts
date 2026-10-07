@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { migrationsFolder, runMigrations } from './migrate.js';
+import { migrateAndOpen, migrationsFolder, runMigrations } from './migrate.js';
+import { LAYOUT_TEMPLATE_KEYS } from '../modules/dashboards/layoutTemplates.js';
 
 /**
  * Applies a single generated Drizzle migration file's SQL against `sqlite`,
@@ -71,10 +72,7 @@ const MIGRATIONS_BEFORE_0009 = [...MIGRATIONS_BEFORE_0008, '0008_keen_madame_mas
 const MIGRATIONS_BEFORE_0010 = [...MIGRATIONS_BEFORE_0009, '0009_bent_captain_cross'];
 
 /** Migration tags applied before 0011 adds the render-cadence columns. */
-const MIGRATIONS_BEFORE_0011 = [
-  ...MIGRATIONS_BEFORE_0010,
-  '0010_device_pages_and_schedule_pageid',
-];
+const MIGRATIONS_BEFORE_0011 = [...MIGRATIONS_BEFORE_0010, '0010_device_pages_and_schedule_pageid'];
 
 describe('runMigrations', () => {
   let dir: string;
@@ -113,6 +111,7 @@ describe('runMigrations', () => {
         'device_pages',
         'devices',
         'events',
+        'layouts',
         'render_cache',
         'schedules',
         'settings',
@@ -377,7 +376,9 @@ describe('migration 0009: device-profile columns apply cleanly on a DB with exis
     expect(postColumns).not.toContain('color_mode');
 
     const devicesRows = sqlite
-      .prepare(`SELECT id, name, color_model, conversion_algorithm, conversion_threshold, image_format, screen_type FROM devices ORDER BY id`)
+      .prepare(
+        `SELECT id, name, color_model, conversion_algorithm, conversion_threshold, image_format, screen_type FROM devices ORDER BY id`,
+      )
       .all() as Array<{
       id: number;
       name: string;
@@ -402,12 +403,10 @@ describe('migration 0009: device-profile columns apply cleanly on a DB with exis
 
     // 5. render_cache was rebuilt with the composite (dashboard_id, device_id)
     //    primary key and now carries a device_id column.
-    const renderCacheColumns = (
-      sqlite.prepare(`PRAGMA table_info('render_cache')`).all() as Array<{
-        name: string;
-        pk: number;
-      }>
-    );
+    const renderCacheColumns = sqlite.prepare(`PRAGMA table_info('render_cache')`).all() as Array<{
+      name: string;
+      pk: number;
+    }>;
     const rcNames = renderCacheColumns.map((c) => c.name);
     expect(rcNames).toContain('device_id');
     expect(rcNames).toContain('dashboard_id');
@@ -503,10 +502,14 @@ describe('migration 0010: device_pages creation + schedule re-parenting on a pop
     // 2. Seed dashboards + three devices covering every case, plus schedules.
     //    (post-0009 dashboards have no resolution/color_mode columns.)
     sqlite
-      .prepare(`INSERT INTO dashboards (id, name, layout_template, orientation) VALUES (?, ?, ?, ?)`)
+      .prepare(
+        `INSERT INTO dashboards (id, name, layout_template, orientation) VALUES (?, ?, ?, ?)`,
+      )
       .run(1, 'Kitchen', 'single', 'landscape');
     sqlite
-      .prepare(`INSERT INTO dashboards (id, name, layout_template, orientation) VALUES (?, ?, ?, ?)`)
+      .prepare(
+        `INSERT INTO dashboards (id, name, layout_template, orientation) VALUES (?, ?, ?, ?)`,
+      )
       .run(2, 'Office', '2x2', 'landscape');
 
     const insertDevice = sqlite.prepare(
@@ -550,8 +553,15 @@ describe('migration 0010: device_pages creation + schedule re-parenting on a pop
     // 5. device_pages: page 0 for device 1 (default 1) and device 2 (default 2);
     //    NONE for device 3.
     const pages = sqlite
-      .prepare(`SELECT id, device_id, page_order, default_dashboard_id FROM device_pages ORDER BY device_id`)
-      .all() as Array<{ id: number; device_id: number; page_order: number; default_dashboard_id: number }>;
+      .prepare(
+        `SELECT id, device_id, page_order, default_dashboard_id FROM device_pages ORDER BY device_id`,
+      )
+      .all() as Array<{
+      id: number;
+      device_id: number;
+      page_order: number;
+      default_dashboard_id: number;
+    }>;
     expect(pages).toHaveLength(2);
 
     const page1 = pages.find((p) => p.device_id === 1);
@@ -567,7 +577,9 @@ describe('migration 0010: device_pages creation + schedule re-parenting on a pop
     // 6. Schedules re-parented to the correct device's page 0, all other columns
     //    preserved.
     const schedules = sqlite
-      .prepare(`SELECT id, page_id, dashboard_id, days_of_week, start_time, end_time, priority, is_active FROM schedules ORDER BY id`)
+      .prepare(
+        `SELECT id, page_id, dashboard_id, days_of_week, start_time, end_time, priority, is_active FROM schedules ORDER BY id`,
+      )
       .all() as Array<{
       id: number;
       page_id: number;
@@ -634,10 +646,14 @@ describe('migration 0010: device_pages creation + schedule re-parenting on a pop
 
     // Seed dashboards + devices + schedules.
     sqlite
-      .prepare(`INSERT INTO dashboards (id, name, layout_template, orientation) VALUES (?, ?, ?, ?)`)
+      .prepare(
+        `INSERT INTO dashboards (id, name, layout_template, orientation) VALUES (?, ?, ?, ?)`,
+      )
       .run(1, 'Kitchen', 'single', 'landscape');
     sqlite
-      .prepare(`INSERT INTO dashboards (id, name, layout_template, orientation) VALUES (?, ?, ?, ?)`)
+      .prepare(
+        `INSERT INTO dashboards (id, name, layout_template, orientation) VALUES (?, ?, ?, ?)`,
+      )
       .run(2, 'Office', '2x2', 'landscape');
 
     const insertDevice = sqlite.prepare(
@@ -669,7 +685,9 @@ describe('migration 0010: device_pages creation + schedule re-parenting on a pop
     // Apply 0010 EXACTLY as production does: inside a transaction, FK ON.
     // On the broken (PRAGMA-toggle) SQL this throws
     //   "FOREIGN KEY constraint failed" at `DROP TABLE devices`.
-    expect(() => applyMigrationInTransaction(sqlite, '0010_device_pages_and_schedule_pageid')).not.toThrow();
+    expect(() =>
+      applyMigrationInTransaction(sqlite, '0010_device_pages_and_schedule_pageid'),
+    ).not.toThrow();
 
     // Structure + data preserved identically to the auto-commit test.
     const postDeviceCols = (
@@ -684,8 +702,15 @@ describe('migration 0010: device_pages creation + schedule re-parenting on a pop
     expect(postScheduleCols).not.toContain('device_id');
 
     const pages = sqlite
-      .prepare(`SELECT id, device_id, page_order, default_dashboard_id FROM device_pages ORDER BY device_id`)
-      .all() as Array<{ id: number; device_id: number; page_order: number; default_dashboard_id: number }>;
+      .prepare(
+        `SELECT id, device_id, page_order, default_dashboard_id FROM device_pages ORDER BY device_id`,
+      )
+      .all() as Array<{
+      id: number;
+      device_id: number;
+      page_order: number;
+      default_dashboard_id: number;
+    }>;
     expect(pages).toHaveLength(2);
     const page1 = pages.find((p) => p.device_id === 1);
     const page2 = pages.find((p) => p.device_id === 2);
@@ -816,9 +841,7 @@ describe('migration 0011: render-cadence columns backfill on a populated devices
     // 3. Apply migration 0011 (the migration under test) inside a transaction
     //    with FK enforcement on. Two ADD COLUMNs with DEFAULTs on a populated
     //    table must NOT throw.
-    expect(() =>
-      applyMigrationInTransaction(sqlite, '0011_lowly_cannonball'),
-    ).not.toThrow();
+    expect(() => applyMigrationInTransaction(sqlite, '0011_lowly_cannonball')).not.toThrow();
 
     // 4. The new NOT NULL columns exist and were backfilled to their defaults on
     //    the existing row; pre-existing fields are retained.
@@ -901,3 +924,216 @@ describe('migration 0011: render-cadence columns backfill on a populated devices
     expect(row.min_render_interval_seconds).toBe(300);
   });
 });
+
+// Flexible Layouts (task 3): the migrate runner wires `seedBuiltinLayouts` and
+// `backfillDashboardLayouts` in after Drizzle applies the schema migrations, so
+// a fresh `runMigrations` leaves the seven read-only built-ins seeded and every
+// existing dashboard's `layout_id` backfilled from its former `layout_template`.
+// This exercises the runner wiring end-to-end (Properties 7, 19, 20).
+// _Requirements: 2.1, 2.2, 2.3, 9.1, 9.2, 9.4, 9.5, 13.1, 13.2_
+describe('runMigrations: seed + backfill wiring (flexible-layouts)', () => {
+  let dir: string;
+  let dbPath: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'epaper-dashboard-migrate-layouts-'));
+    dbPath = path.join(dir, 'test.sqlite');
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('seeds one read-only built-in layout per base preset on a fresh migrated DB', () => {
+    runMigrations(dbPath);
+
+    const sqlite = new Database(dbPath, { readonly: true });
+    const builtins = sqlite
+      .prepare(
+        `SELECT builtin_key, read_only, base_preset_key FROM layouts WHERE builtin_key IS NOT NULL ORDER BY builtin_key`,
+      )
+      .all() as Array<{ builtin_key: string; read_only: number; base_preset_key: string }>;
+    sqlite.close();
+
+    expect(builtins).toHaveLength(LAYOUT_TEMPLATE_KEYS.length);
+    // Pairwise-distinct keys, each read-only, builtin_key === base_preset_key.
+    const keys = builtins.map((b) => b.builtin_key);
+    expect(new Set(keys).size).toBe(LAYOUT_TEMPLATE_KEYS.length);
+    for (const b of builtins) {
+      expect(b.read_only).toBe(1);
+      expect(b.builtin_key).toBe(b.base_preset_key);
+    }
+  });
+
+  it('is idempotent: re-running the full runner keeps one built-in per base preset', () => {
+    runMigrations(dbPath);
+    expect(() => runMigrations(dbPath)).not.toThrow();
+
+    const sqlite = new Database(dbPath, { readonly: true });
+    const count = (
+      sqlite.prepare(`SELECT COUNT(*) AS n FROM layouts WHERE builtin_key IS NOT NULL`).get() as {
+        n: number;
+      }
+    ).n;
+    sqlite.close();
+    expect(count).toBe(LAYOUT_TEMPLATE_KEYS.length);
+  });
+
+  it('migrateAndOpen also seeds the built-ins (runner parity)', () => {
+    const { sqlite } = migrateAndOpen(dbPath);
+    try {
+      const count = (
+        sqlite.prepare(`SELECT COUNT(*) AS n FROM layouts WHERE builtin_key IS NOT NULL`).get() as {
+          n: number;
+        }
+      ).n;
+      expect(count).toBe(LAYOUT_TEMPLATE_KEYS.length);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  // Backfill wiring: the runner must map a legacy dashboard (one carrying only
+  // the former layout_template, with a null layout_id) to its matching built-in
+  // (Property 19). To stage that legacy state the way production reaches it —
+  // dashboards migrated through 0011 but not yet given a layout_id — we apply
+  // every migration EXCEPT 0012 by hand, seed the dashboards, then let the
+  // runner's second pass apply 0012 + seed + backfill. Drizzle's journal is
+  // primed so `migrate()` treats the hand-applied files as already done and
+  // only applies 0012.
+  it('backfills a legacy dashboard layout_id through the runner', () => {
+    stageLegacyDashboardsThroughRunner(dbPath, [
+      { id: 1, name: 'Kitchen', layoutTemplate: 'single' },
+      { id: 2, name: 'Office', layoutTemplate: '2x2' },
+    ]);
+
+    const sqlite = new Database(dbPath, { readonly: true });
+    const rows = sqlite.prepare(`SELECT id, layout_id FROM dashboards ORDER BY id`).all() as Array<{
+      id: number;
+      layout_id: number | null;
+    }>;
+    const builtinId = (key: string): number =>
+      (sqlite.prepare(`SELECT id FROM layouts WHERE builtin_key = ?`).get(key) as { id: number })
+        .id;
+    const singleId = builtinId('single');
+    const gridId = builtinId('2x2');
+    sqlite.close();
+
+    expect(rows[0]!.layout_id).toBe(singleId);
+    expect(rows[1]!.layout_id).toBe(gridId);
+    expect(rows.every((r) => r.layout_id !== null)).toBe(true);
+  });
+
+  // Task 7 smoke test (Req 9.1, 9.3): on a freshly migrated + seeded +
+  // backfilled DB, the former `layout_template` column is gone and every
+  // dashboard carries a non-null `layout_id`. Staging legacy dashboards and
+  // running the full runner exercises the full ordering: migrate (pre-drop) →
+  // seed → backfill → drop `layout_template`.
+  it('drops layout_template and leaves every dashboard with a non-null layout_id', () => {
+    stageLegacyDashboardsThroughRunner(dbPath, [
+      { id: 1, name: 'Kitchen', layoutTemplate: 'single' },
+      { id: 2, name: 'Office', layoutTemplate: '2x2' },
+      { id: 3, name: 'Studio', layoutTemplate: '1large2small' },
+    ]);
+
+    const sqlite = new Database(dbPath, { readonly: true });
+
+    // The former `layout_template` column has been dropped (Req 9.3).
+    const dashboardColumns = (
+      sqlite.prepare(`PRAGMA table_info('dashboards')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(dashboardColumns).not.toContain('layout_template');
+    expect(dashboardColumns).toContain('layout_id');
+
+    // Every dashboard has a non-null layout_id resolving to a seeded built-in
+    // (Req 9.1). The backfill ran before the drop, so none are left unresolved.
+    const rows = sqlite
+      .prepare(`SELECT id, layout_id FROM dashboards ORDER BY id`)
+      .all() as Array<{ id: number; layout_id: number | null }>;
+    expect(rows).toHaveLength(3);
+    expect(rows.every((r) => r.layout_id !== null)).toBe(true);
+
+    const builtinKeyForId = (id: number): string | null => {
+      const row = sqlite.prepare(`SELECT builtin_key FROM layouts WHERE id = ?`).get(id) as
+        | { builtin_key: string | null }
+        | undefined;
+      return row?.builtin_key ?? null;
+    };
+    expect(builtinKeyForId(rows[0]!.layout_id!)).toBe('single');
+    expect(builtinKeyForId(rows[1]!.layout_id!)).toBe('2x2');
+    expect(builtinKeyForId(rows[2]!.layout_id!)).toBe('1large2small');
+
+    sqlite.close();
+  });
+
+  it('aborts the runner and leaves state intact on an unmapped legacy dashboard', () => {
+    expect(() =>
+      stageLegacyDashboardsThroughRunner(dbPath, [
+        { id: 1, name: 'Legacy', layoutTemplate: 'bogus-template' },
+      ]),
+    ).toThrow(/dashboard 1/);
+
+    const sqlite = new Database(dbPath, { readonly: true });
+    const row = sqlite
+      .prepare(`SELECT layout_id, layout_template FROM dashboards WHERE id = 1`)
+      .get() as { layout_id: number | null; layout_template: string };
+    sqlite.close();
+    expect(row.layout_id).toBeNull();
+    expect(row.layout_template).toBe('bogus-template');
+  });
+});
+
+/**
+ * Stages a DB in the production "pre-0012, migrated through 0011, with legacy
+ * dashboards" state, then runs the full `runMigrations` so its seed + backfill
+ * pass executes against real legacy data.
+ *
+ * Reaching that state requires drizzle's `migrate()` to see 0000–0011 as
+ * already applied and apply ONLY 0012. We do that by hand-applying 0000–0011
+ * and writing the matching rows into drizzle's `__drizzle_migrations` journal
+ * table (hash + created_at from the generated journal), then seeding
+ * dashboards, then calling `runMigrations`.
+ */
+function stageLegacyDashboardsThroughRunner(
+  dbPath: string,
+  dashboardsToSeed: Array<{ id: number; name: string; layoutTemplate: string }>,
+): void {
+  const journal = JSON.parse(
+    readFileSync(path.join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
+  ) as { entries: Array<{ tag: string; when: number }> };
+
+  const staging = new Database(dbPath);
+  staging.pragma('foreign_keys = ON');
+  staging.exec(
+    `CREATE TABLE IF NOT EXISTS __drizzle_migrations (
+       id INTEGER PRIMARY KEY,
+       hash TEXT NOT NULL,
+       created_at NUMERIC
+     )`,
+  );
+  const insertJournal = staging.prepare(
+    `INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)`,
+  );
+  // Apply every migration up to and including 0011 by hand, recording each in
+  // drizzle's journal so the later migrate() pass skips them.
+  for (const entry of journal.entries) {
+    if (entry.tag === '0012_tranquil_forgotten_one') {
+      break;
+    }
+    applyMigrationInTransaction(staging, entry.tag);
+    // drizzle keys "already applied" off created_at (the journal `when`); the
+    // exact hash is not re-validated, so a placeholder hash is sufficient.
+    insertJournal.run(`hash-${entry.tag}`, entry.when);
+  }
+
+  const insertDashboard = staging.prepare(
+    `INSERT INTO dashboards (id, name, layout_template, orientation) VALUES (?, ?, ?, 'landscape')`,
+  );
+  for (const d of dashboardsToSeed) {
+    insertDashboard.run(d.id, d.name, d.layoutTemplate);
+  }
+  staging.close();
+
+  // Full runner: applies ONLY 0012 (layouts + layout_id), then seeds + backfills.
+  runMigrations(dbPath);
+}
