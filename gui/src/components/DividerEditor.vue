@@ -30,7 +30,7 @@
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { AppSelect } from './controls';
-import { SNAP_STEP, MIN_REGION_SIZE, snap, clamp, proposeDefaultName } from './dividerMath';
+import { SNAP_STEP, MIN_REGION_SIZE, snap, clamp } from './dividerMath';
 import { listDevices, type Device, type DividerPercentages, type LayoutTemplate } from '../api';
 
 const props = withDefaults(
@@ -41,14 +41,6 @@ const props = withDefaults(
     basePresetKey: string;
     /** The base preset geometry (columns/rows/slots) — structure, not sizing. */
     template: LayoutTemplate;
-    /** Editor mode: `create` proposes a default name; `edit` leaves name alone. */
-    mode?: 'create' | 'edit';
-    /** The current layout name (v-model:name). */
-    name?: string;
-    /** Human label of the base preset, used to seed the default name. */
-    baseLabel?: string;
-    /** Existing layout names, so a proposed default stays distinct (Req 5.9). */
-    existingNames?: string[];
     /**
      * Optional injected device list (primarily for tests). When omitted the
      * editor fetches enrolled devices via `listDevices()`.
@@ -56,17 +48,12 @@ const props = withDefaults(
     devices?: Device[];
   }>(),
   {
-    mode: 'edit',
-    name: '',
-    baseLabel: '',
-    existingNames: () => [],
     devices: undefined,
   },
 );
 
 const emit = defineEmits<{
   'update:modelValue': [value: DividerPercentages];
-  'update:name': [value: string];
 }>();
 
 // --- Divider percentages working copy -------------------------------------
@@ -104,6 +91,33 @@ const rowCount = computed(() => props.template.rows);
 const hasColumnDividers = computed(() => columnCount.value > 1);
 const hasRowDividers = computed(() => rowCount.value > 1);
 const hasAnyDividers = computed(() => hasColumnDividers.value || hasRowDividers.value);
+
+/** Width (px) of a divider handle; also its fixed grid-track size. */
+const HANDLE_SIZE = 8;
+
+/**
+ * Builds an explicit grid template that interleaves the proportional track
+ * `fr` sizes with fixed-size handle tracks, e.g. for 3 tracks:
+ *   `p1fr {HANDLE}px p2fr {HANDLE}px p3fr`.
+ *
+ * The handles are real grid tracks (not auto-placed into implicit rows), so the
+ * bar's total size stays constant and only the track *segments* grow/shrink
+ * with their percentage — the handle thickness never changes (fixes the
+ * "slider changes size at extreme values" artifact).
+ */
+function interleavedTemplate(sizes: number[]): string {
+  const parts: string[] = [];
+  sizes.forEach((p, i) => {
+    parts.push(`${p}fr`);
+    if (i < sizes.length - 1) {
+      parts.push(`${HANDLE_SIZE}px`);
+    }
+  });
+  return parts.join(' ');
+}
+
+const columnBarTemplate = computed(() => interleavedTemplate(columnSizes.value));
+const rowBarTemplate = computed(() => interleavedTemplate(rowSizes.value));
 
 // --- Invalid-entry flags (Req 5.10) ---------------------------------------
 // Keyed `${axis}:${index}`; set true when a rejected numeric entry is typed,
@@ -219,12 +233,8 @@ function onDividerPointerUp(event: PointerEvent): void {
   dragState.value = null;
 }
 
-// --- Default name proposal on create (Req 5.9) ----------------------------
+// Fetch enrolled devices for the preview selector unless injected (tests).
 onMounted(() => {
-  if (props.mode === 'create' && (props.name ?? '').trim() === '') {
-    const label = props.baseLabel?.trim() || props.template.label || 'Layout';
-    emit('update:name', proposeDefaultName(label, props.existingNames ?? []));
-  }
   if (props.devices === undefined) {
     void loadDevices();
   }
@@ -251,7 +261,9 @@ const selectedDeviceId = ref<number>(DEFAULT_OPTION_VALUE);
 
 const deviceOptions = computed<{ value: number; label: string }[]>(() => {
   const options: { value: number; label: string }[] = [
-    { value: DEFAULT_OPTION_VALUE, label: 'Default (400×240 portrait)' },
+    // The generic fallback surface carries no real resolution label — only
+    // enrolled devices show their resolution/orientation.
+    { value: DEFAULT_OPTION_VALUE, label: 'Generic Device' },
   ];
   for (const device of deviceList.value) {
     options.push({
@@ -262,7 +274,13 @@ const deviceOptions = computed<{ value: number; label: string }[]>(() => {
   return options;
 });
 
-/** Preview rectangle dimensions derived from the selected device (Req 6.1–6.4, 6.7). */
+/**
+ * Preview rectangle dimensions = the previewed device's PHYSICAL resolution
+ * (Req 6.1–6.4, 6.7). Resolution describes the actual screen; `orientation` is
+ * a separate content-arrangement tag that the render path does NOT use to
+ * transpose pixels (see scheduleResolution.ts `assertOrientationMatch`), so the
+ * preview shows the real `resolutionWidth × resolutionHeight` as-is.
+ */
 const previewDimensions = computed<{ width: number; height: number }>(() => {
   if (selectedDeviceId.value === DEFAULT_OPTION_VALUE) {
     return { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT };
@@ -276,9 +294,16 @@ const previewDimensions = computed<{ width: number; height: number }>(() => {
 
 // Scale the rectangle to fit a sensible on-screen box while preserving aspect.
 const PREVIEW_MAX = 420;
+
+/** On-screen scale factor applied to the device's pixel dimensions. */
+const previewScale = computed(() => {
+  const { width, height } = previewDimensions.value;
+  return Math.min(PREVIEW_MAX / width, PREVIEW_MAX / height, 1.4);
+});
+
 const previewStyle = computed(() => {
   const { width, height } = previewDimensions.value;
-  const scale = Math.min(PREVIEW_MAX / width, PREVIEW_MAX / height, 1.4);
+  const scale = previewScale.value;
   return {
     width: `${Math.round(width * scale)}px`,
     height: `${Math.round(height * scale)}px`,
@@ -287,6 +312,45 @@ const previewStyle = computed(() => {
   };
 });
 
+/**
+ * The slot's rendered on-screen size in CSS px (device px × the preview scale).
+ * Used to decide how the slot's number + pixel caption should be laid out so
+ * they fit the available room.
+ */
+function slotScreenSize(slot: LayoutTemplate['slots'][number]): { w: number; h: number } {
+  const px = slotPixels(slot);
+  const scale = previewScale.value;
+  return { w: px.w * scale, h: px.h * scale };
+}
+
+/** Minimum on-screen height (px) needed to comfortably STACK the two lines. */
+const STACK_MIN_HEIGHT = 34;
+/** Below this on-screen height we can't fit any caption at all — number only. */
+const CAPTION_MIN_HEIGHT = 16;
+
+/**
+ * How to lay out a slot's label given the room it has on screen:
+ *   - 'stacked' — number above the pixel caption (the default, when tall enough);
+ *   - 'inline'  — number and caption on a single line (short slots, e.g. a thin
+ *     row), so they don't clip;
+ *   - 'number-only' — just the slot number (no pixel caption).
+ *
+ * The Generic Device is a visual aspect-ratio placeholder with no real
+ * resolution, so it never shows a pixel caption — always 'number-only'. For a
+ * real device the caption is shown, stacked or inline depending on the room.
+ */
+function slotLabelLayout(
+  slot: LayoutTemplate['slots'][number],
+): 'stacked' | 'inline' | 'number-only' {
+  if (selectedDeviceId.value === DEFAULT_OPTION_VALUE) {
+    return 'number-only';
+  }
+  const { h } = slotScreenSize(slot);
+  if (h >= STACK_MIN_HEIGHT) return 'stacked';
+  if (h >= CAPTION_MIN_HEIGHT) return 'inline';
+  return 'number-only';
+}
+
 /** Slot placement styles mirror the base-preset grid-line geometry. */
 function slotStyle(slot: LayoutTemplate['slots'][number]) {
   return {
@@ -294,156 +358,190 @@ function slotStyle(slot: LayoutTemplate['slots'][number]) {
     gridRow: `${slot.rowStart} / ${slot.rowEnd}`,
   };
 }
+
+/**
+ * The actual pixel size a slot occupies on the previewed surface: the sum of
+ * the column-track percentages the slot spans × the surface width, and likewise
+ * for rows × the surface height. Grid lines are 1-based, so a slot spanning
+ * `colStart..colEnd` covers 0-indexed tracks `colStart-1 .. colEnd-2`. Computed
+ * for the Default surface too (it has a known 400×240 size).
+ */
+function slotPixels(slot: LayoutTemplate['slots'][number]): { w: number; h: number } {
+  const { width, height } = previewDimensions.value;
+  const sumTracks = (sizes: number[], startLine: number, endLine: number): number => {
+    let pct = 0;
+    for (let i = startLine - 1; i < endLine - 1; i += 1) {
+      pct += sizes[i] ?? 0;
+    }
+    return pct;
+  };
+  const wPct = sumTracks(columnSizes.value, slot.colStart, slot.colEnd);
+  const hPct = sumTracks(rowSizes.value, slot.rowStart, slot.rowEnd);
+  return {
+    w: Math.round((wPct / 100) * width),
+    h: Math.round((hPct / 100) * height),
+  };
+}
 </script>
 
 <template>
   <div class="divider-editor" data-testid="divider-editor">
-    <!-- Name field: proposed on create, editable before save (Req 5.9). -->
-    <div class="de-field de-field--name">
-      <label for="layout-name">Name</label>
-      <input
-        id="layout-name"
-        type="text"
-        :value="name"
-        data-testid="layout-name"
-        @input="emit('update:name', ($event.target as HTMLInputElement).value)"
-      />
-    </div>
-
-    <!-- Track editors: one group per multi-track axis (Req 5.1, 5.2). -->
-    <div v-if="hasAnyDividers" class="de-tracks" data-testid="divider-tracks">
-      <!-- Columns axis -->
-      <fieldset v-if="hasColumnDividers" class="de-axis" data-testid="axis-column">
-        <legend>Columns</legend>
-        <div
-          ref="columnTrackEl"
-          class="de-axis__bar de-axis__bar--column"
-          :style="{ gridTemplateColumns: columnSizes.map((p) => p + 'fr').join(' ') }"
-        >
-          <template v-for="(size, i) in columnSizes" :key="'col-track-' + i">
-            <div class="de-track" :data-testid="'column-track-' + i">
-              <span class="de-track__pct">{{ Math.round(size) }}%</span>
-            </div>
-            <button
-              v-if="i < columnSizes.length - 1"
-              type="button"
-              class="de-handle de-handle--column"
-              :data-testid="'column-divider-' + i"
-              :aria-label="`Column divider ${i + 1}`"
-              @pointerdown="onDividerPointerDown('column', i, $event)"
-              @pointermove="onDividerPointerMove($event)"
-              @pointerup="onDividerPointerUp($event)"
-            />
-          </template>
-        </div>
-        <div class="de-inputs">
-          <label
-            v-for="(size, i) in columnSizes"
-            :key="'col-input-' + i"
-            class="de-input"
-            :class="{ 'de-input--invalid': isInvalid('column', i) }"
-          >
-            <span class="de-input__label">Col {{ i + 1 }}</span>
-            <input
-              type="number"
-              min="10"
-              max="90"
-              :value="Math.round(size)"
-              :data-testid="'column-input-' + i"
-              :aria-invalid="isInvalid('column', i) || undefined"
-              @change="onNumericInput('column', i, ($event.target as HTMLInputElement).value)"
-            />
-            <span
-              v-if="isInvalid('column', i)"
-              class="de-input__error"
-              :data-testid="'column-error-' + i"
-              role="alert"
-              >Invalid</span
+    <!--
+      Two-column workspace: the track sliders/inputs on the left and the live
+      preview + device selector on the right. Collapses to a single column
+      (sliders above preview) below the wide breakpoint.
+    -->
+    <div class="de-workspace">
+      <!-- Left: track editors (one group per multi-track axis — Req 5.1, 5.2). -->
+      <div class="de-controls">
+        <div v-if="hasAnyDividers" class="de-tracks" data-testid="divider-tracks">
+          <!-- Columns axis -->
+          <fieldset v-if="hasColumnDividers" class="de-axis" data-testid="axis-column">
+            <legend>Columns</legend>
+            <div
+              ref="columnTrackEl"
+              class="de-axis__bar de-axis__bar--column"
+              :style="{ gridTemplateColumns: columnBarTemplate }"
             >
-          </label>
-        </div>
-      </fieldset>
-
-      <!-- Rows axis -->
-      <fieldset v-if="hasRowDividers" class="de-axis" data-testid="axis-row">
-        <legend>Rows</legend>
-        <div
-          ref="rowTrackEl"
-          class="de-axis__bar de-axis__bar--row"
-          :style="{ gridTemplateRows: rowSizes.map((p) => p + 'fr').join(' ') }"
-        >
-          <template v-for="(size, i) in rowSizes" :key="'row-track-' + i">
-            <div class="de-track" :data-testid="'row-track-' + i">
-              <span class="de-track__pct">{{ Math.round(size) }}%</span>
+              <template v-for="(size, i) in columnSizes" :key="'col-track-' + i">
+                <div class="de-track" :data-testid="'column-track-' + i">
+                  <span class="de-track__pct">{{ Math.round(size) }}%</span>
+                </div>
+                <button
+                  v-if="i < columnSizes.length - 1"
+                  type="button"
+                  class="de-handle de-handle--column"
+                  :data-testid="'column-divider-' + i"
+                  :aria-label="`Column divider ${i + 1}`"
+                  @pointerdown="onDividerPointerDown('column', i, $event)"
+                  @pointermove="onDividerPointerMove($event)"
+                  @pointerup="onDividerPointerUp($event)"
+                />
+              </template>
             </div>
-            <button
-              v-if="i < rowSizes.length - 1"
-              type="button"
-              class="de-handle de-handle--row"
-              :data-testid="'row-divider-' + i"
-              :aria-label="`Row divider ${i + 1}`"
-              @pointerdown="onDividerPointerDown('row', i, $event)"
-              @pointermove="onDividerPointerMove($event)"
-              @pointerup="onDividerPointerUp($event)"
-            />
-          </template>
-        </div>
-        <div class="de-inputs">
-          <label
-            v-for="(size, i) in rowSizes"
-            :key="'row-input-' + i"
-            class="de-input"
-            :class="{ 'de-input--invalid': isInvalid('row', i) }"
-          >
-            <span class="de-input__label">Row {{ i + 1 }}</span>
-            <input
-              type="number"
-              min="10"
-              max="90"
-              :value="Math.round(size)"
-              :data-testid="'row-input-' + i"
-              :aria-invalid="isInvalid('row', i) || undefined"
-              @change="onNumericInput('row', i, ($event.target as HTMLInputElement).value)"
-            />
-            <span
-              v-if="isInvalid('row', i)"
-              class="de-input__error"
-              :data-testid="'row-error-' + i"
-              role="alert"
-              >Invalid</span
+            <div class="de-inputs">
+              <label
+                v-for="(size, i) in columnSizes"
+                :key="'col-input-' + i"
+                class="de-input"
+                :class="{ 'de-input--invalid': isInvalid('column', i) }"
+              >
+                <span class="de-input__label">Col {{ i + 1 }}</span>
+                <input
+                  type="number"
+                  min="10"
+                  max="90"
+                  :value="Math.round(size)"
+                  :data-testid="'column-input-' + i"
+                  :aria-invalid="isInvalid('column', i) || undefined"
+                  @change="onNumericInput('column', i, ($event.target as HTMLInputElement).value)"
+                />
+                <span
+                  v-if="isInvalid('column', i)"
+                  class="de-input__error"
+                  :data-testid="'column-error-' + i"
+                  role="alert"
+                  >Invalid</span
+                >
+              </label>
+            </div>
+          </fieldset>
+
+          <!-- Rows axis -->
+          <fieldset v-if="hasRowDividers" class="de-axis" data-testid="axis-row">
+            <legend>Rows</legend>
+            <div
+              ref="rowTrackEl"
+              class="de-axis__bar de-axis__bar--row"
+              :style="{ gridTemplateRows: rowBarTemplate }"
             >
-          </label>
+              <template v-for="(size, i) in rowSizes" :key="'row-track-' + i">
+                <div class="de-track" :data-testid="'row-track-' + i">
+                  <span class="de-track__pct">{{ Math.round(size) }}%</span>
+                </div>
+                <button
+                  v-if="i < rowSizes.length - 1"
+                  type="button"
+                  class="de-handle de-handle--row"
+                  :data-testid="'row-divider-' + i"
+                  :aria-label="`Row divider ${i + 1}`"
+                  @pointerdown="onDividerPointerDown('row', i, $event)"
+                  @pointermove="onDividerPointerMove($event)"
+                  @pointerup="onDividerPointerUp($event)"
+                />
+              </template>
+            </div>
+            <div class="de-inputs">
+              <label
+                v-for="(size, i) in rowSizes"
+                :key="'row-input-' + i"
+                class="de-input"
+                :class="{ 'de-input--invalid': isInvalid('row', i) }"
+              >
+                <span class="de-input__label">Row {{ i + 1 }}</span>
+                <input
+                  type="number"
+                  min="10"
+                  max="90"
+                  :value="Math.round(size)"
+                  :data-testid="'row-input-' + i"
+                  :aria-invalid="isInvalid('row', i) || undefined"
+                  @change="onNumericInput('row', i, ($event.target as HTMLInputElement).value)"
+                />
+                <span
+                  v-if="isInvalid('row', i)"
+                  class="de-input__error"
+                  :data-testid="'row-error-' + i"
+                  role="alert"
+                  >Invalid</span
+                >
+              </label>
+            </div>
+          </fieldset>
         </div>
-      </fieldset>
-    </div>
 
-    <!-- `single` preset: no dividers, no inputs (Req 5.2). -->
-    <p v-else class="de-single-note" data-testid="single-note">
-      This layout has a single region with no adjustable dividers.
-    </p>
-
-    <!-- Device_Preview_Selector + Preview_Panel (Req 6). -->
-    <div class="de-preview">
-      <div class="de-field de-field--device">
-        <label for="preview-device">Preview device</label>
-        <AppSelect
-          v-model="selectedDeviceId"
-          :options="deviceOptions"
-          data-testid="preview-device-select"
-        />
+        <!-- `single` preset: no dividers, no inputs (Req 5.2). -->
+        <p v-else class="de-single-note" data-testid="single-note">
+          This layout has a single region with no adjustable dividers.
+        </p>
       </div>
 
-      <div class="de-preview__stage">
-        <div class="de-preview__rect" :style="previewStyle" data-testid="preview-rect">
-          <div
-            v-for="(slot, i) in template.slots"
-            :key="'slot-' + i"
-            class="de-preview__slot"
-            :style="slotStyle(slot)"
-            :data-testid="'preview-slot-' + i"
-          >
-            {{ i + 1 }}
+      <!-- Right: live preview with the device selector beneath it (Req 6). -->
+      <div class="de-preview">
+        <div class="de-preview__stage">
+          <div class="de-preview__rect" :style="previewStyle" data-testid="preview-rect">
+            <div
+              v-for="(slot, i) in template.slots"
+              :key="'slot-' + i"
+              class="de-preview__slot"
+              :style="slotStyle(slot)"
+              :data-testid="'preview-slot-' + i"
+            >
+              <span
+                class="de-preview__label"
+                :class="`de-preview__label--${slotLabelLayout(slot)}`"
+                :data-testid="'preview-slot-label-' + i"
+              >
+                <span class="de-preview__slot-num">{{ i + 1 }}</span>
+                <span
+                  v-if="slotLabelLayout(slot) !== 'number-only'"
+                  class="de-preview__slot-px"
+                  :data-testid="'preview-slot-px-' + i"
+                >
+                  {{ slotPixels(slot).w }}×{{ slotPixels(slot).h }} px
+                </span>
+              </span>
+            </div>
           </div>
+        </div>
+
+        <div class="de-field de-field--device">
+          <label for="preview-device">Preview device</label>
+          <AppSelect
+            v-model="selectedDeviceId"
+            :options="deviceOptions"
+            data-testid="preview-device-select"
+          />
         </div>
       </div>
     </div>
@@ -455,6 +553,44 @@ function slotStyle(slot: LayoutTemplate['slots'][number]) {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+/*
+ * Single column by default (mobile): the PREVIEW on top, then the sliders —
+ * the DOM order is controls-then-preview, so `order` flips them for the stacked
+ * view. On wide screens the layout is two columns with the sliders on the left
+ * and the preview on the right (natural DOM order, `order` reset).
+ */
+.de-workspace {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.de-controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  order: 2; /* mobile: sliders below the preview */
+}
+
+.de-preview {
+  order: 1; /* mobile: preview on top */
+}
+
+@media (min-width: 900px) {
+  .de-workspace {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  }
+  /* Desktop: sliders left, preview right (restore natural order). */
+  .de-controls {
+    order: 0;
+  }
+  .de-preview {
+    order: 0;
+  }
 }
 
 .de-field {
@@ -484,14 +620,15 @@ function slotStyle(slot: LayoutTemplate['slots'][number]) {
 }
 
 .de-axis__bar--column {
-  grid-auto-flow: column;
   height: 48px;
 }
 
 .de-axis__bar--row {
-  grid-auto-flow: row;
   width: 100%;
-  min-height: 160px;
+  /* Fixed total height so the proportional track segments live inside a
+     constant box; only the segments resize with their percentage, never the
+     bar or the handles. */
+  height: 200px;
 }
 
 .de-track {
@@ -501,6 +638,10 @@ function slotStyle(slot: LayoutTemplate['slots'][number]) {
   background: var(--color-surface);
   color: var(--color-text-muted);
   font-size: var(--font-sm);
+  /* A very small segment must not spill its label or distort the strip. */
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
 }
 
 .de-handle {
@@ -537,11 +678,25 @@ function slotStyle(slot: LayoutTemplate['slots'][number]) {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  font-size: var(--font-sm);
 }
 
+/* Match the app-wide label style (cf. global `.form-group label`). */
+.de-input__label {
+  font-weight: 500;
+  font-size: 0.9rem;
+}
+
+/* Match the app-wide text-field style (cf. global `.form-group input`), just
+   narrower since these hold a 2-digit percentage. */
 .de-input input {
   width: 5rem;
+  min-height: var(--touch-min);
+  padding: 0.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 1rem;
 }
 
 .de-input--invalid input {
@@ -556,6 +711,19 @@ function slotStyle(slot: LayoutTemplate['slots'][number]) {
 .de-single-note {
   color: var(--color-text-muted);
   font-size: var(--font-sm);
+}
+
+/* Preview column: the live rectangle, with the device selector beneath it. */
+.de-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* The device selector sits under the preview and is sized to its content
+   rather than stretching full width. */
+.de-field--device {
+  max-width: 320px;
 }
 
 .de-preview__stage {
@@ -577,8 +745,52 @@ function slotStyle(slot: LayoutTemplate['slots'][number]) {
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 2px;
   background: var(--color-surface);
   color: var(--color-text-muted);
   font-size: var(--font-sm);
+  overflow: hidden;
+}
+
+/*
+ * The label adapts to the room the slot has (decided in script from the slot's
+ * on-screen size):
+ *   - stacked: number above the pixel caption (tall-enough slots);
+ *   - inline:  number and caption on one line (short slots — avoids clipping);
+ *   - number-only: just the number (slots too short for any caption).
+ */
+.de-preview__label {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.de-preview__label--stacked {
+  flex-direction: column;
+  align-items: center;
+}
+
+.de-preview__label--inline {
+  flex-direction: row;
+  flex-wrap: nowrap;
+}
+
+.de-preview__slot-num {
+  font-weight: 600;
+}
+
+/* The slot's actual pixel size. Muted + smaller so it reads as a caption, and
+   clipped (ellipsis) so an extreme slot never spills it. */
+.de-preview__slot-px {
+  font-size: var(--font-xs, 0.72rem);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 </style>

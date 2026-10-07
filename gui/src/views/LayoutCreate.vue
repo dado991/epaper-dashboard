@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /**
- * LayoutCreate (Flexible Layouts) — hosts the Divider_Editor for authoring a
- * new custom layout. Supports the "duplicate to customize" flow: when opened
- * with `?from=<layoutId>` the base preset + divider percentages are pre-filled
- * from the source layout (Req 4.1). Otherwise the admin picks a base preset and
- * the editor seeds equal-share percentages for it.
+ * LayoutCreate (Flexible Layouts) — the layout editor. The base preset is
+ * chosen up front on the interstitial chooser (`/layouts/new`) and arrives as
+ * the `:preset` route param, so there is no preset dropdown here — the editor
+ * is focused purely on naming + sizing. Supports the "duplicate to customize"
+ * flow: when opened with `?from=<layoutId>` the divider percentages are
+ * pre-filled from the source layout (Req 4.1).
  *
  * Requirements: 3.6, 4.1, 8.1
  */
@@ -19,12 +20,14 @@ import {
   type DividerPercentages,
   type LayoutTemplate,
 } from '../api';
-import { AppSelect } from '../components/controls';
 import DividerEditor from '../components/DividerEditor.vue';
-import { equalShareDividers } from '../components/dividerMath';
+import { equalShareDividers, proposeDefaultName } from '../components/dividerMath';
 
 const route = useRoute();
 const router = useRouter();
+
+/** The base preset chosen on the interstitial chooser (route param). */
+const basePresetKey = computed(() => String(route.params.preset ?? ''));
 
 const templates = ref<Record<string, LayoutTemplate>>({});
 const existingNames = ref<string[]>([]);
@@ -33,32 +36,13 @@ const error = ref('');
 const submitting = ref(false);
 
 const name = ref('');
-const basePresetKey = ref('single');
 const dividers = ref<DividerPercentages>({ columnSizes: [100], rowSizes: [100] });
-/** In create mode the editor proposes a default name; a duplicate keeps edit. */
-const mode = ref<'create' | 'edit'>('create');
 
 const currentTemplate = computed<LayoutTemplate | undefined>(
   () => templates.value[basePresetKey.value],
 );
 
 const baseLabel = computed(() => currentTemplate.value?.label ?? '');
-
-const basePresetOptions = computed<{ value: string; label: string }[]>(() =>
-  Object.entries(templates.value).map(([key, tmpl]) => ({
-    value: key,
-    label: `${tmpl.label} (${tmpl.slotCount} slot${tmpl.slotCount > 1 ? 's' : ''})`,
-  })),
-);
-
-/** Re-seed equal-share percentages when the base preset changes (create flow). */
-function onBasePresetChange(key: string) {
-  basePresetKey.value = key;
-  const tmpl = templates.value[key];
-  if (tmpl) {
-    dividers.value = equalShareDividers(tmpl.columns, tmpl.rows);
-  }
-}
 
 async function load() {
   loading.value = true;
@@ -68,23 +52,31 @@ async function load() {
     templates.value = tmpls;
     existingNames.value = allLayouts.map((l) => l.name);
 
+    const tmpl = tmpls[basePresetKey.value];
+    if (!tmpl) {
+      // An unknown/absent preset param means the chooser was bypassed with a
+      // bad value — send the operator back to pick a valid base preset.
+      error.value = 'Unknown base preset. Please choose a layout to start from.';
+      return;
+    }
+
     const fromId = route.query.from;
     if (typeof fromId === 'string' && fromId.length > 0) {
-      // Duplicate-to-customize: prefill base preset + percentages from source.
+      // Duplicate-to-customize: prefill percentages from the source layout.
       const source = await getLayout(Number(fromId));
-      basePresetKey.value = source.basePresetKey;
       dividers.value = {
         columnSizes: [...source.dividerPercentages.columnSizes],
         rowSizes: [...source.dividerPercentages.rowSizes],
       };
-      // A duplicate carries its own structure already; still propose a name.
-      mode.value = 'create';
     } else {
-      // Fresh create: seed equal-share for the default base preset.
-      const tmpl = tmpls[basePresetKey.value];
-      if (tmpl) {
-        dividers.value = equalShareDividers(tmpl.columns, tmpl.rows);
-      }
+      // Fresh create: seed equal-share tracks for the chosen base preset.
+      dividers.value = equalShareDividers(tmpl.columns, tmpl.rows);
+    }
+
+    // Propose an editable default name (the editor used to do this; now the
+    // name field lives on the page, so seed it here when empty).
+    if (name.value.trim() === '') {
+      name.value = proposeDefaultName(tmpl.label, existingNames.value);
     }
   } catch {
     error.value = 'Failed to load layout templates';
@@ -120,7 +112,12 @@ onMounted(load);
 
 <template>
   <div class="container">
-    <h1>Create Layout</h1>
+    <div class="page-header">
+      <h1>Create Layout</h1>
+      <span v-if="currentTemplate" class="preset-chip" data-testid="layout-base-preset-label">
+        {{ baseLabel }}
+      </span>
+    </div>
 
     <div v-if="loading">Loading...</div>
 
@@ -129,31 +126,29 @@ onMounted(load);
         <div v-if="error" class="error-msg" data-testid="layout-create-error">{{ error }}</div>
 
         <div class="form-group">
-          <label for="layout-base-preset">Base preset</label>
-          <AppSelect
-            :model-value="basePresetKey"
-            :options="basePresetOptions"
-            data-testid="layout-base-preset"
-            @update:model-value="onBasePresetChange(String($event))"
+          <label for="layout-name">Name</label>
+          <input
+            id="layout-name"
+            v-model="name"
+            type="text"
+            autocomplete="off"
+            data-testid="layout-name"
+            placeholder="Layout name"
           />
         </div>
 
         <DividerEditor
           v-if="currentTemplate"
           v-model="dividers"
-          v-model:name="name"
           :base-preset-key="basePresetKey"
           :template="currentTemplate"
-          :mode="mode"
-          :base-label="baseLabel"
-          :existing-names="existingNames"
         />
 
         <div class="actions form-actions">
           <button
             type="submit"
             class="btn"
-            :disabled="submitting"
+            :disabled="submitting || !currentTemplate"
             data-testid="layout-create-submit"
           >
             {{ submitting ? 'Creating...' : 'Create Layout' }}
@@ -168,11 +163,31 @@ onMounted(load);
 </template>
 
 <style scoped>
-.form-group {
+.page-header {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin-bottom: var(--space-4);
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+/* The global h1 carries a 1.5rem bottom margin; keep it as the header's own
+   spacing but neutralize it for baseline alignment with the chip. */
+.page-header h1 {
+  margin-bottom: 0;
+}
+
+.page-header {
+  margin-bottom: var(--space-5);
+}
+
+.preset-chip {
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+  background: var(--color-surface-alt);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  line-height: 1.4;
 }
 
 .form-actions {

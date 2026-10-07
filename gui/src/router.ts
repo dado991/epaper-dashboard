@@ -60,6 +60,11 @@ const router = createRouter({
     },
     {
       path: '/layouts/new',
+      name: 'layout-new',
+      component: () => import('./views/LayoutNew.vue'),
+    },
+    {
+      path: '/layouts/new/:preset',
       name: 'layout-create',
       component: () => import('./views/LayoutCreate.vue'),
     },

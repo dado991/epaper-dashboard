@@ -18,7 +18,6 @@ import {
   getLayoutDashboards,
   getLayoutTemplates,
   updateLayout,
-  listLayouts,
   ApiError,
   type DividerPercentages,
   type Layout,
@@ -33,7 +32,6 @@ const layoutId = computed(() => Number(route.params.id));
 
 const layout = ref<Layout | null>(null);
 const templates = ref<Record<string, LayoutTemplate>>({});
-const existingNames = ref<string[]>([]);
 const loading = ref(true);
 const error = ref('');
 const submitting = ref(false);
@@ -61,18 +59,12 @@ const currentTemplate = computed<LayoutTemplate | undefined>(() =>
   layout.value ? templates.value[layout.value.basePresetKey] : undefined,
 );
 
-const baseLabel = computed(() => currentTemplate.value?.label ?? '');
-
 async function load() {
   loading.value = true;
   error.value = '';
   referencesError.value = false;
   try {
-    const [loaded, tmpls, allLayouts] = await Promise.all([
-      getLayout(layoutId.value),
-      getLayoutTemplates(),
-      listLayouts(),
-    ]);
+    const [loaded, tmpls] = await Promise.all([getLayout(layoutId.value), getLayoutTemplates()]);
     layout.value = loaded;
     templates.value = tmpls;
     name.value = loaded.name;
@@ -80,9 +72,6 @@ async function load() {
       columnSizes: [...loaded.dividerPercentages.columnSizes],
       rowSizes: [...loaded.dividerPercentages.rowSizes],
     };
-    // Existing names excluding this layout's own, so a rename collision check
-    // stays meaningful if the editor proposes names (edit mode leaves it be).
-    existingNames.value = allLayouts.filter((l) => l.id !== loaded.id).map((l) => l.name);
 
     // Fetch referencing dashboards separately so a references failure surfaces
     // as its own explicit error, never an empty warning (Req 7.6).
@@ -165,15 +154,23 @@ onMounted(load);
       <form @submit.prevent="handleSubmit">
         <div v-if="error" class="error-msg" data-testid="layout-edit-error">{{ error }}</div>
 
+        <div class="form-group">
+          <label for="layout-name">Name</label>
+          <input
+            id="layout-name"
+            v-model="name"
+            type="text"
+            autocomplete="off"
+            data-testid="layout-name"
+            placeholder="Layout name"
+          />
+        </div>
+
         <DividerEditor
           v-if="currentTemplate"
           v-model="dividers"
-          v-model:name="name"
           :base-preset-key="layout.basePresetKey"
           :template="currentTemplate"
-          mode="edit"
-          :base-label="baseLabel"
-          :existing-names="existingNames"
         />
 
         <div class="actions form-actions">

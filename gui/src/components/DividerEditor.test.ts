@@ -134,10 +134,6 @@ function makeDevice(overrides: Partial<Device> = {}): Device {
 function mountEditor(opts: {
   basePresetKey: string;
   initial: DividerPercentages;
-  mode?: 'create' | 'edit';
-  name?: string;
-  baseLabel?: string;
-  existingNames?: string[];
   devices?: Device[];
 }) {
   const Host = defineComponent({
@@ -146,30 +142,22 @@ function mountEditor(opts: {
         columnSizes: [...opts.initial.columnSizes],
         rowSizes: [...opts.initial.rowSizes],
       });
-      const name = ref(opts.name ?? '');
-      return { dp, name };
+      return { dp };
     },
     render() {
       return h(DividerEditor, {
         modelValue: this.dp,
-        name: this.name,
         basePresetKey: opts.basePresetKey,
         template: templateFor(opts.basePresetKey),
-        mode: opts.mode ?? 'edit',
-        baseLabel: opts.baseLabel ?? '',
-        existingNames: opts.existingNames ?? [],
         devices: opts.devices,
         'onUpdate:modelValue': (v: DividerPercentages) => {
           this.dp = v;
-        },
-        'onUpdate:name': (v: string) => {
-          this.name = v;
         },
       });
     },
   });
   const wrapper = mount(Host);
-  const host = wrapper.vm as unknown as { dp: DividerPercentages; name: string };
+  const host = wrapper.vm as unknown as { dp: DividerPercentages };
   return { wrapper, host };
 }
 
@@ -442,7 +430,7 @@ describe('DividerEditor — Preview_Panel & Device_Preview_Selector (Req 6)', ()
     });
     const options = get(wrapper, 'preview-device-select').findAll('option');
     expect(options.map((o) => o.text())).toEqual([
-      'Default (400×240 portrait)',
+      'Generic Device',
       'Kitchen — 800×480 — landscape',
       'Hallway — 480×800 — portrait',
     ]);
@@ -501,6 +489,128 @@ describe('DividerEditor — Preview_Panel & Device_Preview_Selector (Req 6)', ()
     expect(w / h).toBeCloseTo(400 / 240, 1);
   });
 
+  it('previews a device at its physical resolution regardless of the orientation tag', async () => {
+    // Mirrors live device 5: an 800×200 physical screen tagged portrait.
+    // Resolution describes the real screen; orientation is only a content tag
+    // and must NOT transpose the preview — the rectangle stays wide (800×200).
+    const devices = [
+      makeDevice({
+        id: 5,
+        name: 'verticale',
+        resolutionWidth: 800,
+        resolutionHeight: 200,
+        orientation: 'portrait',
+      }),
+    ];
+    const { wrapper } = mountEditor({
+      basePresetKey: '2x1',
+      initial: { columnSizes: [50, 50], rowSizes: [100] },
+      devices,
+    });
+    const select = get(wrapper, 'preview-device-select');
+    (select.element as HTMLSelectElement).value = '5';
+    await select.trigger('change');
+    await flushPromises();
+    const style = get(wrapper, 'preview-rect').attributes('style') ?? '';
+    const w = Number(/width:\s*(\d+)px/.exec(style)![1]);
+    const h = Number(/height:\s*(\d+)px/.exec(style)![1]);
+    // Physical screen is wide → wider than tall; aspect matches 800×200.
+    expect(w).toBeGreaterThan(h);
+    expect(w / h).toBeCloseTo(800 / 200, 1);
+  });
+
+  it('shows slot pixel sizes for a real device, but none for the Generic Device', async () => {
+    const devices = [
+      makeDevice({
+        id: 9,
+        name: 'Panel',
+        resolutionWidth: 800,
+        resolutionHeight: 480,
+        orientation: 'landscape',
+      }),
+    ];
+    // 2x1 (two equal columns) → each slot is 400×480 on an 800×480 device.
+    const { wrapper } = mountEditor({
+      basePresetKey: '2x1',
+      initial: { columnSizes: [50, 50], rowSizes: [100] },
+      devices,
+    });
+
+    // Generic Device is a visual placeholder with no real resolution → no
+    // pixel caption, only the slot number.
+    expect(find(wrapper, 'preview-slot-px-0').exists()).toBe(false);
+    expect(get(wrapper, 'preview-slot-label-0').classes()).toContain(
+      'de-preview__label--number-only',
+    );
+
+    const select = get(wrapper, 'preview-device-select');
+    (select.element as HTMLSelectElement).value = '9';
+    await select.trigger('change');
+    await flushPromises();
+
+    // A real device shows each slot's actual pixel size.
+    expect(get(wrapper, 'preview-slot-px-0').text()).toBe('400×480 px');
+    expect(get(wrapper, 'preview-slot-px-1').text()).toBe('400×480 px');
+  });
+
+  it('computes slot pixels from the physical resolution (orientation does not transpose)', async () => {
+    // Device 5: 800×200 physical screen tagged portrait. The pixel sizes use
+    // the real resolution — a 1x3 preset (three equal rows) → each slot is
+    // 800 wide × ~67 tall (NOT transposed by the portrait tag).
+    const devices = [
+      makeDevice({
+        id: 5,
+        name: 'verticale',
+        resolutionWidth: 800,
+        resolutionHeight: 200,
+        orientation: 'portrait',
+      }),
+    ];
+    const { wrapper } = mountEditor({
+      basePresetKey: '1x3',
+      initial: { columnSizes: [100], rowSizes: [33.33, 33.33, 33.33] },
+      devices,
+    });
+    const select = get(wrapper, 'preview-device-select');
+    (select.element as HTMLSelectElement).value = '5';
+    await select.trigger('change');
+    await flushPromises();
+
+    // Width = full 800px; height = 33.33% of 200 ≈ 67px.
+    expect(get(wrapper, 'preview-slot-px-0').text()).toBe('800×67 px');
+  });
+
+  it('adapts the slot label to inline when a slot is too short to stack', async () => {
+    // 1x3 with an 80/10/10 split on an 800×480 device: slot 1 is tall (stacked);
+    // slots 2 and 3 are thin ~48px rows that would clip a stacked caption, so
+    // they switch to an inline label instead.
+    const devices = [
+      makeDevice({
+        id: 9,
+        name: 'Panel',
+        resolutionWidth: 800,
+        resolutionHeight: 480,
+        orientation: 'landscape',
+      }),
+    ];
+    const { wrapper } = mountEditor({
+      basePresetKey: '1x3',
+      initial: { columnSizes: [100], rowSizes: [80, 10, 10] },
+      devices,
+    });
+    const select = get(wrapper, 'preview-device-select');
+    (select.element as HTMLSelectElement).value = '9';
+    await select.trigger('change');
+    await flushPromises();
+
+    // Tall slot → stacked (number above caption).
+    expect(get(wrapper, 'preview-slot-label-0').classes()).toContain('de-preview__label--stacked');
+    // Thin slot → NOT stacked; caption still rendered (inline), not clipped-away.
+    const slot1 = get(wrapper, 'preview-slot-label-1');
+    expect(slot1.classes()).not.toContain('de-preview__label--stacked');
+    expect(find(wrapper, 'preview-slot-px-1').exists()).toBe(true);
+  });
+
   it('presents only the Default option when no devices are enrolled (6.7)', () => {
     const { wrapper } = mountEditor({
       basePresetKey: '2x1',
@@ -509,7 +619,7 @@ describe('DividerEditor — Preview_Panel & Device_Preview_Selector (Req 6)', ()
     });
     const options = get(wrapper, 'preview-device-select').findAll('option');
     expect(options).toHaveLength(1);
-    expect(options[0]!.text()).toBe('Default (400×240 portrait)');
+    expect(options[0]!.text()).toBe('Generic Device');
   });
 
   it('fetches enrolled devices via listDevices() when none are injected', async () => {
@@ -530,44 +640,10 @@ describe('DividerEditor — Preview_Panel & Device_Preview_Selector (Req 6)', ()
     await flushPromises();
     expect(listDevicesMock).toHaveBeenCalledOnce();
     const options = get(wrapper, 'preview-device-select').findAll('option');
-    expect(options.map((o) => o.text())).toEqual([
-      'Default (400×240 portrait)',
-      'Den — 1024×768 — landscape',
-    ]);
+    expect(options.map((o) => o.text())).toEqual(['Generic Device', 'Den — 1024×768 — landscape']);
   });
 });
 
-describe('DividerEditor — default name proposal on create (Req 5.9)', () => {
-  it('proposes an editable default name distinct from existing names on create', async () => {
-    const { wrapper, host } = mountEditor({
-      basePresetKey: '2x2',
-      initial: { columnSizes: [50, 50], rowSizes: [50, 50] },
-      mode: 'create',
-      name: '',
-      baseLabel: '2x2 Grid',
-      existingNames: ['2x2 Grid'],
-      devices: [],
-    });
-    await flushPromises();
-    // Base label collides, so the proposer appends a counter.
-    expect(host.name).toBe('2x2 Grid 2');
-    // The name is editable: typing updates the model.
-    const nameInput = get(wrapper, 'layout-name');
-    (nameInput.element as HTMLInputElement).value = 'My layout';
-    await nameInput.trigger('input');
-    expect(host.name).toBe('My layout');
-  });
-
-  it('does not overwrite an existing name on edit', async () => {
-    const { host } = mountEditor({
-      basePresetKey: '2x2',
-      initial: { columnSizes: [50, 50], rowSizes: [50, 50] },
-      mode: 'edit',
-      name: 'Existing',
-      baseLabel: '2x2 Grid',
-      devices: [],
-    });
-    await flushPromises();
-    expect(host.name).toBe('Existing');
-  });
-});
+// Note: the layout name field + default-name proposal now live on the host
+// page (LayoutCreate/LayoutEdit), not in DividerEditor, so those are covered by
+// the view tests rather than here.
