@@ -66,7 +66,9 @@ describe('full production pipeline', () => {
     const data = (await res.json()) as { setupComplete: boolean };
     // On a fresh stack it should be false (or the endpoint returns configured: false)
     // Accept either field name since the implementation may vary
-    expect(data.setupComplete === false || (data as any).configured === false).toBe(true);
+    expect(data.setupComplete === false || (data as { configured?: boolean }).configured === false).toBe(
+      true,
+    );
   });
 
   it('setup wizard: creates admin account', async () => {

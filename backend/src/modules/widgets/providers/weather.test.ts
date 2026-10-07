@@ -20,7 +20,7 @@ import metnoForecastFixture from './__fixtures__/metnoForecast.json' with { type
 const metricCtx: ProviderContext = { timezone: 'Europe/Rome', unitSystem: 'metric', language: 'en', locale: 'en' };
 const imperialCtx: ProviderContext = { timezone: 'America/New_York', unitSystem: 'imperial', language: 'en', locale: 'en' };
 
-function mockFetchResponses(responses: Map<string, any>) {
+function mockFetchResponses(responses: Map<string, unknown>) {
   return vi.fn(async (url: string | URL | Request) => {
     const urlStr = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
     for (const [pattern, body] of responses) {
@@ -161,10 +161,10 @@ describe('openWeatherMapSubProvider', () => {
   });
 
   it('extracts temperature, humidity, wind from fixture (metric)', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('/weather?', owmCurrentFixture);
     responses.set('/forecast?', owmForecastFixture);
-    globalThis.fetch = mockFetchResponses(responses) as any;
+    globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
     const config = { provider: 'openweathermap' as const, lat: 43.77, lon: 11.25, apiKey: 'test-key' };
     const result = await openWeatherMapSubProvider.fetch(config, metricCtx);
@@ -178,10 +178,10 @@ describe('openWeatherMapSubProvider', () => {
   });
 
   it('normalizes condition from OWM weather id', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('/weather?', owmCurrentFixture); // id 801 -> cloudy
     responses.set('/forecast?', owmForecastFixture);
-    globalThis.fetch = mockFetchResponses(responses) as any;
+    globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
     const config = { provider: 'openweathermap' as const, lat: 43.77, lon: 11.25, apiKey: 'test-key' };
     const result = await openWeatherMapSubProvider.fetch(config, metricCtx);
@@ -192,10 +192,10 @@ describe('openWeatherMapSubProvider', () => {
   });
 
   it('parses forecast entries with daily aggregation', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('/weather?', owmCurrentFixture);
     responses.set('/forecast?', owmForecastFixture);
-    globalThis.fetch = mockFetchResponses(responses) as any;
+    globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
     const config = { provider: 'openweathermap' as const, lat: 43.77, lon: 11.25, apiKey: 'test-key' };
     const result = await openWeatherMapSubProvider.fetch(config, metricCtx);
@@ -210,10 +210,10 @@ describe('openWeatherMapSubProvider', () => {
   });
 
   it('builds a rolling hourly strip from the 3-hourly forecast list', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('/weather?', owmCurrentFixture);
     responses.set('/forecast?', owmForecastFixture);
-    globalThis.fetch = mockFetchResponses(responses) as any;
+    globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
     const config = { provider: 'openweathermap' as const, lat: 43.77, lon: 11.25, apiKey: 'test-key' };
     const result = await openWeatherMapSubProvider.fetch(config, metricCtx);
@@ -235,7 +235,7 @@ describe('openWeatherMapSubProvider', () => {
   });
 
   it('throws on API error response', async () => {
-    globalThis.fetch = vi.fn(async () => new Response('Unauthorized', { status: 401 })) as any;
+    globalThis.fetch = vi.fn(async () => new Response('Unauthorized', { status: 401 })) as typeof globalThis.fetch;
 
     const config = { provider: 'openweathermap' as const, lat: 43.77, lon: 11.25, apiKey: 'bad-key' };
     await expect(openWeatherMapSubProvider.fetch(config, metricCtx)).rejects.toThrow('401');
@@ -256,9 +256,9 @@ describe('metNoSubProvider', () => {
   });
 
   it('extracts temperature and wind from fixture (metric)', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('api.met.no', metnoForecastFixture);
-    globalThis.fetch = mockFetchResponses(responses) as any;
+    globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
     const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'test-app/1.0' };
     const result = await metNoSubProvider.fetch(config, metricCtx);
@@ -272,9 +272,9 @@ describe('metNoSubProvider', () => {
   });
 
   it('converts to imperial units when requested', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('api.met.no', metnoForecastFixture);
-    globalThis.fetch = mockFetchResponses(responses) as any;
+    globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
     const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'test-app/1.0' };
     const result = await metNoSubProvider.fetch(config, imperialCtx);
@@ -287,9 +287,9 @@ describe('metNoSubProvider', () => {
   });
 
   it('normalizes MET Norway condition symbols', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('api.met.no', metnoForecastFixture);
-    globalThis.fetch = mockFetchResponses(responses) as any;
+    globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
     const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'test-app/1.0' };
     const result = await metNoSubProvider.fetch(config, metricCtx);
@@ -300,9 +300,9 @@ describe('metNoSubProvider', () => {
   });
 
   it('parses forecast entries (skipping today)', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('api.met.no', metnoForecastFixture);
-    globalThis.fetch = mockFetchResponses(responses) as any;
+    globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
     const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'test-app/1.0' };
     const result = await metNoSubProvider.fetch(config, metricCtx);
@@ -317,9 +317,9 @@ describe('metNoSubProvider', () => {
   });
 
   it('builds a rolling hourly strip from the timeseries', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('api.met.no', metnoForecastFixture);
-    globalThis.fetch = mockFetchResponses(responses) as any;
+    globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
     const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'test-app/1.0' };
     const result = await metNoSubProvider.fetch(config, metricCtx);
@@ -335,9 +335,9 @@ describe('metNoSubProvider', () => {
   });
 
   it('converts hourly temps to imperial when requested', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('api.met.no', metnoForecastFixture);
-    globalThis.fetch = mockFetchResponses(responses) as any;
+    globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
     const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'test-app/1.0' };
     const result = await metNoSubProvider.fetch(config, imperialCtx);
@@ -347,10 +347,10 @@ describe('metNoSubProvider', () => {
   });
 
   it('sends User-Agent header', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('api.met.no', metnoForecastFixture);
     const mockFn = mockFetchResponses(responses);
-    globalThis.fetch = mockFn as any;
+    globalThis.fetch = mockFn as unknown as typeof globalThis.fetch;
 
     const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'my-dashboard/2.0 contact@example.com' };
     await metNoSubProvider.fetch(config, metricCtx);
@@ -364,7 +364,7 @@ describe('metNoSubProvider', () => {
   });
 
   it('throws on API error response', async () => {
-    globalThis.fetch = vi.fn(async () => new Response('Service Unavailable', { status: 503 })) as any;
+    globalThis.fetch = vi.fn(async () => new Response('Service Unavailable', { status: 503 })) as typeof globalThis.fetch;
 
     const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25 };
     await expect(metNoSubProvider.fetch(config, metricCtx)).rejects.toThrow('503');
@@ -389,10 +389,10 @@ describe('weatherProvider', () => {
   });
 
   it('dispatches to OpenWeatherMap sub-provider', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('/weather?', owmCurrentFixture);
     responses.set('/forecast?', owmForecastFixture);
-    globalThis.fetch = mockFetchResponses(responses) as any;
+    globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
     const config = { provider: 'openweathermap' as const, lat: 43.77, lon: 11.25, apiKey: 'test-key' };
     const result = await weatherProvider.fetch(config, metricCtx);
@@ -402,9 +402,9 @@ describe('weatherProvider', () => {
   });
 
   it('dispatches to MET Norway sub-provider', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('api.met.no', metnoForecastFixture);
-    globalThis.fetch = mockFetchResponses(responses) as any;
+    globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
     const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'test/1.0' };
     const result = await weatherProvider.fetch(config, metricCtx);
@@ -414,7 +414,7 @@ describe('weatherProvider', () => {
   });
 
   it('throws for unknown sub-provider', async () => {
-    const config = { provider: 'unknown' as any, lat: 0, lon: 0 };
+    const config = { provider: 'unknown' as never, lat: 0, lon: 0 };
     await expect(weatherProvider.fetch(config, metricCtx)).rejects.toThrow('Unknown weather sub-provider');
   });
 

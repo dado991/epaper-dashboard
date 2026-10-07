@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import fc from 'fast-check';
-import { existsSync, mkdirSync, rmSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import {
   assembleLocation,
@@ -1878,7 +1878,7 @@ describe('immich provider', () => {
       const badConfig = {
         serverUrl: 'http://x',
         apiKey: 'k',
-        source: 'invalid' as any,
+        source: 'invalid' as never,
       };
 
       await expect(provider.fetch(badConfig, ctx)).rejects.toThrow(

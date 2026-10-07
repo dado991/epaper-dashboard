@@ -73,7 +73,7 @@ describe('Italian end-to-end render (weather, countdown, Google Calendar)', () =
     vi.setSystemTime(new Date('2025-08-20T08:00:00Z'));
 
     // ── Weather (MET Norway) ──────────────────────────────────────────────
-    globalThis.fetch = stubFetchOnce(JSON.stringify(metnoForecastFixture)) as any;
+    globalThis.fetch = stubFetchOnce(JSON.stringify(metnoForecastFixture)) as typeof globalThis.fetch;
     const weatherConfig: WeatherConfig = {
       provider: 'metno',
       lat: 43.77,
@@ -106,7 +106,7 @@ describe('Italian end-to-end render (weather, countdown, Google Calendar)', () =
     expect(countdownData.pastMessage).toBe('Evento passato');
 
     // ── Google Calendar ───────────────────────────────────────────────────
-    globalThis.fetch = stubFetchOnce(fixtureIcs) as any;
+    globalThis.fetch = stubFetchOnce(fixtureIcs) as typeof globalThis.fetch;
     const calendarConfig: GoogleCalendarConfig = {
       icsUrl: 'https://calendar.google.com/calendar/ical/test/basic.ics',
       maxEvents: 20,
@@ -177,7 +177,7 @@ describe('Italian end-to-end render (weather, countdown, Google Calendar)', () =
 VERSION:2.0
 PRODID:-//Test//Test//EN
 END:VCALENDAR`;
-    globalThis.fetch = stubFetchOnce(emptyIcs) as any;
+    globalThis.fetch = stubFetchOnce(emptyIcs) as typeof globalThis.fetch;
 
     const calendarConfig: GoogleCalendarConfig = {
       icsUrl: 'https://calendar.google.com/calendar/ical/empty/basic.ics',

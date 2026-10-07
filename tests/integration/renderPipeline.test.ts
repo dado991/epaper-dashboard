@@ -104,7 +104,7 @@ describe('render pipeline', () => {
     // Auth is required — ensure the admin account exists
     const setupStatus = await adminFetch('GET', '/api/setup/status');
     const setupData = (await setupStatus.json()) as { setupComplete?: boolean; configured?: boolean };
-    const isSetUp = setupData.setupComplete === true || (setupData as any).configured === true;
+    const isSetUp = setupData.setupComplete === true || setupData.configured === true;
 
     if (!isSetUp) {
       const setupRes = await adminFetch('POST', '/api/setup', {
