@@ -91,7 +91,7 @@ describe('GET /api/backup — backup download route', () => {
   async function seedDashboard(): Promise<void> {
     await db
       .insert(schema.dashboards)
-      .values({ name: 'Backup Fixture', layoutTemplate: 'single', orientation: 'landscape' });
+      .values({ name: 'Backup Fixture', layoutId: 1, orientation: 'landscape' });
   }
 
   it('responds 200 with application/zip and a timestamped attachment filename', async () => {

@@ -1,23 +1,30 @@
+import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import { createTestDb } from '../../db/testHelpers.js';
 import * as schema from '../../db/schema.js';
 import {
   assignWidgetToSlot,
+  cloneDashboard,
   createDashboard,
   DashboardInUseError,
   DashboardNotFoundError,
   deleteDashboard,
   getDashboard,
-  InvalidLayoutTemplateError,
+  LayoutReferenceNotFoundError,
   listDashboards,
   listDashboardWidgets,
-  removeWidgetFromSlot,
   SlotIndexOutOfRangeError,
   updateDashboard,
   WidgetNotFoundError,
 } from './service.js';
-import { getSlotCount, isValidLayoutTemplate, LAYOUT_TEMPLATE_KEYS } from './layoutTemplates.js';
+import {
+  getSlotCount,
+  isValidLayoutTemplate,
+  LAYOUT_TEMPLATE_KEYS,
+  type LayoutTemplateKey,
+} from './layoutTemplates.js';
 
 describe('layoutTemplates', () => {
   it('all template keys are recognized as valid', () => {
@@ -39,10 +46,29 @@ describe('layoutTemplates', () => {
     expect(getSlotCount('2x2')).toBe(4);
     expect(getSlotCount('1large2small')).toBe(3);
     expect(getSlotCount('2small1large')).toBe(3);
+    expect(getSlotCount('3x1')).toBe(3);
+    expect(getSlotCount('2x3')).toBe(6);
+    expect(getSlotCount('3x2')).toBe(6);
+    expect(getSlotCount('3x3')).toBe(9);
+    expect(getSlotCount('4x2')).toBe(8);
+    expect(getSlotCount('2x4')).toBe(8);
   });
 });
 
-describe('dashboard service: slot validation', () => {
+/**
+ * Resolves the seeded built-in layout id for a base preset key. The migrate
+ * runner (via `createTestDb`) seeds exactly one read-only built-in per preset
+ * keyed on `builtinKey`, so every key maps to a stable id.
+ */
+async function builtinLayoutId(db: DbClient, key: LayoutTemplateKey): Promise<number> {
+  const row = await db.query.layouts.findFirst({
+    where: eq(schema.layouts.builtinKey, key),
+  });
+  if (!row) throw new Error(`no seeded built-in for '${key}'`);
+  return row.id;
+}
+
+describe('dashboard service: layoutId binding + slot resolution', () => {
   let db: DbClient;
   let cleanup: () => void;
 
@@ -71,29 +97,59 @@ describe('dashboard service: slot validation', () => {
   async function createSingleDashboard() {
     return createDashboard(db, {
       name: 'Test Dashboard',
-      layoutTemplate: 'single',
+      layoutId: await builtinLayoutId(db, 'single'),
       orientation: 'landscape',
     });
   }
 
-  it('rejects creating a dashboard with an invalid layout template', async () => {
+  it('persists the dashboard with the referenced layoutId and surfaces it (Req 9.6)', async () => {
+    const layoutId = await builtinLayoutId(db, '2x2');
+    const dashboard = await createDashboard(db, {
+      name: 'Grid',
+      layoutId,
+      orientation: 'landscape',
+    });
+
+    expect(dashboard.layoutId).toBe(layoutId);
+    const fetched = await getDashboard(db, dashboard.id);
+    expect(fetched.layoutId).toBe(layoutId);
+  });
+
+  it('rejects creating a dashboard with a layoutId that references no layout (Req 9.7)', async () => {
     await expect(
       createDashboard(db, {
         name: 'Bad',
-        layoutTemplate: 'invalid_template',
+        layoutId: 999999,
         orientation: 'landscape',
       }),
-    ).rejects.toThrow(InvalidLayoutTemplateError);
+    ).rejects.toThrow(LayoutReferenceNotFoundError);
+
+    // Nothing was persisted.
+    const all = await listDashboards(db);
+    expect(all).toHaveLength(0);
   });
 
-  it('rejects assigning to a slot index >= slotCount (single template has 1 slot)', async () => {
+  it('rejects updating a dashboard to a layoutId that references no layout (Req 9.7)', async () => {
+    const dashboard = await createSingleDashboard();
+
+    await expect(updateDashboard(db, dashboard.id, { layoutId: 999999 })).rejects.toThrow(
+      LayoutReferenceNotFoundError,
+    );
+
+    // The dashboard still points at its original layout.
+    const singleId = await builtinLayoutId(db, 'single');
+    const fetched = await getDashboard(db, dashboard.id);
+    expect(fetched.layoutId).toBe(singleId);
+  });
+
+  it('resolves slot bounds from the referenced layout base preset (single -> 1 slot)', async () => {
     const dashboard = await createSingleDashboard();
     const widget = await createWidget();
 
-    // Slot 0 should work
+    // Slot 0 works
     await assignWidgetToSlot(db, dashboard.id, 0, widget.id);
 
-    // Slot 1 should fail (single template has only slot 0)
+    // Slot 1 fails (single has 1 slot)
     await expect(assignWidgetToSlot(db, dashboard.id, 1, widget.id)).rejects.toThrow(
       SlotIndexOutOfRangeError,
     );
@@ -108,20 +164,18 @@ describe('dashboard service: slot validation', () => {
     );
   });
 
-  it('rejects assigning to a slot on a 2x2 template with slotIndex >= 4', async () => {
+  it('resolves slot bounds for a 2x2 layout (slotIndex >= 4 rejected)', async () => {
     const dashboard = await createDashboard(db, {
       name: 'Grid',
-      layoutTemplate: '2x2',
+      layoutId: await builtinLayoutId(db, '2x2'),
       orientation: 'landscape',
     });
     const widget = await createWidget();
 
-    // Slots 0-3 should all work
     for (let i = 0; i < 4; i++) {
       await assignWidgetToSlot(db, dashboard.id, i, widget.id);
     }
 
-    // Slot 4 should fail
     await expect(assignWidgetToSlot(db, dashboard.id, 4, widget.id)).rejects.toThrow(
       SlotIndexOutOfRangeError,
     );
@@ -144,14 +198,15 @@ describe('dashboard service: slot validation', () => {
   });
 
   it('allows the same widget to be assigned to multiple dashboards (reuse)', async () => {
+    const singleId = await builtinLayoutId(db, 'single');
     const dashboard1 = await createDashboard(db, {
       name: 'Dashboard 1',
-      layoutTemplate: 'single',
+      layoutId: singleId,
       orientation: 'landscape',
     });
     const dashboard2 = await createDashboard(db, {
       name: 'Dashboard 2',
-      layoutTemplate: 'single',
+      layoutId: singleId,
       orientation: 'landscape',
     });
     const widget = await createWidget();
@@ -180,9 +235,22 @@ describe('dashboard service: slot validation', () => {
     expect(slots).toHaveLength(1);
     expect(slots[0]!.widgetId).toBe(widget2.id);
   });
+
+  it('clone copies the source layoutId (shared reference, Req 9.6)', async () => {
+    const layoutId = await builtinLayoutId(db, '2x1');
+    const dashboard = await createDashboard(db, {
+      name: 'Original',
+      layoutId,
+      orientation: 'landscape',
+    });
+
+    const clone = await cloneDashboard(db, dashboard.id);
+    expect(clone.layoutId).toBe(layoutId);
+    expect(clone.name).toBe('Original (copy)');
+  });
 });
 
-describe('dashboard service: template-change invalidation', () => {
+describe('dashboard service: removed-slot cleanup on layout switch', () => {
   let db: DbClient;
   let cleanup: () => void;
 
@@ -208,11 +276,10 @@ describe('dashboard service: template-change invalidation', () => {
     return widget!;
   }
 
-  it('removes out-of-range slots when template shrinks (2x2 -> single)', async () => {
-    // Create a 2x2 dashboard and fill all 4 slots
+  it('removes out-of-range slots when switching to a smaller layout (2x2 -> single)', async () => {
     const dashboard = await createDashboard(db, {
       name: 'Grid',
-      layoutTemplate: '2x2',
+      layoutId: await builtinLayoutId(db, '2x2'),
       orientation: 'landscape',
     });
 
@@ -227,25 +294,22 @@ describe('dashboard service: template-change invalidation', () => {
       await assignWidgetToSlot(db, dashboard.id, i, widgets[i]!.id);
     }
 
-    // Change template to 'single' (1 slot)
     const { removedSlots } = await updateDashboard(db, dashboard.id, {
-      layoutTemplate: 'single',
+      layoutId: await builtinLayoutId(db, 'single'),
     });
 
-    // Slots 1, 2, 3 should have been removed
     expect(removedSlots.sort()).toEqual([1, 2, 3]);
 
-    // Only slot 0 should remain
     const remaining = await listDashboardWidgets(db, dashboard.id);
     expect(remaining).toHaveLength(1);
     expect(remaining[0]!.slotIndex).toBe(0);
     expect(remaining[0]!.widgetId).toBe(widgets[0]!.id);
   });
 
-  it('removes out-of-range slots when template shrinks (2x2 -> 2x1)', async () => {
+  it('removes out-of-range slots when switching to a smaller layout (2x2 -> 2x1)', async () => {
     const dashboard = await createDashboard(db, {
       name: 'Grid',
-      layoutTemplate: '2x2',
+      layoutId: await builtinLayoutId(db, '2x2'),
       orientation: 'landscape',
     });
 
@@ -260,9 +324,8 @@ describe('dashboard service: template-change invalidation', () => {
       await assignWidgetToSlot(db, dashboard.id, i, widgets[i]!.id);
     }
 
-    // 2x1 has 2 slots
     const { removedSlots } = await updateDashboard(db, dashboard.id, {
-      layoutTemplate: '2x1',
+      layoutId: await builtinLayoutId(db, '2x1'),
     });
 
     expect(removedSlots.sort()).toEqual([2, 3]);
@@ -272,10 +335,10 @@ describe('dashboard service: template-change invalidation', () => {
     expect(remaining.map((r) => r.slotIndex).sort()).toEqual([0, 1]);
   });
 
-  it('keeps all slots when template grows (single -> 2x2)', async () => {
+  it('keeps all slots when switching to a larger layout (single -> 2x2)', async () => {
     const dashboard = await createDashboard(db, {
       name: 'Single',
-      layoutTemplate: 'single',
+      layoutId: await builtinLayoutId(db, 'single'),
       orientation: 'landscape',
     });
 
@@ -283,7 +346,7 @@ describe('dashboard service: template-change invalidation', () => {
     await assignWidgetToSlot(db, dashboard.id, 0, widget.id);
 
     const { removedSlots } = await updateDashboard(db, dashboard.id, {
-      layoutTemplate: '2x2',
+      layoutId: await builtinLayoutId(db, '2x2'),
     });
 
     expect(removedSlots).toEqual([]);
@@ -293,17 +356,16 @@ describe('dashboard service: template-change invalidation', () => {
     expect(remaining[0]!.slotIndex).toBe(0);
   });
 
-  it('no-op when template does not change', async () => {
+  it('no-op when layoutId is not part of the update', async () => {
     const dashboard = await createDashboard(db, {
       name: 'Grid',
-      layoutTemplate: '2x2',
+      layoutId: await builtinLayoutId(db, '2x2'),
       orientation: 'landscape',
     });
 
     const widget = await createWidget();
     await assignWidgetToSlot(db, dashboard.id, 3, widget.id);
 
-    // Update only the name, not the template
     const { removedSlots } = await updateDashboard(db, dashboard.id, {
       name: 'Renamed',
     });
@@ -315,20 +377,194 @@ describe('dashboard service: template-change invalidation', () => {
     expect(remaining[0]!.slotIndex).toBe(3);
   });
 
-  it('after template change, assigning to the old (now invalid) slot index fails', async () => {
+  it('after a layout switch, assigning to the old (now invalid) slot index fails', async () => {
     const dashboard = await createDashboard(db, {
       name: 'Grid',
-      layoutTemplate: '2x2',
+      layoutId: await builtinLayoutId(db, '2x2'),
       orientation: 'landscape',
     });
 
-    // Change to single
-    await updateDashboard(db, dashboard.id, { layoutTemplate: 'single' });
+    await updateDashboard(db, dashboard.id, {
+      layoutId: await builtinLayoutId(db, 'single'),
+    });
 
     const widget = await createWidget();
-    // Slot 1 no longer valid for 'single'
     await expect(assignWidgetToSlot(db, dashboard.id, 1, widget.id)).rejects.toThrow(
       SlotIndexOutOfRangeError,
+    );
+  });
+});
+
+/**
+ * Property-based coverage for the dashboards layoutId swap.
+ *
+ * Property 18 — layoutId binding + slot resolution: a dashboard created with a
+ *   built-in layoutId persists that id, and its slot bounds equal the base
+ *   preset's slot count (Req 9.6, 9.9).
+ * Property 21 — removed-slot cleanup on a layout switch equals exactly the set
+ *   `{ slotIndex >= N }` for the new base preset's slot count N, retaining
+ *   `0..N-1` (Req 12.3–12.6).
+ * Property 22 — junction/base-preset invariance: a create/update/delete of a
+ *   *layout* never changes a Base_Preset's slot count/indices, and the
+ *   `dashboard_widgets` junction is untouched by layout edits (Req 12.1, 12.2).
+ */
+describe('dashboard service: layoutId swap — properties', () => {
+  let db: DbClient;
+  let cleanup: () => void;
+
+  beforeEach(() => {
+    const created = createTestDb();
+    db = created.db;
+    cleanup = created.cleanup;
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  async function createWidget(name = 'W') {
+    const [widget] = await db
+      .insert(schema.widgets)
+      .values({
+        name,
+        type: 'static_text',
+        config: JSON.stringify({ text: 'Hello' }),
+      })
+      .returning();
+    return widget!;
+  }
+
+  const presetArb = fc.constantFrom(...LAYOUT_TEMPLATE_KEYS);
+
+  it('Property 18: created dashboards bind layoutId and resolve slot bounds from the base preset', async () => {
+    await fc.assert(
+      fc.asyncProperty(presetArb, async (key) => {
+        const layoutId = await builtinLayoutId(db, key);
+        const dashboard = await createDashboard(db, {
+          name: `D-${key}`,
+          layoutId,
+          orientation: 'landscape',
+        });
+
+        // Binding: the persisted layoutId matches the referenced layout.
+        expect(dashboard.layoutId).toBe(layoutId);
+
+        // Slot resolution: every in-range index accepts an assignment and the
+        // first out-of-range index is rejected — i.e. bounds equal slotCount.
+        const slotCount = getSlotCount(key)!;
+        const widget = await createWidget();
+        for (let i = 0; i < slotCount; i++) {
+          await assignWidgetToSlot(db, dashboard.id, i, widget.id);
+        }
+        await expect(
+          assignWidgetToSlot(db, dashboard.id, slotCount, widget.id),
+        ).rejects.toThrow(SlotIndexOutOfRangeError);
+
+        // Clean up for the next iteration (shared db across the property run).
+        await db
+          .delete(schema.dashboardWidgets)
+          .where(eq(schema.dashboardWidgets.dashboardId, dashboard.id));
+        await db.delete(schema.renderCache).where(eq(schema.renderCache.dashboardId, dashboard.id));
+        await db.delete(schema.dashboards).where(eq(schema.dashboards.id, dashboard.id));
+      }),
+      { numRuns: 100 },
+    );
+  });
+
+  it('Property 21: a layout switch removes exactly {slotIndex >= N} and retains 0..N-1', async () => {
+    await fc.assert(
+      fc.asyncProperty(presetArb, presetArb, async (fromKey, toKey) => {
+        const fromCount = getSlotCount(fromKey)!;
+        const toCount = getSlotCount(toKey)!;
+
+        const dashboard = await createDashboard(db, {
+          name: `D-${fromKey}-${toKey}`,
+          layoutId: await builtinLayoutId(db, fromKey),
+          orientation: 'landscape',
+        });
+
+        // Fill every slot of the source preset.
+        const widget = await createWidget();
+        for (let i = 0; i < fromCount; i++) {
+          await assignWidgetToSlot(db, dashboard.id, i, widget.id);
+        }
+
+        const { removedSlots } = await updateDashboard(db, dashboard.id, {
+          layoutId: await builtinLayoutId(db, toKey),
+        });
+
+        // Expected removed set: every originally-filled index >= toCount.
+        const expectedRemoved = Array.from({ length: fromCount }, (_, i) => i).filter(
+          (i) => i >= toCount,
+        );
+        expect([...removedSlots].sort((a, b) => a - b)).toEqual(expectedRemoved);
+
+        // Retained indices are exactly 0..min(fromCount,toCount)-1.
+        const remaining = await listDashboardWidgets(db, dashboard.id);
+        const retained = remaining.map((r) => r.slotIndex).sort((a, b) => a - b);
+        const expectedRetained = Array.from(
+          { length: Math.min(fromCount, toCount) },
+          (_, i) => i,
+        );
+        expect(retained).toEqual(expectedRetained);
+
+        // Cleanup for the next iteration.
+        await db
+          .delete(schema.dashboardWidgets)
+          .where(eq(schema.dashboardWidgets.dashboardId, dashboard.id));
+        await db.delete(schema.renderCache).where(eq(schema.renderCache.dashboardId, dashboard.id));
+        await db.delete(schema.dashboards).where(eq(schema.dashboards.id, dashboard.id));
+      }),
+      { numRuns: 100 },
+    );
+  }, 20_000);
+
+  it('Property 22: editing a layout leaves the base-preset slot count and the junction unchanged', async () => {
+    await fc.assert(
+      fc.asyncProperty(presetArb, async (key) => {
+        const layoutId = await builtinLayoutId(db, key);
+        const slotCountBefore = getSlotCount(key)!;
+
+        const dashboard = await createDashboard(db, {
+          name: `D-${key}`,
+          layoutId,
+          orientation: 'landscape',
+        });
+
+        const widget = await createWidget();
+        for (let i = 0; i < slotCountBefore; i++) {
+          await assignWidgetToSlot(db, dashboard.id, i, widget.id);
+        }
+
+        const junctionBefore = (await listDashboardWidgets(db, dashboard.id))
+          .map((r) => r.slotIndex)
+          .sort((a, b) => a - b);
+
+        // Simulate a *layout* edit: change only the layout's divider
+        // percentages (the sizing), not its base preset. This must not touch
+        // the dashboard_widgets junction or the base preset's slot count.
+        await db
+          .update(schema.layouts)
+          .set({ dividerPercentages: JSON.stringify({ columnSizes: [100], rowSizes: [100] }) })
+          .where(eq(schema.layouts.id, layoutId));
+
+        // Base preset slot count is still the registry value.
+        expect(getSlotCount(key)).toBe(slotCountBefore);
+
+        // The junction is byte-for-byte the same set of slot indices.
+        const junctionAfter = (await listDashboardWidgets(db, dashboard.id))
+          .map((r) => r.slotIndex)
+          .sort((a, b) => a - b);
+        expect(junctionAfter).toEqual(junctionBefore);
+
+        // Restore the layout's equal-share dividers + clean up the dashboard.
+        await db
+          .delete(schema.dashboardWidgets)
+          .where(eq(schema.dashboardWidgets.dashboardId, dashboard.id));
+        await db.delete(schema.renderCache).where(eq(schema.renderCache.dashboardId, dashboard.id));
+        await db.delete(schema.dashboards).where(eq(schema.dashboards.id, dashboard.id));
+      }),
+      { numRuns: 100 },
     );
   });
 });
@@ -348,6 +584,10 @@ describe('dashboard service: deletion protection', () => {
   });
 
   let tokenCounter = 0;
+
+  async function singleId() {
+    return builtinLayoutId(db, 'single');
+  }
 
   async function createDevice() {
     tokenCounter += 1;
@@ -375,16 +615,14 @@ describe('dashboard service: deletion protection', () => {
   }
 
   it('rejects deleting a dashboard referenced only by a page schedule (409)', async () => {
-    // The dashboard under test is used by a page SCHEDULE (not the page default),
-    // so force can resolve it (by deleting the schedule).
     const defaultDashboard = await createDashboard(db, {
       name: 'Default',
-      layoutTemplate: 'single',
+      layoutId: await singleId(),
       orientation: 'landscape',
     });
     const scheduled = await createDashboard(db, {
       name: 'Scheduled',
-      layoutTemplate: 'single',
+      layoutId: await singleId(),
       orientation: 'landscape',
     });
 
@@ -403,12 +641,12 @@ describe('dashboard service: deletion protection', () => {
   it('lists the referencing schedule ids in the error (page schedule)', async () => {
     const defaultDashboard = await createDashboard(db, {
       name: 'Default',
-      layoutTemplate: 'single',
+      layoutId: await singleId(),
       orientation: 'landscape',
     });
     const scheduled = await createDashboard(db, {
       name: 'Scheduled',
-      layoutTemplate: 'single',
+      layoutId: await singleId(),
       orientation: 'landscape',
     });
 
@@ -427,7 +665,7 @@ describe('dashboard service: deletion protection', () => {
   it('rejects deleting a dashboard referenced as a page default (409) and lists the usage site', async () => {
     const dashboard = await createDashboard(db, {
       name: 'Dashboard',
-      layoutTemplate: 'single',
+      layoutId: await singleId(),
       orientation: 'landscape',
     });
 
@@ -446,12 +684,12 @@ describe('dashboard service: deletion protection', () => {
   it('force-deletes a dashboard referenced only by a page schedule (schedule removed)', async () => {
     const defaultDashboard = await createDashboard(db, {
       name: 'Default',
-      layoutTemplate: 'single',
+      layoutId: await singleId(),
       orientation: 'landscape',
     });
     const scheduled = await createDashboard(db, {
       name: 'Scheduled',
-      layoutTemplate: 'single',
+      layoutId: await singleId(),
       orientation: 'landscape',
     });
 
@@ -463,12 +701,9 @@ describe('dashboard service: deletion protection', () => {
       priority: 0,
     });
 
-    // Force delete should succeed: the only reference is a schedule.
     await deleteDashboard(db, scheduled.id, true);
 
-    // Dashboard is gone …
     await expect(getDashboard(db, scheduled.id)).rejects.toThrow(DashboardNotFoundError);
-    // … and the referencing schedule was removed.
     const remainingSchedules = await db.query.schedules.findMany({
       where: (s, { eq }) => eq(s.dashboardId, scheduled.id),
     });
@@ -476,18 +711,14 @@ describe('dashboard service: deletion protection', () => {
   });
 
   it('refuses to force-delete a dashboard that is still a page default (NOT NULL default)', async () => {
-    // Phase 2: device_pages.defaultDashboardId is NOT NULL and has no safe
-    // fallback, so force cannot resolve a page default. Even force throws.
     const dashboard = await createDashboard(db, {
       name: 'Dashboard',
-      layoutTemplate: 'single',
+      layoutId: await singleId(),
       orientation: 'landscape',
     });
 
     const device = await createDevice();
     const page = await createPage(device.id, dashboard.id, 0);
-    // Also add a schedule referencing it so we can confirm force removes the
-    // schedule but still refuses because of the page default.
     await db.insert(schema.schedules).values({
       pageId: page.id,
       dashboardId: dashboard.id,
@@ -502,9 +733,7 @@ describe('dashboard service: deletion protection', () => {
       },
     });
 
-    // Dashboard still exists (force refused).
     await expect(getDashboard(db, dashboard.id)).resolves.toBeTruthy();
-    // The removable schedule reference was cleaned up by the force attempt.
     const remainingSchedules = await db.query.schedules.findMany({
       where: (s, { eq }) => eq(s.dashboardId, dashboard.id),
     });
@@ -514,7 +743,7 @@ describe('dashboard service: deletion protection', () => {
   it('allows deleting a dashboard with no references', async () => {
     const dashboard = await createDashboard(db, {
       name: 'Lonely',
-      layoutTemplate: 'single',
+      layoutId: await singleId(),
       orientation: 'landscape',
     });
 
@@ -538,24 +767,25 @@ describe('dashboard service: refreshIntervalMinutes', () => {
     cleanup();
   });
 
-  const baseDashboardInput = {
-    name: 'Test Dashboard',
-    layoutTemplate: 'single' as const,
-    orientation: 'landscape',
-  };
+  async function baseDashboardInput() {
+    return {
+      name: 'Test Dashboard',
+      layoutId: await builtinLayoutId(db, 'single'),
+      orientation: 'landscape',
+    };
+  }
 
   it('defaults refreshIntervalMinutes to 180 (10800 seconds / 60) when not provided', async () => {
-    const dashboard = await createDashboard(db, baseDashboardInput);
+    const dashboard = await createDashboard(db, await baseDashboardInput());
 
     expect(dashboard.refreshIntervalMinutes).toBe(180);
-    // The raw seconds field should not appear in the formatted output
-    expect((dashboard as any).refreshIntervalSeconds).toBeUndefined();
+    expect((dashboard as Record<string, unknown>).refreshIntervalSeconds).toBeUndefined();
   });
 
   it('accepts a custom refreshIntervalSeconds and returns it as minutes', async () => {
     const dashboard = await createDashboard(db, {
-      ...baseDashboardInput,
-      refreshIntervalSeconds: 900, // 15 minutes
+      ...(await baseDashboardInput()),
+      refreshIntervalSeconds: 900,
     });
 
     expect(dashboard.refreshIntervalMinutes).toBe(15);
@@ -563,39 +793,38 @@ describe('dashboard service: refreshIntervalMinutes', () => {
 
   it('returns refreshIntervalMinutes in getDashboard', async () => {
     const created = await createDashboard(db, {
-      ...baseDashboardInput,
-      refreshIntervalSeconds: 5400, // 90 minutes
+      ...(await baseDashboardInput()),
+      refreshIntervalSeconds: 5400,
     });
 
     const fetched = await getDashboard(db, created.id);
     expect(fetched.refreshIntervalMinutes).toBe(90);
-    expect((fetched as any).refreshIntervalSeconds).toBeUndefined();
+    expect((fetched as Record<string, unknown>).refreshIntervalSeconds).toBeUndefined();
   });
 
   it('returns refreshIntervalMinutes in listDashboards', async () => {
     await createDashboard(db, {
-      ...baseDashboardInput,
-      refreshIntervalSeconds: 1800, // 30 minutes
+      ...(await baseDashboardInput()),
+      refreshIntervalSeconds: 1800,
     });
 
     const dashboards = await listDashboards(db);
     expect(dashboards).toHaveLength(1);
     expect(dashboards[0]!.refreshIntervalMinutes).toBe(30);
-    expect((dashboards[0] as any).refreshIntervalSeconds).toBeUndefined();
+    expect((dashboards[0] as Record<string, unknown>).refreshIntervalSeconds).toBeUndefined();
   });
 
   it('persists and returns updated refreshIntervalMinutes via updateDashboard', async () => {
-    const created = await createDashboard(db, baseDashboardInput);
-    expect(created.refreshIntervalMinutes).toBe(180); // default
+    const created = await createDashboard(db, await baseDashboardInput());
+    expect(created.refreshIntervalMinutes).toBe(180);
 
     const { dashboard: updated } = await updateDashboard(db, created.id, {
-      refreshIntervalSeconds: 43200, // 720 minutes
+      refreshIntervalSeconds: 43200,
     });
 
     expect(updated.refreshIntervalMinutes).toBe(720);
-    expect((updated as any).refreshIntervalSeconds).toBeUndefined();
+    expect((updated as Record<string, unknown>).refreshIntervalSeconds).toBeUndefined();
 
-    // Verify persistence via getDashboard
     const fetched = await getDashboard(db, created.id);
     expect(fetched.refreshIntervalMinutes).toBe(720);
   });

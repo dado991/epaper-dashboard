@@ -2,14 +2,32 @@ import { and, eq, inArray } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { recordEvent } from '../events/recorder.js';
-import { getSlotCount, isValidLayoutTemplate } from './layoutTemplates.js';
+import { getSlotCount } from './layoutTemplates.js';
 
 // ─── Error classes ──────────────────────────────────────────────────────────
 
+/**
+ * Retained for internal geometry lookups that can still fail (e.g. a corrupt
+ * `basePresetKey` on a layout row). Dashboard create/update no longer validate
+ * a `layoutTemplate` string — they validate a `layoutId` reference instead
+ * (see `LayoutReferenceNotFoundError`).
+ */
 export class InvalidLayoutTemplateError extends Error {
   constructor(template: string) {
     super(`Invalid layout template: '${template}'`);
     this.name = 'InvalidLayoutTemplateError';
+  }
+}
+
+/**
+ * A dashboard create/update referenced a `layoutId` that resolves to no
+ * existing `layouts` row (Req 9.7). Mapped to HTTP 400 at the route layer; the
+ * dashboard is neither created nor modified.
+ */
+export class LayoutReferenceNotFoundError extends Error {
+  constructor(layoutId: number) {
+    super(`Referenced layout with id ${layoutId} does not exist`);
+    this.name = 'LayoutReferenceNotFoundError';
   }
 }
 
@@ -70,7 +88,7 @@ export class WidgetNotFoundError extends Error {
 
 export interface CreateDashboardInput {
   name: string;
-  layoutTemplate: string;
+  layoutId: number;
   orientation: string;
   boxBorderStyle?: string;
   boxBorderWidth?: number;
@@ -81,7 +99,7 @@ export interface CreateDashboardInput {
 
 export interface UpdateDashboardInput {
   name?: string;
-  layoutTemplate?: string;
+  layoutId?: number;
   orientation?: string;
   boxBorderStyle?: string;
   boxBorderWidth?: number;
@@ -90,18 +108,48 @@ export interface UpdateDashboardInput {
   refreshIntervalSeconds?: number;
 }
 
+// ─── Layout resolution ────────────────────────────────────────────────────────
+
+/**
+ * Loads the `layouts` row referenced by `layoutId`, throwing
+ * `LayoutReferenceNotFoundError` when it resolves to no row (Req 9.6, 9.7).
+ * Used by create/update before any write so a bad reference persists nothing.
+ */
+async function requireLayout(db: DbClient, layoutId: number) {
+  const layout = await db.query.layouts.findFirst({
+    where: eq(schema.layouts.id, layoutId),
+  });
+  if (!layout) {
+    throw new LayoutReferenceNotFoundError(layoutId);
+  }
+  return layout;
+}
+
+/**
+ * Resolves a dashboard's slot count from its referenced layout's base preset
+ * (Req 9.9). The layout's `basePresetKey` is one of the seven keys written by
+ * the Layouts_Service/seed; a corrupt value surfaces as
+ * `InvalidLayoutTemplateError`.
+ */
+function slotCountForBasePreset(basePresetKey: string): number {
+  const slotCount = getSlotCount(basePresetKey);
+  if (slotCount === undefined) {
+    throw new InvalidLayoutTemplateError(basePresetKey);
+  }
+  return slotCount;
+}
+
 // ─── Dashboard CRUD ─────────────────────────────────────────────────────────
 
 export async function createDashboard(db: DbClient, input: CreateDashboardInput) {
-  if (!isValidLayoutTemplate(input.layoutTemplate)) {
-    throw new InvalidLayoutTemplateError(input.layoutTemplate);
-  }
+  // Verify the referenced layout exists before any write (Req 9.6, 9.7).
+  await requireLayout(db, input.layoutId);
 
   const [inserted] = await db
     .insert(schema.dashboards)
     .values({
       name: input.name,
-      layoutTemplate: input.layoutTemplate,
+      layoutId: input.layoutId,
       orientation: input.orientation,
       ...(input.boxBorderStyle !== undefined && { boxBorderStyle: input.boxBorderStyle }),
       ...(input.boxBorderWidth !== undefined && { boxBorderWidth: input.boxBorderWidth }),
@@ -134,10 +182,13 @@ export async function getDashboard(db: DbClient, id: number) {
 }
 
 /**
- * Updates a dashboard. If `layoutTemplate` changes, slot assignments whose
- * index exceeds the new template's slot count are removed (Requirement 2.5,
- * correctness property 7). Returns the updated dashboard and, when slots were
- * invalidated, the list of removed slot indices.
+ * Updates a dashboard. If `layoutId` changes, the new layout's base preset
+ * determines the slot count: assignments whose zero-based `slotIndex` is `>= N`
+ * are removed and reported as `removedSlots`, while indices `0..N-1` are
+ * retained (Req 12.3–12.6, correctness property 21). A `layoutId` that
+ * references no existing layout is rejected before any write (Req 9.6, 9.7).
+ * Returns the updated dashboard and the set of removed slot indices (`[]` when
+ * none were removed).
  */
 export async function updateDashboard(
   db: DbClient,
@@ -147,13 +198,19 @@ export async function updateDashboard(
   // Ensure the dashboard exists
   await getDashboard(db, id);
 
-  if (input.layoutTemplate !== undefined && !isValidLayoutTemplate(input.layoutTemplate)) {
-    throw new InvalidLayoutTemplateError(input.layoutTemplate);
+  // When the layout reference changes, resolve the new layout up front so an
+  // invalid reference is rejected before any write (Req 9.6, 9.7) and the new
+  // base preset's slot count is known for the removed-slot cleanup (Req 9.9).
+  const updates: Partial<typeof schema.dashboards.$inferInsert> = { ...input };
+  let newSlotCount: number | undefined;
+  if (input.layoutId !== undefined) {
+    const layout = await requireLayout(db, input.layoutId);
+    newSlotCount = slotCountForBasePreset(layout.basePresetKey);
   }
 
   const [updated] = await db
     .update(schema.dashboards)
-    .set(input)
+    .set(updates)
     .where(eq(schema.dashboards.id, id))
     .returning();
 
@@ -167,9 +224,9 @@ export async function updateDashboard(
 
   let removedSlots: number[] = [];
 
-  // If the layout template changed, remove slots that are out of range
-  if (input.layoutTemplate !== undefined) {
-    const newSlotCount = getSlotCount(input.layoutTemplate)!;
+  // If the layout changed, remove slot assignments that are out of range for
+  // the new base preset's slot count.
+  if (newSlotCount !== undefined) {
     // Find all slot assignments for this dashboard with slotIndex >= newSlotCount
     const outOfRange = await db.query.dashboardWidgets.findMany({
       where: and(
@@ -177,7 +234,7 @@ export async function updateDashboard(
       ),
     });
 
-    const toRemove = outOfRange.filter((dw) => dw.slotIndex >= newSlotCount);
+    const toRemove = outOfRange.filter((dw) => dw.slotIndex >= newSlotCount!);
     removedSlots = toRemove.map((dw) => dw.slotIndex);
 
     if (toRemove.length > 0) {
@@ -287,12 +344,13 @@ export async function cloneDashboard(db: DbClient, id: number) {
     throw new DashboardNotFoundError(id);
   }
 
-  // Insert the cloned dashboard row
+  // Insert the cloned dashboard row. The clone copies the source's `layoutId`
+  // (a shared reference — the clone points at the same layout row).
   const [inserted] = await db
     .insert(schema.dashboards)
     .values({
       name: `${existing.name} (copy)`,
-      layoutTemplate: existing.layoutTemplate,
+      layoutId: existing.layoutId,
       orientation: existing.orientation,
       boxBorderStyle: existing.boxBorderStyle,
       boxBorderWidth: existing.boxBorderWidth,
@@ -347,10 +405,14 @@ export async function assignWidgetToSlot(
 ): Promise<void> {
   const dashboard = await getDashboard(db, dashboardId);
 
-  const slotCount = getSlotCount(dashboard.layoutTemplate);
-  if (slotCount === undefined) {
-    throw new InvalidLayoutTemplateError(dashboard.layoutTemplate);
+  // Resolve the slot count from the dashboard's referenced layout's base
+  // preset (Req 9.9), not the former `layoutTemplate` string. Every dashboard
+  // created/updated through this service has a non-null, resolvable `layoutId`.
+  if (dashboard.layoutId === null) {
+    throw new InvalidLayoutTemplateError('(dashboard has no layoutId)');
   }
+  const layout = await requireLayout(db, dashboard.layoutId);
+  const slotCount = slotCountForBasePreset(layout.basePresetKey);
 
   if (slotIndex < 0 || slotIndex >= slotCount) {
     throw new SlotIndexOutOfRangeError(slotIndex, slotCount);

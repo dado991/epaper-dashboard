@@ -89,11 +89,14 @@ async function insertDevice(
  * Inserts a dashboard row using the current schema (no resolution/colorMode).
  */
 async function insertDashboard(db: DbClient): Promise<number> {
+  const layout = await db.query.layouts.findFirst({
+    where: eq(schema.layouts.builtinKey, 'single'),
+  });
   const [dashboard] = await db
     .insert(schema.dashboards)
     .values({
       name: 'Test Dashboard',
-      layoutTemplate: 'single',
+      layoutId: layout!.id,
       orientation: 'landscape',
     })
     .returning();

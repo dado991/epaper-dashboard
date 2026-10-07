@@ -195,9 +195,12 @@ function uniqueTokenHash(): string {
 }
 
 async function insertDashboard(db: DbClient, name: string): Promise<number> {
+  const layout = await db.query.layouts.findFirst({
+    where: eq(schema.layouts.builtinKey, 'single'),
+  });
   const [row] = await db
     .insert(schema.dashboards)
-    .values({ name, layoutTemplate: 'single', orientation: 'landscape' })
+    .values({ name, layoutId: layout!.id, orientation: 'landscape' })
     .returning();
   return row!.id;
 }

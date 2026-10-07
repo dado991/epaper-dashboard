@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 import { buildApp } from '../../app.js';
 import { createTestDb } from '../../db/testHelpers.js';
 import * as schema from '../../db/schema.js';
@@ -27,7 +28,10 @@ function setupInternalApp(): {
  * Inserts a sample device whose resolution sizes the rendered document.
  * Resolution/orientation/color model now live on the device (Req 1.9).
  */
-async function seedDevice(db: DbClient, overrides: Partial<typeof schema.devices.$inferInsert> = {}) {
+async function seedDevice(
+  db: DbClient,
+  overrides: Partial<typeof schema.devices.$inferInsert> = {},
+) {
   const [device] = await db
     .insert(schema.devices)
     .values({
@@ -45,15 +49,50 @@ async function seedDevice(db: DbClient, overrides: Partial<typeof schema.devices
 }
 
 /**
+ * Resolves the id of a seeded Built_In_Layout by its `builtinKey` (equal to the
+ * base preset key). Migrations seed one built-in per preset, so this is stable.
+ */
+async function builtinLayoutId(db: DbClient, builtinKey: string): Promise<number> {
+  const row = await db.query.layouts.findFirst({
+    where: eq(schema.layouts.builtinKey, builtinKey),
+  });
+  if (!row) throw new Error(`No seeded built-in layout for key "${builtinKey}"`);
+  return row.id;
+}
+
+/**
+ * Builds a minimal Pino-shaped logger that records `warn` messages into
+ * `sink`. Fastify derives `request.log` by calling `.child()` on the app
+ * logger, so the stub returns itself from `.child()` to keep capturing.
+ */
+function makeCaptureLogger(sink: string[]) {
+  const logger = {
+    warn: (arg: unknown) => {
+      if (typeof arg === 'string') sink.push(arg);
+    },
+    info: () => {},
+    error: () => {},
+    debug: () => {},
+    fatal: () => {},
+    trace: () => {},
+    silent: () => {},
+    level: 'info',
+    child: () => logger,
+  };
+  return logger;
+}
+
+/**
  * Inserts a sample dashboard with widgets for testing the render endpoint.
  */
 async function seedDashboard(db: DbClient) {
-  // Create a dashboard with '2x1' layout (2 slots)
+  // Create a dashboard referencing the '2x1' built-in layout (2 slots).
+  const layoutId = await builtinLayoutId(db, '2x1');
   const [dashboard] = await db
     .insert(schema.dashboards)
     .values({
       name: 'Test Dashboard',
-      layoutTemplate: '2x1',
+      layoutId,
       orientation: 'landscape',
     })
     .returning();
@@ -236,11 +275,12 @@ describe('Internal render endpoint: GET /internal/render/:dashboardId', () => {
     cleanup = c;
 
     // Create a dashboard with 2 slots but assign no widgets
+    const layoutId = await builtinLayoutId(db, '2x1');
     const [dashboard] = await db
       .insert(schema.dashboards)
       .values({
         name: 'Empty Dashboard',
-        layoutTemplate: '2x1',
+        layoutId,
         orientation: 'landscape',
       })
       .returning();
@@ -256,6 +296,151 @@ describe('Internal render endpoint: GET /internal/render/:dashboardId', () => {
     expect(html).toContain('slot-empty');
     expect(html).toContain('data-slot="0"');
     expect(html).toContain('data-slot="1"');
+  });
+
+  it('renders explicit fr tracks for a layout with unequal Divider_Percentages', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    // A custom layout on the 2x1 base preset with an unequal column split.
+    const [layout] = await db
+      .insert(schema.layouts)
+      .values({
+        name: 'Unequal 70/30',
+        builtinKey: null,
+        readOnly: 0,
+        basePresetKey: '2x1',
+        dividerPercentages: JSON.stringify({ columnSizes: [70, 30], rowSizes: [100] }),
+      })
+      .returning();
+
+    const [dashboard] = await db
+      .insert(schema.dashboards)
+      .values({ name: 'Unequal Dashboard', layoutId: layout!.id, orientation: 'landscape' })
+      .returning();
+    const device = await seedDevice(db);
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/render/${dashboard!.id}?device=${device.id}`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    const html = response.body;
+    // Explicit ordered fr tracks for the unequal column axis (Req 11.1).
+    expect(html).toContain('grid-template-columns: 70fr 30fr;');
+    // Equal-share single-track row axis stays byte-identical legacy form.
+    expect(html).toContain('grid-template-rows: repeat(1, 1fr);');
+  });
+
+  it('renders repeat(N, 1fr) for a built-in-backed (equal-share) layout', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    // The seeded '2x2' built-in stores equal shares → byte-identical legacy.
+    const layoutId = await builtinLayoutId(db, '2x2');
+    const [dashboard] = await db
+      .insert(schema.dashboards)
+      .values({ name: 'Equal Dashboard', layoutId, orientation: 'landscape' })
+      .returning();
+    const device = await seedDevice(db);
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/render/${dashboard!.id}?device=${device.id}`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    const html = response.body;
+    expect(html).toContain('grid-template-columns: repeat(2, 1fr);');
+    expect(html).toContain('grid-template-rows: repeat(2, 1fr);');
+  });
+
+  it('falls back to equal tracks on malformed dividerPercentages', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    // Malformed JSON in dividerPercentages → parse returns null → undefined
+    // sizes → the engine emits the legacy repeat(N, 1fr) string (Req 11.4).
+    const [layout] = await db
+      .insert(schema.layouts)
+      .values({
+        name: 'Corrupt Dividers',
+        builtinKey: null,
+        readOnly: 0,
+        basePresetKey: '2x1',
+        dividerPercentages: 'not-json{',
+      })
+      .returning();
+
+    const [dashboard] = await db
+      .insert(schema.dashboards)
+      .values({ name: 'Corrupt Dashboard', layoutId: layout!.id, orientation: 'landscape' })
+      .returning();
+    const device = await seedDevice(db);
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/render/${dashboard!.id}?device=${device.id}`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    const html = response.body;
+    // Malformed JSON parses to null → undefined axes → equal tracks.
+    expect(html).toContain('grid-template-columns: repeat(2, 1fr);');
+    expect(html).toContain('grid-template-rows: repeat(1, 1fr);');
+  });
+
+  it('logs a warning and falls back to equal tracks when an axis is invalid for the preset', async () => {
+    const { db, cleanup: c } = createTestDb();
+    cleanup = c;
+
+    // A capturing logger: `request.log` is a child of the app logger, so the
+    // stub returns itself from `.child()` and records every `warn` message.
+    const warnings: string[] = [];
+    const captureLogger = makeCaptureLogger(warnings);
+    const app = buildApp({
+      listener: 'internal',
+      db,
+      loggerInstance: captureLogger as never,
+      staticRoot: path.join(__dirname, '..', '..', '..', 'static'),
+    });
+
+    // Well-formed JSON but the column axis is invalid for the '2x1' preset
+    // (count mismatch: three tracks where two are expected). The engine falls
+    // back to equal tracks and the route logs a warning identifying the axis.
+    const [layout] = await db
+      .insert(schema.layouts)
+      .values({
+        name: 'Invalid Axis',
+        builtinKey: null,
+        readOnly: 0,
+        basePresetKey: '2x1',
+        dividerPercentages: JSON.stringify({ columnSizes: [33, 33, 34], rowSizes: [100] }),
+      })
+      .returning();
+
+    const [dashboard] = await db
+      .insert(schema.dashboards)
+      .values({ name: 'Invalid Axis Dashboard', layoutId: layout!.id, orientation: 'landscape' })
+      .returning();
+    const device = await seedDevice(db);
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/render/${dashboard!.id}?device=${device.id}`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    const html = response.body;
+    // Invalid column axis → fallback to equal tracks.
+    expect(html).toContain('grid-template-columns: repeat(2, 1fr);');
+    // A warning identifying the invalid Divider_Percentages was recorded.
+    expect(
+      warnings.some((w) => w.includes('Invalid Divider_Percentages') && w.includes('columns')),
+    ).toBe(true);
+
+    await app.close();
   });
 
   it('is NOT available on the admin listener', async () => {

@@ -92,11 +92,14 @@ describe('image-serving endpoint (GET /image)', () => {
    * orientation).
    */
   async function seedDashboard(name = 'Test Dashboard'): Promise<number> {
+    const layout = await db.query.layouts.findFirst({
+      where: eq(schema.layouts.builtinKey, 'single'),
+    });
     const [dashboard] = await db
       .insert(schema.dashboards)
       .values({
         name,
-        layoutTemplate: 'single',
+        layoutId: layout!.id,
         orientation: 'landscape',
       })
       .returning();
@@ -885,9 +888,12 @@ describe('image-serving endpoint (GET /image)', () => {
 
             try {
               // Seed a lazy device + page 0 + an aged cache row.
+              const propLayout = await propDb.query.layouts.findFirst({
+                where: eq(schema.layouts.builtinKey, 'single'),
+              });
               const [dashboard] = await propDb
                 .insert(schema.dashboards)
-                .values({ name: 'Prop Dash', layoutTemplate: 'single', orientation: 'landscape' })
+                .values({ name: 'Prop Dash', layoutId: propLayout!.id, orientation: 'landscape' })
                 .returning();
               const dashboardId = dashboard!.id;
 

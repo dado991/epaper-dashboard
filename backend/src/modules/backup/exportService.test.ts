@@ -33,7 +33,7 @@ function textDecode(bytes: Uint8Array): string {
 function seed(db: DbClient, imageDir: string): { widgetId: number; imageBytes: Buffer } {
   const [dashboard] = db
     .insert(schema.dashboards)
-    .values({ name: 'Home', layoutTemplate: 'single', orientation: 'landscape' })
+    .values({ name: 'Home', layoutId: 1, orientation: 'landscape' })
     .returning()
     .all();
 
@@ -360,7 +360,7 @@ function seedState(
   for (const d of state.dashboards) {
     const [row] = db
       .insert(schema.dashboards)
-      .values({ name: d.name, layoutTemplate: 'single', orientation: 'landscape' })
+      .values({ name: d.name, layoutId: 1, orientation: 'landscape' })
       .returning()
       .all();
     dashboardIds.push(row!.id);

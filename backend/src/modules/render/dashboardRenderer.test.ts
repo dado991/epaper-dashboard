@@ -44,11 +44,14 @@ async function fakePng(): Promise<Buffer> {
  * resolution/color — those live on the device profile (Req 1.7).
  */
 async function seedDashboard(db: DbClient, overrides: Partial<typeof schema.dashboards.$inferInsert> = {}) {
+  const layout = await db.query.layouts.findFirst({
+    where: eq(schema.layouts.builtinKey, 'single'),
+  });
   const [row] = await db
     .insert(schema.dashboards)
     .values({
       name: 'Test Dashboard',
-      layoutTemplate: 'single',
+      layoutId: layout!.id,
       orientation: 'landscape',
       ...overrides,
     })

@@ -40,7 +40,7 @@ async function insertDashboard(
 ): Promise<number> {
   const [row] = await db
     .insert(schema.dashboards)
-    .values({ name, layoutTemplate: 'single', orientation })
+    .values({ name, orientation })
     .returning();
   return row!.id;
 }

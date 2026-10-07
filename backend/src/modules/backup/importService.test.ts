@@ -53,13 +53,15 @@ function dashboardRow(id: number, overrides: Partial<DashboardRow> = {}): Dashbo
   return {
     id,
     name: `Dashboard ${id}`,
-    layoutTemplate: 'single',
     orientation: 'landscape',
     boxBorderStyle: 'none',
     boxBorderWidth: 1,
     boxBorderColor: '#000000',
     boxBackground: 'transparent',
     refreshIntervalSeconds: 10800,
+    // References a seeded Built_In_Layout (ids 1..7 survive a restore wipe,
+    // which does not clear the `layouts` table).
+    layoutId: 1,
     ...overrides,
   };
 }
@@ -207,8 +209,8 @@ function seedBaseline(sqlite: Database.Database): void {
     .run();
   sqlite
     .prepare(
-      `INSERT INTO dashboards (id, name, layout_template, orientation)
-       VALUES (10, 'Old Dashboard', '2x2', 'portrait')`,
+      `INSERT INTO dashboards (id, name, layout_id, orientation)
+       VALUES (10, 'Old Dashboard', 1, 'portrait')`,
     )
     .run();
   sqlite

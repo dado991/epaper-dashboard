@@ -382,13 +382,13 @@ function makeDashboard(id: number): LogicalData['dashboards'][number] {
   return {
     id,
     name: `Dashboard ${id}`,
-    layoutTemplate: 'single',
     orientation: 'landscape',
     boxBorderStyle: 'none',
     boxBorderWidth: 1,
     boxBorderColor: '#000000',
     boxBackground: 'transparent',
     refreshIntervalSeconds: 10800,
+    layoutId: null,
   };
 }
 

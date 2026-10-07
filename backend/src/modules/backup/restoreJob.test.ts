@@ -116,8 +116,8 @@ function seedInstallation(sqlite: Database.Database): void {
     .run();
   sqlite
     .prepare(
-      `INSERT INTO dashboards (id, name, layout_template, orientation)
-       VALUES (10, 'Seed Dashboard', 'single', 'landscape')`,
+      `INSERT INTO dashboards (id, name, layout_id, orientation)
+       VALUES (10, 'Seed Dashboard', 1, 'landscape')`,
     )
     .run();
   sqlite

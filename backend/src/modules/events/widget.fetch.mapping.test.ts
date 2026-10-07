@@ -62,11 +62,14 @@ async function seedSettings(db: DbClient): Promise<void> {
 }
 
 async function seedDashboard(db: DbClient, name: string): Promise<number> {
+  const layout = await db.query.layouts.findFirst({
+    where: eq(schema.layouts.builtinKey, 'single'),
+  });
   const [row] = await db
     .insert(schema.dashboards)
     .values({
       name,
-      layoutTemplate: 'single',
+      layoutId: layout!.id,
       orientation: 'landscape',
     })
     .returning();

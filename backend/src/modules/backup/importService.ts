@@ -164,10 +164,10 @@ function insertAll(sqlite: Database.Database, data: LogicalData): void {
   );
   const insertDashboard = sqlite.prepare(
     `INSERT INTO dashboards
-       (id, name, layout_template, orientation, box_border_style, box_border_width,
+       (id, name, layout_id, orientation, box_border_style, box_border_width,
         box_border_color, box_background, refresh_interval_seconds)
      VALUES
-       (@id, @name, @layoutTemplate, @orientation, @boxBorderStyle, @boxBorderWidth,
+       (@id, @name, @layoutId, @orientation, @boxBorderStyle, @boxBorderWidth,
         @boxBorderColor, @boxBackground, @refreshIntervalSeconds)`,
   );
   const insertWidget = sqlite.prepare(
