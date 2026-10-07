@@ -318,6 +318,7 @@ vi.mock('./api', async (importOriginal) => {
     // Dashboards
     createDashboard: (...a: unknown[]) => dashboardCreate(...a),
     getLayoutTemplates: vi.fn(),
+    listLayouts: vi.fn(),
     // Widgets
     updateWidget: (...a: unknown[]) => widgetUpdate(...a),
   };
@@ -336,7 +337,9 @@ import {
   listDashboards,
   resolveImageBaseUrl,
   getLayoutTemplates,
+  listLayouts,
   type SettingsView as SettingsViewData,
+  type Layout,
   type LayoutTemplate,
 } from './api';
 import { useTheme } from './composables/useTheme';
@@ -353,6 +356,7 @@ const getMeMock = vi.mocked(getMe);
 const listDashboardsMock = vi.mocked(listDashboards);
 const resolveImageBaseUrlMock = vi.mocked(resolveImageBaseUrl);
 const getLayoutTemplatesMock = vi.mocked(getLayoutTemplates);
+const listLayoutsMock = vi.mocked(listLayouts);
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -373,6 +377,28 @@ function makeTemplates(): Record<string, LayoutTemplate> {
     single: { label: 'Single', slotCount: 1, columns: 1, rows: 1, slots: [] },
     '2x1': { label: '2 x 1', slotCount: 2, columns: 2, rows: 1, slots: [] },
   };
+}
+
+function makeLayouts(): Layout[] {
+  const dp = { columnSizes: [100], rowSizes: [100] };
+  return [
+    {
+      id: 1,
+      name: 'Single',
+      builtinKey: 'single',
+      readOnly: 1,
+      basePresetKey: 'single',
+      dividerPercentages: dp,
+    },
+    {
+      id: 2,
+      name: '2 Columns',
+      builtinKey: '2x1',
+      readOnly: 1,
+      basePresetKey: '2x1',
+      dividerPercentages: dp,
+    },
+  ];
 }
 
 function get(wrapper: VueWrapper, testId: string) {
@@ -482,10 +508,11 @@ describe('Cross-form control-mapping matrix — migrated forms preserve their su
     resolveImageBaseUrlMock.mockResolvedValue('http://lan.local:8081');
     // Dashboards
     getLayoutTemplatesMock.mockResolvedValue(makeTemplates());
+    listLayoutsMock.mockResolvedValue(makeLayouts());
     dashboardCreate.mockResolvedValue({
       id: 42,
       name: 'New',
-      layoutTemplate: 'single',
+      layoutId: 1,
       resolutionWidth: 800,
       resolutionHeight: 480,
       orientation: 'landscape',

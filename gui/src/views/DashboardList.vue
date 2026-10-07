@@ -1,17 +1,30 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { listDashboards, type Dashboard } from '../api';
+import { listDashboards, listLayouts, type Dashboard, type Layout } from '../api';
 
 const router = useRouter();
 const dashboards = ref<Dashboard[]>([]);
+const layouts = ref<Layout[]>([]);
 const loading = ref(true);
 const error = ref('');
 const previewCacheBust = ref<Record<number, string>>({});
 
+// Map layout id → display name so each card can label its layout (Flexible
+// Layouts replaced the former `layoutTemplate` string with a `layoutId` ref).
+const layoutNames = computed<Record<number, string>>(() =>
+  Object.fromEntries(layouts.value.map((l) => [l.id, l.name])),
+);
+
+function layoutLabel(dashboard: Dashboard): string {
+  return layoutNames.value[dashboard.layoutId] ?? `Layout #${dashboard.layoutId}`;
+}
+
 async function fetchDashboards() {
   try {
-    dashboards.value = await listDashboards();
+    const [dash, allLayouts] = await Promise.all([listDashboards(), listLayouts()]);
+    dashboards.value = dash;
+    layouts.value = allLayouts;
   } catch {
     error.value = 'Failed to load dashboards';
   } finally {
@@ -91,7 +104,7 @@ onMounted(fetchDashboards);
         </div>
 
         <div class="card-meta">
-          <span class="meta-item">{{ dashboard.layoutTemplate }}</span>
+          <span class="meta-item">{{ layoutLabel(dashboard) }}</span>
           <span class="meta-item"
             >{{ dashboard.resolutionWidth }}x{{ dashboard.resolutionHeight }}</span
           >

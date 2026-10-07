@@ -54,6 +54,21 @@ const router = createRouter({
       component: () => import('./views/DashboardList.vue'),
     },
     {
+      path: '/layouts',
+      name: 'layouts',
+      component: () => import('./views/LayoutsView.vue'),
+    },
+    {
+      path: '/layouts/new',
+      name: 'layout-create',
+      component: () => import('./views/LayoutCreate.vue'),
+    },
+    {
+      path: '/layouts/:id/edit',
+      name: 'layout-edit',
+      component: () => import('./views/LayoutEdit.vue'),
+    },
+    {
       path: '/dashboards/new',
       name: 'dashboard-create',
       component: () => import('./views/DashboardCreate.vue'),

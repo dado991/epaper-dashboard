@@ -208,7 +208,7 @@ watch(startTime, (newStart) => {
         <select id="popover-dashboard" v-model="dashboardId">
           <option value="" disabled>Select...</option>
           <option v-for="d in dashboards" :key="d.id" :value="d.id">
-            {{ d.name }} ({{ d.layoutTemplate }})
+            {{ d.name }}
           </option>
         </select>
       </div>
