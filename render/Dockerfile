@@ -11,7 +11,7 @@ RUN npm install --workspace=render --include-workspace-root
 RUN npm run build --workspace=render
 
 # --- Runtime: official Puppeteer image (includes Chrome + all system deps) ---
-FROM ghcr.io/puppeteer/puppeteer:25.12.0 AS runtime
+FROM ghcr.io/puppeteer/puppeteer:25.13.0 AS runtime
 
 # The base image sets USER pptruser and WORKDIR /home/pptruser.
 # We use /home/pptruser/app for our code.
