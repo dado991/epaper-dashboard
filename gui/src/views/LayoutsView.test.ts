@@ -100,8 +100,8 @@ describe('LayoutsView — delete-only-when-unused + ordering (Req 3.6, 8.1, 8.3)
     const rows = wrapper.findAll('tbody tr');
     expect(rows[0]!.attributes('data-testid')).toBe('layout-row-10');
     expect(rows[1]!.attributes('data-testid')).toBe('layout-row-1');
-    // Built-ins expose Duplicate; customs expose Edit + Delete.
-    expect(find(wrapper, 'layout-duplicate-1').exists()).toBe(true);
+    // Built-ins are read-only (no row actions); customs expose Edit + Delete.
+    expect(find(wrapper, 'layout-duplicate-1').exists()).toBe(false);
     expect(find(wrapper, 'layout-edit-10').exists()).toBe(true);
     expect(find(wrapper, 'layout-delete-10').exists()).toBe(true);
     // The "New Layout" action is present at the top of the page.

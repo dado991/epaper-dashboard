@@ -3,8 +3,7 @@
  * Layouts_View (Flexible Layouts) — lists all layouts as a table, built-ins
  * first then customs (Req 3.6 order, straight from the API). A "New Layout"
  * action at the top of the page opens the base-preset chooser (interstitial).
- * Built-in rows expose a "Duplicate" action that opens the create flow
- * pre-filled from the built-in's base preset + percentages. Custom rows expose
+ * Built-in rows are read-only (no row actions). Custom rows expose
  * Edit and Delete; Delete is enabled only for layouts referenced by zero
  * dashboards, and the view surfaces the referencing list when the service
  * rejects a delete with a 409 (Req 8.1, 8.3).
@@ -93,15 +92,6 @@ function canDelete(layout: Layout): boolean {
 
 function newLayout() {
   router.push('/layouts/new');
-}
-
-function duplicate(layout: Layout) {
-  // Open the editor directly, pre-filled from this layout (skips the chooser).
-  router.push({
-    name: 'layout-create',
-    params: { preset: layout.basePresetKey },
-    query: { from: String(layout.id) },
-  });
 }
 
 function edit(layout: Layout) {
@@ -217,20 +207,14 @@ onMounted(load);
             <td class="meta-muted">{{ presetSummary(layout) }}</td>
             <td class="meta-muted">—</td>
             <td class="actions">
-              <button
-                class="btn btn-secondary"
-                :data-testid="`layout-duplicate-${layout.id}`"
-                @click="duplicate(layout)"
-              >
-                Duplicate
-              </button>
+              <span class="meta-muted">—</span>
             </td>
           </tr>
         </tbody>
       </table>
 
       <p v-if="customs.length === 0" class="empty-state" data-testid="custom-empty">
-        No custom layouts yet. Use “New Layout” or duplicate a built-in to create one.
+        No custom layouts yet. Use “New Layout” to create one.
       </p>
     </div>
   </div>
