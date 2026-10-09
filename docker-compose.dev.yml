@@ -22,7 +22,9 @@ services:
       INTERNAL_RENDER_BASE_URL: http://backend:8082
       SCHEDULER_INTERVAL_MS: 60000
       LOG_LEVEL: debug
-      DISABLE_AUTH: "true"
+      # Overridable so the integration suite can run with auth enabled.
+      # Normal dev usage keeps auth disabled (the default).
+      DISABLE_AUTH: "${DISABLE_AUTH:-true}"
       IMAGE_BASE_URL: ""
     ports:
       - "8080:8080"

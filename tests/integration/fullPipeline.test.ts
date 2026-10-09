@@ -53,33 +53,65 @@ function saveCookie(response: Response): void {
   }
 }
 
+/**
+ * Resolve the id of a seeded built-in Layout by its `builtinKey`. Flexible
+ * Layouts replaced the old `layoutTemplate` string with a numeric `layoutId`
+ * FK into the `layouts` table; migrations seed one read-only built-in per base
+ * preset, so this lookup is stable. Requires an authenticated session.
+ */
+async function builtinLayoutId(builtinKey: string): Promise<number> {
+  const res = await adminFetch('GET', '/api/layouts');
+  expect(res.status).toBe(200);
+  const layouts = (await res.json()) as Array<{ id: number; builtinKey: string | null }>;
+  const match = layouts.find((l) => l.builtinKey === builtinKey);
+  expect(match, `seeded built-in layout "${builtinKey}"`).toBeDefined();
+  return match!.id;
+}
+
 describe('full production pipeline', () => {
   let deviceToken: string;
   let deviceId: number;
   let widgetId: number;
   let dashboardId: number;
+  // Whether the shared stack was already set up by another test file before
+  // this one ran (the suite runs files serially in an unspecified order).
+  let alreadyConfigured = false;
 
   // --- 1. Setup wizard ---
-  it('setup wizard: system is not yet configured', async () => {
+  //
+  // The integration suite runs its files serially (fileParallelism: false) but
+  // in an unspecified order, so another file (backupRestore/renderPipeline) may
+  // have already completed first-run setup against the shared stack with the
+  // same credentials. These two tests therefore tolerate both orders: they
+  // assert the wizard contract when THIS file runs first, and the
+  // already-configured path otherwise. The invariants that always hold — a
+  // second setup is rejected 409, and the credentials authenticate — are
+  // covered by the tests immediately below.
+  it('setup wizard: reports setup status', async () => {
     const res = await adminFetch('GET', '/api/setup/status');
     expect(res.status).toBe(200);
-    const data = (await res.json()) as { setupComplete: boolean };
-    // On a fresh stack it should be false (or the endpoint returns configured: false)
-    // Accept either field name since the implementation may vary
-    expect(data.setupComplete === false || (data as { configured?: boolean }).configured === false).toBe(
-      true,
-    );
+    const data = (await res.json()) as { setupComplete?: boolean; configured?: boolean };
+    const configured = data.setupComplete ?? data.configured;
+    // The endpoint returns a boolean either way; record it so the next test can
+    // branch on whether this file is the one performing first-run setup.
+    expect(typeof configured).toBe('boolean');
+    alreadyConfigured = configured === true;
   });
 
-  it('setup wizard: creates admin account', async () => {
+  it('setup wizard: creates the admin account (or it already exists)', async () => {
     const res = await adminFetch('POST', '/api/setup', {
       username: 'admin',
       password: 'IntegrationTest123!',
       timezone: 'Europe/Rome',
       unitSystem: 'metric',
     });
-    expect(res.status).toBe(201);
-    saveCookie(res);
+    if (alreadyConfigured) {
+      // Another file already ran first-run setup with the same credentials.
+      expect(res.status).toBe(409);
+    } else {
+      expect(res.status).toBe(201);
+      saveCookie(res);
+    }
   });
 
   it('setup wizard: rejects second setup attempt with 409', async () => {
@@ -126,7 +158,8 @@ describe('full production pipeline', () => {
       resolutionWidth: 800,
       resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
+      colorModel: '1bit-mono',
+      conversionAlgorithm: 'threshold',
     });
     expect(res.status).toBe(201);
     const data = (await res.json()) as { id: number; deviceToken: string };
@@ -162,13 +195,11 @@ describe('full production pipeline', () => {
 
   // --- 6. Create dashboard and assign widget ---
   it('dashboard: creates a dashboard', async () => {
+    const layoutId = await builtinLayoutId('single');
     const res = await adminFetch('POST', '/api/dashboards', {
       name: 'Pipeline Test Dashboard',
-      layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
+      layoutId,
       orientation: 'landscape',
-      colorMode: 'monochrome',
     });
     expect(res.status).toBe(201);
     const data = (await res.json()) as { id: number };
@@ -183,14 +214,18 @@ describe('full production pipeline', () => {
     expect(res.status).toBe(204);
   });
 
-  // --- 7. Assign dashboard to device ---
-  it('device: assigns dashboard to device', async () => {
-    const res = await adminFetch('POST', `/api/devices/${deviceId}/assign-dashboard`, {
+  // --- 7. Assign dashboard to device (page-0 default) ---
+  it('device: assigns the dashboard as the page-0 default', async () => {
+    // The old per-device assign-dashboard endpoint is gone; devices bind
+    // dashboards through pages. Setting page 0's default materializes page 0
+    // if needed and returns the page (200).
+    const res = await adminFetch('PUT', `/api/devices/${deviceId}/pages/0/default`, {
       dashboardId,
     });
     expect(res.status).toBe(200);
-    const data = (await res.json()) as { success: boolean };
-    expect(data.success).toBe(true);
+    const page = (await res.json()) as { pageOrder: number; defaultDashboardId: number };
+    expect(page.pageOrder).toBe(0);
+    expect(page.defaultDashboardId).toBe(dashboardId);
   });
 
   // --- 8. Fetch image (full render pipeline) ---
