@@ -202,7 +202,7 @@ describe('Feature: widget-dashboard-localization, Property 12: OpenWeatherMap re
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           });
-        }) as any;
+        }) as typeof globalThis.fetch;
 
         const config: WeatherConfig = {
           provider: 'openweathermap',

@@ -25,7 +25,7 @@ const itCtx: ProviderContext = { timezone: 'Europe/Rome', unitSystem: 'metric', 
  * and /forecast (and never /air_pollution) therefore simulates an air-pollution
  * failure while leaving core weather intact.
  */
-function mockFetchResponses(responses: Map<string, any>) {
+function mockFetchResponses(responses: Map<string, unknown>) {
   return vi.fn(async (url: string | URL | Request) => {
     const urlStr = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
     for (const [pattern, body] of responses) {
@@ -63,11 +63,11 @@ describe('openWeatherMapSubProvider air quality', () => {
   });
 
   it('does not populate airQuality and makes no air-pollution request when showAirQuality is off', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('/weather?', owmCurrentFixture);
     responses.set('/forecast?', owmForecastFixture);
     const mockFn = mockFetchResponses(responses);
-    globalThis.fetch = mockFn as any;
+    globalThis.fetch = mockFn as unknown as typeof globalThis.fetch;
 
     const result = await openWeatherMapSubProvider.fetch(owmConfig(), enCtx);
 
@@ -80,11 +80,11 @@ describe('openWeatherMapSubProvider air quality', () => {
   });
 
   it('populates airQuality with the localized "Fair" category (en) when enabled', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('/weather?', owmCurrentFixture);
     responses.set('/forecast?', owmForecastFixture);
     responses.set('/air_pollution?', { list: [{ main: { aqi: 2 } }] });
-    globalThis.fetch = mockFetchResponses(responses) as any;
+    globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
     const result = await openWeatherMapSubProvider.fetch(owmConfig({ showAirQuality: true }), enCtx);
 
@@ -93,11 +93,11 @@ describe('openWeatherMapSubProvider air quality', () => {
   });
 
   it('populates airQuality with the localized "Discreta" category (it) when enabled', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('/weather?', owmCurrentFixture);
     responses.set('/forecast?', owmForecastFixture);
     responses.set('/air_pollution?', { list: [{ main: { aqi: 2 } }] });
-    globalThis.fetch = mockFetchResponses(responses) as any;
+    globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
     const result = await openWeatherMapSubProvider.fetch(owmConfig({ showAirQuality: true }), itCtx);
 
@@ -108,10 +108,10 @@ describe('openWeatherMapSubProvider air quality', () => {
   it('leaves core weather intact and airQuality undefined when the air-pollution request fails (Req 6.5)', async () => {
     // Only /weather and /forecast are registered; /air_pollution? falls through
     // to the helper's 404, simulating an air-pollution failure.
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('/weather?', owmCurrentFixture);
     responses.set('/forecast?', owmForecastFixture);
-    globalThis.fetch = mockFetchResponses(responses) as any;
+    globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
     const result = await openWeatherMapSubProvider.fetch(owmConfig({ showAirQuality: true }), enCtx);
 
@@ -139,10 +139,10 @@ describe('metNoSubProvider air quality', () => {
   });
 
   it('never populates airQuality even when showAirQuality is true', async () => {
-    const responses = new Map<string, any>();
+    const responses = new Map<string, unknown>();
     responses.set('api.met.no', metnoForecastFixture);
     const mockFn = mockFetchResponses(responses);
-    globalThis.fetch = mockFn as any;
+    globalThis.fetch = mockFn as unknown as typeof globalThis.fetch;
 
     const config: WeatherConfig = {
       provider: 'metno',
@@ -248,11 +248,11 @@ describe('Feature: new-widgets, Property 6: Air-quality confinement and resilien
     // **Validates: Requirements 6.2, 6.6**
     return fc.assert(
       fc.asyncProperty(fc.integer({ min: 1, max: 5 }), languageArb, async (aqi, language) => {
-        const responses = new Map<string, any>();
+        const responses = new Map<string, unknown>();
         responses.set('/weather?', owmCurrentFixture);
         responses.set('/forecast?', owmForecastFixture);
         responses.set('/air_pollution?', { list: [{ main: { aqi } }] });
-        globalThis.fetch = mockFetchResponses(responses) as any;
+        globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
         const ctx: ProviderContext = { timezone: 'Europe/Rome', unitSystem: 'metric', language, locale: language };
         const result = await openWeatherMapSubProvider.fetch(owmConfig({ showAirQuality: true }), ctx);
@@ -321,7 +321,7 @@ describe('Feature: new-widgets, Property 6: Air-quality confinement and resilien
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           });
-        }) as any;
+        }) as typeof globalThis.fetch;
 
         const ctx: ProviderContext = { timezone: 'Europe/Rome', unitSystem: 'metric', language, locale: language };
         // Must not throw.

@@ -7,7 +7,11 @@ const exec = promisify(execCallback);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
-const composeFile = path.join(repoRoot, 'docker-compose.yml');
+// Use the dev compose: it builds both services from local source, so the
+// integration suite runs on any host without pulling (private) GHCR images.
+// We override DISABLE_AUTH=false below so production-equivalent session auth
+// is exercised (the dev compose otherwise defaults DISABLE_AUTH to true).
+const composeFile = path.join(repoRoot, 'docker-compose.dev.yml');
 
 /** Distinct project name so these tests never collide with a dev `docker compose up`. */
 export const PROJECT_NAME = 'epaper-dashboard-it';
@@ -23,7 +27,12 @@ async function run(command: string, timeoutMs = 180_000): Promise<ExecResult> {
 
 /** Builds and starts the full compose stack, detached. */
 export async function composeUp(): Promise<void> {
-  await run(`docker compose -f "${composeFile}" -p ${PROJECT_NAME} up -d --build`, 300_000);
+  // Force production-equivalent auth for the suite; the dev compose reads
+  // DISABLE_AUTH from the environment (defaulting to true for normal dev use).
+  await run(
+    `DISABLE_AUTH=false docker compose -f "${composeFile}" -p ${PROJECT_NAME} up -d --build`,
+    300_000,
+  );
 }
 
 /** Tears down the compose stack and removes its volumes/orphans. */

@@ -456,7 +456,6 @@ describe('Feature: widget-dashboard-localization, Property 3: Invalid language o
 describe('settings routes: GET/PATCH /api/settings happy paths and edge cases', () => {
   // Requirements 3.1, 3.4, 3.5
   let app: FastifyInstance | undefined;
-  let db: DbClient | undefined;
   let localCleanup: (() => void) | undefined;
 
   afterEach(async () => {
@@ -466,10 +465,9 @@ describe('settings routes: GET/PATCH /api/settings happy paths and edge cases', 
     }
     localCleanup?.();
     localCleanup = undefined;
-    db = undefined;
   });
 
-  function setup(seed: {
+  function setup(_seed: {
     timezone: string;
     unitSystem: UnitSystem;
     language: Language;
@@ -477,7 +475,6 @@ describe('settings routes: GET/PATCH /api/settings happy paths and edge cases', 
   }): { app: FastifyInstance; db: DbClient } {
     const created = setupSettingsApp();
     app = created.app;
-    db = created.db;
     localCleanup = created.cleanup;
     return { app: created.app, db: created.db };
   }

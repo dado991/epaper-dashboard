@@ -3,7 +3,6 @@ import { strFromU8, unzipSync } from 'fflate';
 import {
   CURRENT_BACKUP_FORMAT_VERSION,
   DATA_FILE_PATHS,
-  ENTITY_INSERT_ORDER,
   MANIFEST_PATH,
   entityKindsForVersion,
   type BackupManifest,

@@ -73,6 +73,21 @@ async function login(): Promise<void> {
 }
 
 /**
+ * Resolve the id of a seeded built-in Layout by its `builtinKey`. Flexible
+ * Layouts replaced the old `layoutTemplate` string with a numeric `layoutId`
+ * FK into the `layouts` table; migrations seed one read-only built-in per base
+ * preset. Requires an authenticated session.
+ */
+async function builtinLayoutId(builtinKey: string): Promise<number> {
+  const res = await adminFetch('GET', '/api/layouts');
+  expect(res.status).toBe(200);
+  const layouts = (await res.json()) as Array<{ id: number; builtinKey: string | null }>;
+  const match = layouts.find((l) => l.builtinKey === builtinKey);
+  expect(match, `seeded built-in layout "${builtinKey}"`).toBeDefined();
+  return match!.id;
+}
+
+/**
  * Ensure the shared stack is set up and this suite holds an authenticated
  * session. The integration suite runs files serially (fileParallelism: false)
  * but in an unspecified order, so another file may already have completed
@@ -154,8 +169,21 @@ async function pollRestoreUntilTerminal(
   timeoutMs = 90_000,
 ): Promise<RestoreJobRecord> {
   const start = Date.now();
+  // A successful restore invalidates the admin session as it commits the apply
+  // transaction (Req 11.1), so a poll that straddles that moment can come back
+  // 401. The status endpoint is deliberately not gated on the restore gate, so
+  // once we re-authenticate with the restored (pre-mutation) credentials the
+  // poll resumes and observes the terminal state. Treat a mid-poll 401 as
+  // "the session was invalidated" and re-login rather than a hard failure.
+  let reloggedIn = false;
   for (;;) {
     const res = await adminFetch('GET', `/api/restore/${jobId}`);
+    if (res.status === 401 && !reloggedIn) {
+      reloggedIn = true;
+      sessionCookie = '';
+      await login();
+      continue;
+    }
     expect(res.status).toBe(200);
     const job = (await res.json()) as RestoreJobRecord;
     if (job.status === 'completed' || job.status === 'failed') {
@@ -191,7 +219,7 @@ describe('backup & restore round-trip', () => {
     // Dashboard first so the device can reference it as its page-0 default.
     const dashRes = await adminFetch('POST', '/api/dashboards', {
       name: 'Backup Baseline Dashboard',
-      layoutTemplate: 'single',
+      layoutId: await builtinLayoutId('single'),
       orientation: 'landscape',
     });
     expect(dashRes.status).toBe(201);
@@ -256,7 +284,7 @@ describe('backup & restore round-trip', () => {
   it('mutates state after the backup (an extra dashboard)', async () => {
     const res = await adminFetch('POST', '/api/dashboards', {
       name: 'Post-Backup Mutation Dashboard',
-      layoutTemplate: 'single',
+      layoutId: await builtinLayoutId('single'),
       orientation: 'landscape',
     });
     expect(res.status).toBe(201);

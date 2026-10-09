@@ -137,7 +137,7 @@ describe('GET /internal/widget-preview/:id — config override', () => {
         return `<div>${text}</div>`;
       }),
     };
-    mockedGetProvider.mockReturnValue(failingProvider as any);
+    mockedGetProvider.mockReturnValue(failingProvider as unknown as ReturnType<typeof getProvider>);
 
     const overrideConfig = { text: 'override-text', fontSize: 24 };
 
@@ -185,7 +185,7 @@ describe('GET /internal/widget-preview/:id — config override', () => {
         return `<div>${text}</div>`;
       }),
     };
-    mockedGetProvider.mockReturnValue(failingProvider as any);
+    mockedGetProvider.mockReturnValue(failingProvider as unknown as ReturnType<typeof getProvider>);
 
     const response = await app.inject({
       method: 'GET',

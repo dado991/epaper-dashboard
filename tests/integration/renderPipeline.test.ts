@@ -58,6 +58,21 @@ function saveCookie(response: Response): void {
   }
 }
 
+/**
+ * Resolve the id of a seeded built-in Layout by its `builtinKey`. Flexible
+ * Layouts replaced the old `layoutTemplate` string with a numeric `layoutId`
+ * FK into the `layouts` table; migrations seed one read-only built-in per base
+ * preset. Requires an authenticated session (or DISABLE_AUTH).
+ */
+async function builtinLayoutId(builtinKey: string): Promise<number> {
+  const res = await adminFetch('GET', '/api/layouts');
+  expect(res.status).toBe(200);
+  const layouts = (await res.json()) as Array<{ id: number; builtinKey: string | null }>;
+  const match = layouts.find((l) => l.builtinKey === builtinKey);
+  expect(match, `seeded built-in layout "${builtinKey}"`).toBeDefined();
+  return match!.id;
+}
+
 /** Verify that a Buffer starts with PNG magic bytes. */
 function assertPngMagicBytes(buf: Buffer): void {
   expect(buf[0]).toBe(0x89);
@@ -84,7 +99,6 @@ async function waitFor(
 
 describe('render pipeline', () => {
   let deviceToken: string;
-  let deviceId: number;
   let widgetId: number;
   let dashboardId: number;
 
@@ -104,7 +118,7 @@ describe('render pipeline', () => {
     // Auth is required — ensure the admin account exists
     const setupStatus = await adminFetch('GET', '/api/setup/status');
     const setupData = (await setupStatus.json()) as { setupComplete?: boolean; configured?: boolean };
-    const isSetUp = setupData.setupComplete === true || (setupData as any).configured === true;
+    const isSetUp = setupData.setupComplete === true || setupData.configured === true;
 
     if (!isSetUp) {
       const setupRes = await adminFetch('POST', '/api/setup', {
@@ -184,13 +198,11 @@ describe('render pipeline', () => {
   // ─── 4. Create dashboard with refreshIntervalMinutes, assign widget ──────
 
   it('creates a dashboard with a custom refresh interval', async () => {
+    const layoutId = await builtinLayoutId('single');
     const createRes = await adminFetch('POST', '/api/dashboards', {
       name: 'Render Pipeline Dashboard',
-      layoutTemplate: 'single',
-      resolutionWidth: 800,
-      resolutionHeight: 480,
+      layoutId,
       orientation: 'landscape',
-      colorMode: 'monochrome',
       refreshIntervalMinutes: 15, // minimum allowed
     });
     expect(createRes.status).toBe(201);
@@ -212,25 +224,25 @@ describe('render pipeline', () => {
     expect(res.status).toBe(204);
   });
 
-  // ─── 5. Create device + assign dashboard (needed for GET /image) ─────────
+  // ─── 5. Create device with the dashboard as its page-0 default ───────────
 
-  it('creates a device and assigns the dashboard', async () => {
+  it('creates a device bound to the dashboard via its page-0 default', async () => {
+    // Devices bind dashboards through pages now; passing defaultDashboardId on
+    // create materializes page 0 pointing at the dashboard in one transaction
+    // (the old assign-dashboard endpoint is gone).
     const devRes = await adminFetch('POST', '/api/devices', {
       name: 'Render Pipeline Device',
       resolutionWidth: 800,
       resolutionHeight: 480,
       orientation: 'landscape',
-      colorMode: 'monochrome',
+      colorModel: '1bit-mono',
+      conversionAlgorithm: 'threshold',
+      defaultDashboardId: dashboardId,
     });
     expect(devRes.status).toBe(201);
     const devData = (await devRes.json()) as { id: number; deviceToken: string };
+    expect(devData.id).toBeGreaterThan(0);
     deviceToken = devData.deviceToken;
-    deviceId = devData.id;
-
-    const assignRes = await adminFetch('POST', `/api/devices/${deviceId}/assign-dashboard`, {
-      dashboardId,
-    });
-    expect(assignRes.status).toBe(200);
   });
 
   // ─── 6. Manual dashboard refresh ────────────────────────────────────────
