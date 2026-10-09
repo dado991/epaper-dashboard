@@ -182,6 +182,7 @@ describe('startRestore / getRestoreJob orchestrator', () => {
   let restoreGate: RestoreGate;
   let invalidateCalls: number;
   let resumeCalls: number;
+  let regenerateSecretCalls: number;
 
   beforeEach(() => {
     const t = createTestDb();
@@ -193,6 +194,7 @@ describe('startRestore / getRestoreJob orchestrator', () => {
     restoreGate = new RestoreGate();
     invalidateCalls = 0;
     resumeCalls = 0;
+    regenerateSecretCalls = 0;
   });
 
   afterEach(() => {
@@ -215,6 +217,9 @@ describe('startRestore / getRestoreJob orchestrator', () => {
       },
       resumeScheduler: () => {
         resumeCalls += 1;
+      },
+      regenerateSessionSecret: () => {
+        regenerateSecretCalls += 1;
       },
       ...overrides,
     };
@@ -244,7 +249,9 @@ describe('startRestore / getRestoreJob orchestrator', () => {
     expect(existsSync(job.safetySnapshotPath!)).toBe(true);
     expect(path.dirname(job.safetySnapshotPath!)).toBe(path.resolve(backupsDir));
 
-    // Finalize invalidated admin sessions (Req 11.1).
+    // Finalize regenerated the session secret and invalidated admin sessions
+    // (Req 11.1).
+    expect(regenerateSecretCalls).toBe(1);
     expect(invalidateCalls).toBe(1);
 
     // Gate lifted + scheduler resumed in the finally (Req 12.1).
@@ -426,6 +433,7 @@ describe('startRestore — property: terminal invariants hold for any input', ()
           resumeScheduler: () => {
             resumed += 1;
           },
+          regenerateSessionSecret: () => {},
         };
 
         const jobId = startRestore(deps, { zip, lenientAssets: false });

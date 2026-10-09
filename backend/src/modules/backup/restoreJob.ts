@@ -32,14 +32,22 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
-import { unzipSync } from 'fflate';
+import { strFromU8, unzipSync } from 'fflate';
 
 import type { DbClient } from '../../db/client.js';
 import { recordEvent } from '../events/recorder.js';
+import { DecryptionError, decryptPayload, isEncryptionParams } from './crypto.js';
 import { exportBackup } from './exportService.js';
-import { WIDGET_IMAGES_ASSET_DIR, type LogicalData } from './format.js';
+import {
+  MANIFEST_PATH,
+  PAYLOAD_PATH,
+  WIDGET_IMAGES_ASSET_DIR,
+  type BackupManifest,
+  type LogicalData,
+} from './format.js';
 import { applyRestore } from './importService.js';
 import type { RestoreGate } from './restoreGate.js';
+import type { StrippedSecretField } from './secrets.js';
 import { transformToCurrent, type SkippedItem } from './transform.js';
 import { validateArchive } from './validate.js';
 
@@ -81,6 +89,12 @@ export interface RestoreJobRecord {
    * clean upgrade or a current-version backup.
    */
   skipped?: SkippedItem[];
+  /**
+   * Widget/field credential pairs the backup had blanked (it was created with
+   * `secretMode: 'strip'`). Non-empty => the operator must re-enter those
+   * credentials after the restore; the GUI surfaces this on completion.
+   */
+  strippedSecretFields?: StrippedSecretField[];
 }
 
 /**
@@ -117,7 +131,21 @@ export interface RestoreDeps {
   invalidateSessions: SessionInvalidator;
   /** Resumes the scheduler in the `finally` alongside `gate.end()` (Req 12.1). */
   resumeScheduler: SchedulerResume;
+  /**
+   * Regenerates the session-signing secret after a restore. A backup never
+   * contains the session secret and the apply wipes `app_config`, so the table
+   * is left without one; this re-seeds a fresh random secret so admin sessions
+   * are signed with a key that never travelled in any backup. May be async.
+   */
+  regenerateSessionSecret: SessionSecretRegenerator;
 }
+
+/**
+ * A hook that re-seeds the session-signing secret into the (now-empty)
+ * `app_config` table after a restore. Invoked in the finalize phase, after the
+ * apply transaction commits. A failure fails finalize like any other.
+ */
+export type SessionSecretRegenerator = () => void | Promise<void>;
 
 /** The caller-supplied inputs for a restore. */
 export interface RestoreInput {
@@ -125,6 +153,11 @@ export interface RestoreInput {
   zip: Buffer;
   /** When true, a missing referenced asset is a warning rather than an error. */
   lenientAssets: boolean;
+  /**
+   * Passphrase for an `encrypt`-mode backup. Required to decrypt such an
+   * archive; ignored for strip/include backups. Never recorded or logged.
+   */
+  passphrase?: string;
   /**
    * When true, the operator has reviewed the skipped-rows report from an
    * older-format backup and chosen to proceed with a PARTIAL restore (migrate
@@ -199,10 +232,38 @@ function snapshotFileName(now: Date): string {
  * widget-images asset directory are included; the manifest/data JSON files are
  * not assets. A missing/undecodable zip here would already have failed
  * validation, so this re-unzip is expected to succeed.
+ *
+ * For an `encrypt`-mode backup the assets live inside the encrypted payload, so
+ * we decrypt the inner ZIP first (validation already proved the passphrase is
+ * correct, so this cannot fail in practice; a defensive throw guards against a
+ * logic error rather than operator input).
  */
-function extractAssets(zip: Buffer): Map<string, Uint8Array> {
+function extractAssets(zip: Buffer, passphrase: string | undefined): Map<string, Uint8Array> {
   const assets = new Map<string, Uint8Array>();
-  const entries = unzipSync(new Uint8Array(zip));
+  let entries = unzipSync(new Uint8Array(zip));
+
+  // Decrypt into the inner payload entries when the archive is encrypted.
+  const manifestBytes = entries[MANIFEST_PATH];
+  if (manifestBytes) {
+    let manifest: BackupManifest | undefined;
+    try {
+      manifest = JSON.parse(strFromU8(manifestBytes)) as BackupManifest;
+    } catch {
+      manifest = undefined;
+    }
+    if (manifest && (manifest.secretMode === 'encrypt' || manifest.encryption)) {
+      if (!isEncryptionParams(manifest.encryption)) {
+        throw new DecryptionError('Encrypted backup has malformed encryption parameters.');
+      }
+      const blob = entries[PAYLOAD_PATH];
+      if (!blob) {
+        throw new DecryptionError(`Encrypted backup is missing its payload (${PAYLOAD_PATH}).`);
+      }
+      const innerZip = decryptPayload(blob, manifest.encryption, passphrase ?? '');
+      entries = unzipSync(innerZip);
+    }
+  }
+
   const prefix = `${WIDGET_IMAGES_ASSET_DIR}/`;
   for (const [archivePath, bytes] of Object.entries(entries)) {
     if (archivePath.startsWith(prefix)) {
@@ -233,6 +294,7 @@ async function runRestore(
     schemaMarker,
     invalidateSessions,
     resumeScheduler,
+    regenerateSessionSecret,
   } = deps;
 
   // Record the start of the restore (Req 13.1). Fire-and-forget, no secrets.
@@ -241,12 +303,28 @@ async function runRestore(
   try {
     // ── Phase 1: validate (pure; no live-data access) ──────────────────────
     step(job, 'validate', 'Validating backup archive');
-    const result = validateArchive(input.zip, { lenientAssets: input.lenientAssets });
+    const result = validateArchive(input.zip, {
+      lenientAssets: input.lenientAssets,
+      passphrase: input.passphrase,
+    });
     if (!result.ok || !result.manifest || !result.data) {
       throw new ValidationError(result.errors.length > 0 ? result.errors : ['archive invalid']);
     }
     for (const warning of result.warnings) {
       step(job, 'validate', `Warning: ${warning}`);
+    }
+    // Surface stripped credentials up front: a `strip`-mode backup carries no
+    // provider secrets, so the operator must re-enter them after restore. We
+    // record the list on the job (for the GUI) and log a secret-free summary.
+    const stripped = result.manifest.strippedSecretFields ?? [];
+    if (stripped.length > 0) {
+      job.strippedSecretFields = stripped;
+      step(
+        job,
+        'validate',
+        `This backup was created with credentials stripped; ${stripped.length} ` +
+          `widget credential(s) must be re-entered after the restore.`,
+      );
     }
     step(job, 'validate', 'Backup archive is valid');
 
@@ -302,13 +380,18 @@ async function runRestore(
 
     // ── Phase 5: apply the restore transactionally ──────────────────────────
     step(job, 'apply', 'Applying backup to the live installation');
-    const assets = extractAssets(input.zip);
+    const assets = extractAssets(input.zip, input.passphrase);
     await applyRestore(sqlite, db, data, assets, { widgetImageDir });
     // Only now has the apply transaction committed — reflect that truthfully.
     job.liveDataChanged = true;
     step(job, 'apply', 'Backup applied; live data replaced');
 
-    // ── Phase 6: finalize — invalidate sessions + record completion ─────────
+    // ── Phase 6: finalize — regenerate secret, invalidate sessions, record ──
+    // Re-seed the session-signing secret first: the backup carried none and the
+    // apply wiped `app_config`, so without this the table has no secret. Then
+    // invalidate existing sessions so pre-restore cookies no longer authenticate.
+    step(job, 'finalize', 'Regenerating the session-signing secret');
+    await regenerateSessionSecret();
     step(job, 'finalize', 'Invalidating existing administrator sessions');
     await invalidateSessions();
     recordEvent(db, { type: 'restore-completed', description: 'Restore completed' });

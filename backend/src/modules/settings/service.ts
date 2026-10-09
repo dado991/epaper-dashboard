@@ -78,29 +78,59 @@ export class SettingsNotInitializedError extends Error {
 }
 
 /**
- * Returns whether the single `settings` row already exists, i.e. whether the
- * first-run setup wizard has already been completed (Requirement 9.1, 9.2).
+ * Returns whether first-run setup has been completed, i.e. the single
+ * `settings` row exists AND carries admin credentials (Requirement 9.1, 9.2).
+ *
+ * The credential check (non-empty `adminPasswordHash`) matters after a RESTORE:
+ * a backup never carries the admin password hash (it is cleared on export), so
+ * the restored row exists but has an empty hash. Treating that as
+ * "setup incomplete" lets the first-run wizard run again to recreate admin
+ * credentials — exactly the intended restore behavior — while the restored
+ * timezone / units / language / theme are preserved on the row.
  */
 export async function isSetupComplete(db: DbClient): Promise<boolean> {
   const existing = await db.query.settings.findFirst();
-  return existing !== undefined;
+  return existing !== undefined && existing.adminPasswordHash.length > 0;
 }
 
 /**
- * Runs the first-run setup: hashes the password and inserts the single
- * `settings` row. Throws `SetupAlreadyCompleteError` (mapped to HTTP 409 by
- * the route handler) if a `settings` row already exists, without mutating
+ * Runs first-run setup: hashes the password and persists the admin credentials
+ * on the single `settings` row. Two cases:
+ *
+ *   - **Fresh install** (no row) → INSERT the full row with the supplied
+ *     timezone / units / language / locale.
+ *   - **Post-restore** (row exists but has no admin credentials) → UPDATE just
+ *     the credential fields, preserving the restored settings. The restore
+ *     deliberately leaves the row credential-less so setup can recreate them.
+ *
+ * Throws `SetupAlreadyCompleteError` (HTTP 409) only when the row already has
+ * admin credentials — a genuine "already set up" state — without mutating
  * anything (Requirement 9.2, correctness property 4).
  */
 export async function completeSetup(
   db: DbClient,
   input: SetupInput,
 ): Promise<{ id: number; username: string }> {
-  if (await isSetupComplete(db)) {
+  const existing = await db.query.settings.findFirst();
+  if (existing !== undefined && existing.adminPasswordHash.length > 0) {
     throw new SetupAlreadyCompleteError();
   }
 
   const passwordHash = await hashPassword(input.password);
+
+  // Post-restore: a credential-less row exists — set credentials in place,
+  // keeping the restored settings fields.
+  if (existing !== undefined) {
+    const [updated] = await db
+      .update(schema.settings)
+      .set({ adminUsername: input.username, adminPasswordHash: passwordHash })
+      .where(eq(schema.settings.id, existing.id))
+      .returning();
+    if (!updated) {
+      throw new SetupAlreadyCompleteError();
+    }
+    return { id: updated.id, username: updated.adminUsername };
+  }
 
   try {
     const [inserted] = await db
@@ -120,10 +150,10 @@ export async function completeSetup(
     }
     return { id: inserted.id, username: inserted.adminUsername };
   } catch (error) {
-    // A concurrent request may have inserted the row between the
-    // `isSetupComplete` check and this insert; the DB's primary key / CHECK
-    // constraint (settings.id = 1) rejects the second insert. Surface that
-    // as the same 409 condition rather than a generic 500.
+    // A concurrent request may have inserted the row between the check above
+    // and this insert; the DB's primary key / CHECK constraint
+    // (settings.id = 1) rejects the second insert. Surface that as the same
+    // 409 condition rather than a generic 500.
     if (await isSetupComplete(db)) {
       throw new SetupAlreadyCompleteError();
     }

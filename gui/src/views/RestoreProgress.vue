@@ -133,11 +133,20 @@ onUnmounted(() => {
         >
           <p class="outcome-title">Restore completed.</p>
           <p class="outcome-text">
-            Your administrator credentials now come from the restored backup. Sign in with the
-            username and password from that backup.
+            For security, administrator credentials are never stored in a backup. Set up a new
+            administrator account to sign back in.
+          </p>
+          <p
+            v-if="job.strippedSecretFields && job.strippedSecretFields.length > 0"
+            class="outcome-text outcome-warn"
+            data-testid="restore-stripped-secrets"
+          >
+            This backup was created with widget credentials removed. Re-enter the API keys, tokens,
+            or private calendar URLs for {{ job.strippedSecretFields.length }} widget(s) from the
+            widgets page.
           </p>
           <button type="button" class="btn" data-testid="restore-login" @click="goToLogin">
-            Go to login
+            Continue
           </button>
         </div>
 
@@ -310,6 +319,10 @@ onUnmounted(() => {
 
 .outcome-error {
   color: var(--color-danger);
+}
+
+.outcome-warn {
+  color: var(--color-warning);
 }
 
 .skip-list {

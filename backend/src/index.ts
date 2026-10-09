@@ -154,6 +154,13 @@ async function main(): Promise<void> {
     resumeScheduler: () => {
       void scheduler.tick();
     },
+    // After the apply wipes `app_config`, re-seed a fresh session-signing
+    // secret so the table is immediately consistent and the key never came from
+    // a backup. The running process keeps using its in-memory secret (sessions
+    // were just invalidated); the DB value takes effect on the next startup.
+    regenerateSessionSecret: () => {
+      getOrCreateSessionSecret(db);
+    },
   });
 
   const adminApp = buildApp({

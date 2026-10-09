@@ -736,6 +736,12 @@ export interface RestoreJobRecord {
    * decision).
    */
   skipped?: RestoreSkippedItem[];
+  /**
+   * Widget credentials the backup had blanked (created with `secretMode:
+   * 'strip'`). Non-empty => these must be re-entered after the restore. Shown
+   * to the operator on completion.
+   */
+  strippedSecretFields?: Array<{ widgetId: number; widgetType: string; field: string }>;
 }
 
 /** A downloaded backup: the archive bytes plus the server-suggested filename. */
@@ -782,8 +788,28 @@ function fallbackBackupFilename(now: Date = new Date()): string {
  * fetch + ApiError pattern used by `generateWidgetPreview` since the response is
  * binary rather than JSON.
  */
-export async function downloadBackup(): Promise<BackupDownload> {
-  const res = await fetch('/api/backup', {
+/**
+ * How a backup treats secret `widgets.config` fields (mirrors the backend
+ * `SecretMode`). `strip` is the safe default; `encrypt` requires a passphrase;
+ * `include` keeps credentials in clear text (the GUI warns on this choice).
+ */
+export type SecretMode = 'strip' | 'encrypt' | 'include';
+
+/** Options for {@link downloadBackup}. */
+export interface DownloadBackupOptions {
+  /** Secret-handling mode; defaults to `strip`. */
+  secretMode?: SecretMode;
+  /** Passphrase, required when `secretMode === 'encrypt'`. */
+  passphrase?: string;
+}
+
+export async function downloadBackup(options: DownloadBackupOptions = {}): Promise<BackupDownload> {
+  const { secretMode = 'strip', passphrase } = options;
+  const params = new URLSearchParams({ secretMode });
+  if (secretMode === 'encrypt' && passphrase) {
+    params.set('passphrase', passphrase);
+  }
+  const res = await fetch(`/api/backup?${params.toString()}`, {
     method: 'GET',
     credentials: 'include',
   });
@@ -812,11 +838,15 @@ export async function startRestore(
   file: File,
   lenientAssets: boolean,
   confirmPartial = false,
+  passphrase?: string,
 ): Promise<{ jobId: string }> {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('lenientAssets', lenientAssets ? 'true' : 'false');
   formData.append('confirmPartial', confirmPartial ? 'true' : 'false');
+  if (passphrase) {
+    formData.append('passphrase', passphrase);
+  }
   const res = await fetch('/api/restore', {
     method: 'POST',
     credentials: 'include',

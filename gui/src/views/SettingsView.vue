@@ -12,6 +12,7 @@ import {
   ApiError,
   type RestoreJobRecord,
   type SettingsView,
+  type SecretMode,
 } from '../api';
 import { AppSegmented, AppCombobox } from '../components/controls';
 import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
@@ -305,13 +306,28 @@ async function handleSaveCredentials() {
 // Download backup (Req 14.3, 14.4).
 const downloading = ref(false);
 const backupError = ref('');
+// Secret-handling mode for the download. 'strip' (default) removes provider
+// credentials; 'encrypt' protects them behind a passphrase; 'include' keeps
+// them in clear text (warned about in the UI).
+const backupSecretMode = ref<SecretMode>('strip');
+const backupPassphrase = ref('');
 
 async function handleDownloadBackup() {
   if (downloading.value) return;
   backupError.value = '';
+
+  // An encrypted backup needs a passphrase before we hit the network.
+  if (backupSecretMode.value === 'encrypt' && backupPassphrase.value.length === 0) {
+    backupError.value = 'Enter a passphrase to encrypt the backup';
+    return;
+  }
+
   downloading.value = true;
   try {
-    const { blob, filename } = await downloadBackup();
+    const { blob, filename } = await downloadBackup({
+      secretMode: backupSecretMode.value,
+      passphrase: backupSecretMode.value === 'encrypt' ? backupPassphrase.value : undefined,
+    });
     // Trigger a browser download of the returned archive via a temporary
     // object URL + anchor, then revoke the URL to release the blob. The
     // filename is the server's timestamped name so backups are distinguishable.
@@ -345,6 +361,9 @@ const restoreFile = ref<File | null>(null);
 const requireAllAssets = ref(true);
 const restoreError = ref('');
 const restoreSubmitting = ref(false);
+// Passphrase for restoring an encrypted backup. Left blank for strip/include
+// archives; the backend reports a decryption error if it's wrong/missing.
+const restorePassphrase = ref('');
 
 function onRestoreFileChange(event: Event) {
   const input = event.target as HTMLInputElement;
@@ -380,7 +399,8 @@ async function handleRestore() {
     // migrated, the job pauses at `needs-confirmation` without mutating any
     // live data — we surface what would be dropped and let the operator choose
     // a partial restore or abort (re-starting with confirmPartial on proceed).
-    const { jobId } = await startRestore(file, !requireAllAssets.value);
+    const passphrase = restorePassphrase.value.length > 0 ? restorePassphrase.value : undefined;
+    const { jobId } = await startRestore(file, !requireAllAssets.value, false, passphrase);
     const settled = await waitForDecisionPoint(jobId);
 
     if (settled?.status === 'needs-confirmation') {
@@ -393,7 +413,7 @@ async function handleRestore() {
         return;
       }
       // Operator accepted a partial restore — re-run with confirmPartial set.
-      const confirmedRun = await startRestore(file, !requireAllAssets.value, true);
+      const confirmedRun = await startRestore(file, !requireAllAssets.value, true, passphrase);
       await router.push('/restore/' + confirmedRun.jobId);
       return;
     }
@@ -656,7 +676,7 @@ function confirmPartialRestore(job: RestoreJobRecord): Promise<boolean> {
             <h3 class="subsection-title">Download backup</h3>
             <p class="section-help backup-row__help">
               Exports all devices, dashboards, widgets, settings, and widget images as a single
-              archive.
+              archive. The admin password and session secret are never included.
             </p>
           </div>
           <button
@@ -668,6 +688,51 @@ function confirmPartialRestore(job: RestoreJobRecord): Promise<boolean> {
           >
             {{ downloading ? 'Preparing...' : 'Download backup' }}
           </button>
+        </div>
+
+        <!-- Secret-handling mode for the backup. -->
+        <div class="form-group">
+          <label for="settings-backup-secret-mode">Widget credentials</label>
+          <select
+            id="settings-backup-secret-mode"
+            v-model="backupSecretMode"
+            data-testid="settings-backup-secret-mode"
+          >
+            <option value="strip">Remove credentials (recommended)</option>
+            <option value="encrypt">Encrypt with a passphrase</option>
+            <option value="include">Include in clear text</option>
+          </select>
+          <p class="section-help">
+            Widgets store API keys, tokens, and private calendar URLs. Choose how the backup handles
+            them.
+          </p>
+        </div>
+
+        <!-- Passphrase, only for the encrypt mode. -->
+        <div v-if="backupSecretMode === 'encrypt'" class="form-group">
+          <label for="settings-backup-passphrase">Encryption passphrase</label>
+          <input
+            id="settings-backup-passphrase"
+            v-model="backupPassphrase"
+            type="password"
+            autocomplete="new-password"
+            data-testid="settings-backup-passphrase"
+          />
+          <p class="section-help">
+            You will need this exact passphrase to restore the backup. It cannot be recovered if
+            lost.
+          </p>
+        </div>
+
+        <!-- Warning when secrets are kept in clear text. -->
+        <div
+          v-if="backupSecretMode === 'include'"
+          class="warn-msg"
+          data-testid="settings-backup-plaintext-warning"
+        >
+          This backup will contain widget API keys, tokens, and private calendar URLs in clear text.
+          Anyone who obtains the file can read them. Store it somewhere safe, or choose "Remove
+          credentials" or "Encrypt with a passphrase" instead.
         </div>
 
         <div v-if="backupError" class="error-msg" data-testid="settings-backup-error">
@@ -696,6 +761,18 @@ function confirmPartialRestore(job: RestoreJobRecord): Promise<boolean> {
               accept=".zip,application/zip"
               data-testid="settings-restore-file"
               @change="onRestoreFileChange"
+            />
+          </div>
+
+          <div class="form-group">
+            <label for="settings-restore-passphrase">Passphrase (encrypted backups only)</label>
+            <input
+              id="settings-restore-passphrase"
+              v-model="restorePassphrase"
+              type="password"
+              autocomplete="off"
+              placeholder="Leave blank unless the backup is encrypted"
+              data-testid="settings-restore-passphrase"
             />
           </div>
 
@@ -771,6 +848,16 @@ function confirmPartialRestore(job: RestoreJobRecord): Promise<boolean> {
 .subsection-title {
   font-size: 1rem;
   margin-bottom: 0.25rem;
+}
+
+.warn-msg {
+  border: 1px solid var(--color-warning);
+  border-left-width: 4px;
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  margin-bottom: var(--space-3);
+  color: var(--color-warning);
+  font-size: var(--font-sm);
 }
 
 .backup-group {

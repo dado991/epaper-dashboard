@@ -163,6 +163,7 @@ describe('restore API routes (Task 8.2)', () => {
         schemaMarker: 'test',
         invalidateSessions,
         resumeScheduler,
+        regenerateSessionSecret: () => {},
       }),
     });
 

@@ -36,6 +36,7 @@ import { isSetupComplete } from '../settings/service.js';
 import { exportBackup, readAppVersion } from './exportService.js';
 import { getRestoreJob, startRestore, type RestoreDeps } from './restoreJob.js';
 import { readSchemaMarker } from './schemaMarker.js';
+import { DEFAULT_SECRET_MODE, isSecretMode, type SecretMode } from './secrets.js';
 
 /**
  * Minimal shape of the Restore_Gate this module depends on. Keeping it as a
@@ -85,27 +86,59 @@ export function registerBackupRoutes(
   const { widgetImageDir, restoreGate } = options;
 
   // GET /api/backup — download a Backup_Archive as a timestamped attachment.
-  app.get('/api/backup', async (_request, reply) => {
-    // Reject while a restore is in progress (Req 15.2).
-    if (restoreGate?.isActive) {
-      return reply.status(503).send({ error: 'A restore is in progress' });
-    }
+  // Query params:
+  //   - `secretMode` ('strip' | 'encrypt' | 'include'); defaults to 'strip'.
+  //   - `passphrase` (required when secretMode === 'encrypt').
+  app.get<{ Querystring: { secretMode?: string; passphrase?: string } }>(
+    '/api/backup',
+    async (request, reply) => {
+      // Reject while a restore is in progress (Req 15.2).
+      if (restoreGate?.isActive) {
+        return reply.status(503).send({ error: 'A restore is in progress' });
+      }
 
-    const [appVersion, schemaMarker] = await Promise.all([readAppVersion(), readSchemaMarker()]);
+      // Resolve the secret-handling mode (default strip).
+      const rawMode = request.query.secretMode;
+      if (rawMode !== undefined && !isSecretMode(rawMode)) {
+        return reply.status(400).send({
+          error: `Invalid secretMode "${rawMode}" (expected strip | encrypt | include)`,
+        });
+      }
+      const secretMode: SecretMode = rawMode ?? DEFAULT_SECRET_MODE;
 
-    const { archive } = await exportBackup(db, { widgetImageDir, appVersion, schemaMarker });
+      const passphrase = request.query.passphrase;
+      if (secretMode === 'encrypt' && (!passphrase || passphrase.length === 0)) {
+        return reply
+          .status(400)
+          .send({ error: 'An encrypted backup requires a non-empty passphrase' });
+      }
 
-    // Record a `backup-created` trace event only after a successful export
-    // (Req 4.3). Fire-and-forget: recording never blocks or breaks the response.
-    recordEvent(db, { type: 'backup-created', description: 'Backup archive created for download' });
+      const [appVersion, schemaMarker] = await Promise.all([readAppVersion(), readSchemaMarker()]);
 
-    const fileName = backupFileName(new Date());
-    return reply
-      .status(200)
-      .header('Content-Type', 'application/zip')
-      .header('Content-Disposition', `attachment; filename="${fileName}"`)
-      .send(archive);
-  });
+      const { archive } = await exportBackup(db, {
+        widgetImageDir,
+        appVersion,
+        schemaMarker,
+        secretMode,
+        passphrase,
+      });
+
+      // Record a `backup-created` trace event only after a successful export
+      // (Req 4.3). Fire-and-forget: never blocks or breaks the response. The
+      // description notes the secret mode but never the passphrase.
+      recordEvent(db, {
+        type: 'backup-created',
+        description: `Backup archive created for download (secretMode: ${secretMode})`,
+      });
+
+      const fileName = backupFileName(new Date());
+      return reply
+        .status(200)
+        .header('Content-Type', 'application/zip')
+        .header('Content-Disposition', `attachment; filename="${fileName}"`)
+        .send(archive);
+    },
+  );
 }
 
 /**
@@ -274,7 +307,22 @@ export function registerRestoreRoutes(
         : confirmField;
     const confirmPartial = parseLenientAssets(confirmValue);
 
-    const jobId = startRestore(getRestoreDeps(), { zip, lenientAssets, confirmPartial });
+    // `passphrase` (same multipart-field shape) is required to decrypt an
+    // `encrypt`-mode backup; absent/empty for strip/include archives. It is
+    // forwarded to the restore engine and never logged or recorded.
+    const passphraseField = (part.fields as Record<string, unknown> | undefined)?.passphrase;
+    const passphraseValue =
+      passphraseField && typeof passphraseField === 'object' && 'value' in passphraseField
+        ? (passphraseField as { value: unknown }).value
+        : passphraseField;
+    const passphrase = typeof passphraseValue === 'string' ? passphraseValue : undefined;
+
+    const jobId = startRestore(getRestoreDeps(), {
+      zip,
+      lenientAssets,
+      confirmPartial,
+      passphrase,
+    });
     return reply.status(202).send({ jobId });
   });
 

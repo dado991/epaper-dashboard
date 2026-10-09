@@ -10,6 +10,8 @@ import type {
   settings,
   widgets,
 } from '../../db/schema.js';
+import type { EncryptionParams } from './crypto.js';
+import type { SecretMode, StrippedSecretField } from './secrets.js';
 
 /**
  * Backup format definitions — the single source of truth for the on-disk
@@ -126,6 +128,15 @@ export interface LogicalData {
  * The manifest written at the root of the Backup_Archive. `schemaMarker` is
  * recorded for diagnostics; the authoritative compatibility decision is driven
  * by `backupFormatVersion` plus the transform chain.
+ *
+ * Secret handling (see secrets.ts): every manifest records how the backup
+ * treated secret `widgets.config` fields via `secretMode`.
+ *   - `strip`   → `strippedSecretFields` lists the widget/field pairs blanked,
+ *                 so a restore can warn the operator to re-enter them.
+ *   - `encrypt` → `encryption` carries the KDF/cipher params and the archive's
+ *                 `data/` + `assets/` live inside the single encrypted
+ *                 {@link PAYLOAD_PATH} blob instead of as plaintext entries.
+ *   - `include` → secrets are present in clear text in the data files.
  */
 export interface BackupManifest {
   /** Integer, independent of the schema; v1 now. */
@@ -136,6 +147,23 @@ export interface BackupManifest {
   createdAt: string;
   /** Latest applied drizzle migration tag (from drizzle/meta/_journal.json). */
   schemaMarker: string;
+  /**
+   * How secret `widgets.config` fields were handled. Absent in pre-feature
+   * archives; treated as `'include'` (their secrets were stored in clear text).
+   */
+  secretMode?: SecretMode;
+  /**
+   * Widget/field pairs blanked under `secretMode: 'strip'`. Empty/absent
+   * otherwise. Drives the restore's "re-enter credentials" warning.
+   */
+  strippedSecretFields?: StrippedSecretField[];
+  /**
+   * Present only under `secretMode: 'encrypt'`. When set, the archive's
+   * `data/` + `assets/` are NOT plaintext entries — they live inside the single
+   * encrypted {@link PAYLOAD_PATH} blob, decryptable with these params + the
+   * operator's passphrase. `files`/`assets` below describe the INNER payload.
+   */
+  encryption?: EncryptionParams;
   /** Per-entity-kind row counts. */
   counts: Record<string, number>;
   /** Keyed by archive path, e.g. "data/widgets.json". */
@@ -158,6 +186,14 @@ export interface BackupManifest {
 
 /** Archive path of the manifest. */
 export const MANIFEST_PATH = 'manifest.json';
+
+/**
+ * Archive path of the single encrypted payload blob used by `secretMode:
+ * 'encrypt'`. The blob's plaintext is itself a ZIP of the normal `data/*.json`
+ * + `assets/` entries, so a restore decrypts it and feeds the inner archive to
+ * the ordinary validator. Only present in an encrypted backup.
+ */
+export const PAYLOAD_PATH = 'payload.enc';
 
 /** Directory (within the archive) holding the per-entity JSON files. */
 export const DATA_DIR = 'data';

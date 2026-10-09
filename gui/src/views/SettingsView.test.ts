@@ -592,8 +592,9 @@ describe('SettingsView Backup & Restore section (Task 10.3)', () => {
 
     expect(confirmMock).toHaveBeenCalled();
     // The checkbox ("Require all widget images") defaults to checked = strict,
-    // so lenientAssets is false by default.
-    expect(startRestoreMock).toHaveBeenCalledWith(file, false);
+    // so lenientAssets is false by default. No passphrase is supplied for a
+    // plain (unencrypted) backup, so it is passed as undefined.
+    expect(startRestoreMock).toHaveBeenCalledWith(file, false, false, undefined);
     expect(pushMock).toHaveBeenCalledWith('/restore/abc');
   });
 
@@ -611,7 +612,7 @@ describe('SettingsView Backup & Restore section (Task 10.3)', () => {
     await wrapper.findAll('form')[wrapper.findAll('form').length - 1]!.trigger('submit.prevent');
     await flushPromises();
 
-    expect(startRestoreMock).toHaveBeenCalledWith(file, true);
+    expect(startRestoreMock).toHaveBeenCalledWith(file, true, false, undefined);
     expect(pushMock).toHaveBeenCalledWith('/restore/abc');
   });
 
@@ -640,7 +641,7 @@ describe('SettingsView Backup & Restore section (Task 10.3)', () => {
     const partialPrompt = confirmMock.mock.calls[1]![0] as { message: string };
     expect(partialPrompt.message).toContain('Old Dash');
     // Re-started with confirmPartial = true, then routed to the progress page.
-    expect(startRestoreMock).toHaveBeenCalledWith(file, false, true);
+    expect(startRestoreMock).toHaveBeenCalledWith(file, false, true, undefined);
     expect(pushMock).toHaveBeenCalledWith('/restore/abc');
   });
 

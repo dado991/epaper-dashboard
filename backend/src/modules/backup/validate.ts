@@ -4,11 +4,13 @@ import {
   CURRENT_BACKUP_FORMAT_VERSION,
   DATA_FILE_PATHS,
   MANIFEST_PATH,
+  PAYLOAD_PATH,
   entityKindsForVersion,
   type BackupManifest,
   type EntityKind,
   type LogicalData,
 } from './format.js';
+import { DecryptionError, decryptPayload, isEncryptionParams } from './crypto.js';
 
 /**
  * Pure validation of a Backup_Archive.
@@ -42,6 +44,12 @@ export interface ValidationOptions {
    * archive is recorded as a warning rather than an error (Req 6.1–6.3).
    */
   lenientAssets: boolean;
+  /**
+   * Passphrase for an `encrypt`-mode backup. Ignored for strip/include
+   * archives. When the manifest declares encryption and this is absent/wrong,
+   * validation fails with a (secret-free) decryption error.
+   */
+  passphrase?: string;
 }
 
 /** The structured outcome of validating a Backup_Archive. */
@@ -145,6 +153,37 @@ export function validateArchive(zip: Buffer, opts: ValidationOptions): Validatio
         `this installation understands versions 1 through ${CURRENT_BACKUP_FORMAT_VERSION}.`,
     );
     return fail(errors, warnings, { manifest });
+  }
+
+  // ── Check 2b: decrypt an encrypted backup into its inner payload entries ──
+  // An `encrypt`-mode archive carries the manifest in clear text (so the format
+  // version + KDF params are readable) plus a single encrypted PAYLOAD_PATH
+  // blob. We decrypt it with the supplied passphrase and replace `entries` with
+  // the inner ZIP's contents, so every subsequent check (required files,
+  // checksums, referential integrity) runs unchanged on the plaintext payload.
+  if (manifest.secretMode === 'encrypt' || manifest.encryption) {
+    if (!isEncryptionParams(manifest.encryption)) {
+      errors.push('Backup is marked encrypted but its encryption parameters are malformed.');
+      return fail(errors, warnings, { manifest });
+    }
+    const blob = entries[PAYLOAD_PATH];
+    if (!blob) {
+      errors.push(`Encrypted backup is missing its payload (${PAYLOAD_PATH}).`);
+      return fail(errors, warnings, { manifest });
+    }
+    let innerZip: Uint8Array;
+    try {
+      innerZip = decryptPayload(blob, manifest.encryption, opts.passphrase ?? '');
+    } catch (err) {
+      errors.push(err instanceof DecryptionError ? err.message : 'Could not decrypt the backup.');
+      return fail(errors, warnings, { manifest });
+    }
+    try {
+      entries = unzipSync(innerZip);
+    } catch {
+      errors.push('Decrypted backup payload is not a valid archive (wrong passphrase?).');
+      return fail(errors, warnings, { manifest });
+    }
   }
 
   // ── Check 3: every required data/*.json declared + present (Req 5.4) ──────

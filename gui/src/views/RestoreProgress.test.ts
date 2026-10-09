@@ -152,9 +152,10 @@ describe('RestoreProgress (Task 9.3)', () => {
     const wrapper = mount(RestoreProgress);
     await flushPromises();
 
-    // Completed outcome UI explains that credentials now come from the backup.
+    // Completed outcome UI explains that credentials are never stored in a
+    // backup and the operator must set up a new administrator account.
     const completed = get(wrapper, 'restore-completed');
-    expect(completed.text()).toContain('credentials now come from the restored backup');
+    expect(completed.text()).toContain('administrator credentials are never stored in a backup');
 
     // Not redirected yet — the view waits out the grace delay.
     expect(replaceMock).not.toHaveBeenCalled();
