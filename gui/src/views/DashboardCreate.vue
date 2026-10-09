@@ -1,19 +1,18 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { createDashboard, listLayouts, ApiError, type Layout } from '../api';
-import { AppSegmented, AppSelect, AppSwitch } from '../components/controls';
+import { AppSegmented, AppSelect, AppSwitch, AppInfoTooltip } from '../components/controls';
 import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
-import { IconLandscape, IconPortrait, IconMoon, IconSun } from '../components/icons';
+import { IconLandscape, IconPortrait } from '../components/icons';
+import { DEVICE_COMPATIBILITY_HINT } from './dashboardFields';
 
 const router = useRouter();
 
 const name = ref('');
 const layoutId = ref<number | ''>('');
-const resolutionWidth = ref(800);
-const resolutionHeight = ref(480);
-const orientation = ref('landscape');
-const colorMode = ref('monochrome');
+// Device_Compatibility filter — defaults to 'both' (assignable to any device).
+const orientation = ref('both');
 const boxBorderStyle = ref('none');
 const boxBorderWidth = ref(1);
 const boxBorderColor = ref('#000000');
@@ -23,16 +22,13 @@ const error = ref('');
 const submitting = ref(false);
 const layouts = ref<Layout[]>([]);
 
-// Orientation/color-mode keep their string-enum value contract; AppSegmented
-// renders labeled (icon) options (design §4 control-mapping).
+// Device_Compatibility — the dashboard's orientation filter. 'landscape' /
+// 'portrait' lock it to a matching device; 'both' fits either. (Resolution and
+// color now live on the device, so those controls were removed.)
 const orientationOptions: SegmentedOption<string>[] = [
   { value: 'landscape', label: 'Landscape', icon: IconLandscape },
   { value: 'portrait', label: 'Portrait', icon: IconPortrait },
-];
-
-const colorModeOptions: SegmentedOption<string>[] = [
-  { value: 'monochrome', label: 'Monochrome', icon: IconMoon },
-  { value: 'color', label: 'Color', icon: IconSun },
+  { value: 'both', label: 'Both' },
 ];
 
 // Border style keeps its string-enum contract via a styled native <select>.
@@ -64,22 +60,6 @@ const isTransparent = computed<boolean>({
   },
 });
 
-// Swap width/height when orientation changes to keep dimensions consistent
-watch(orientation, (newVal, oldVal) => {
-  if (newVal !== oldVal) {
-    const w = resolutionWidth.value;
-    const h = resolutionHeight.value;
-    const isLandscape = newVal === 'landscape';
-    if (isLandscape && h > w) {
-      resolutionWidth.value = h;
-      resolutionHeight.value = w;
-    } else if (!isLandscape && w > h) {
-      resolutionWidth.value = h;
-      resolutionHeight.value = w;
-    }
-  }
-});
-
 onMounted(async () => {
   try {
     layouts.value = await listLayouts();
@@ -103,10 +83,7 @@ async function handleSubmit() {
     const dashboard = await createDashboard({
       name: name.value.trim(),
       layoutId: layoutId.value,
-      resolutionWidth: resolutionWidth.value,
-      resolutionHeight: resolutionHeight.value,
       orientation: orientation.value,
-      colorMode: colorMode.value,
       boxBorderStyle: boxBorderStyle.value,
       boxBorderWidth: boxBorderWidth.value,
       boxBorderColor: boxBorderColor.value,
@@ -146,44 +123,21 @@ async function handleSubmit() {
         </div>
 
         <div class="form-group">
-          <label for="dash-width">Resolution Width</label>
-          <input
-            id="dash-width"
-            v-model.number="resolutionWidth"
-            type="number"
-            min="1"
-            data-testid="dashboard-width"
-          />
-        </div>
-
-        <div class="form-group">
-          <label for="dash-height">Resolution Height</label>
-          <input
-            id="dash-height"
-            v-model.number="resolutionHeight"
-            type="number"
-            min="1"
-            data-testid="dashboard-height"
-          />
-        </div>
-
-        <div class="form-group">
-          <label id="dash-orientation-label">Orientation</label>
+          <label id="dash-orientation-label">
+            <span class="label-with-info">
+              Device Compatibility
+              <AppInfoTooltip
+                label="About Device Compatibility"
+                :text="DEVICE_COMPATIBILITY_HINT"
+                data-testid="dashboard-orientation-info"
+              />
+            </span>
+          </label>
           <AppSegmented
             v-model="orientation"
             :options="orientationOptions"
-            aria-label="Orientation"
+            aria-label="Device Compatibility"
             data-testid="dashboard-orientation"
-          />
-        </div>
-
-        <div class="form-group">
-          <label id="dash-color-mode-label">Color Mode</label>
-          <AppSegmented
-            v-model="colorMode"
-            :options="colorModeOptions"
-            aria-label="Color Mode"
-            data-testid="dashboard-color-mode"
           />
         </div>
 
@@ -276,6 +230,12 @@ async function handleSubmit() {
 .section-subheading {
   font-size: var(--font-md);
   margin-bottom: var(--space-2);
+}
+
+.label-with-info {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 
 .bg-row {

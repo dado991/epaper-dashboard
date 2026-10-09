@@ -8,3 +8,4 @@ export { default as IconClose } from './IconClose.vue';
 export { default as IconSearch } from './IconSearch.vue';
 export { default as IconPlus } from './IconPlus.vue';
 export { default as IconMinus } from './IconMinus.vue';
+export { default as IconInfo } from './IconInfo.vue';

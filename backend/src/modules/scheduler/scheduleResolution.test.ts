@@ -35,7 +35,29 @@ import {
   updateScheduleEntry,
   deleteScheduleEntry,
   ScheduleOverlapError,
+  assertOrientationMatch,
+  OrientationMismatchError,
 } from './scheduleResolution.js';
+
+// ─── Pure logic: assertOrientationMatch (Device_Compatibility filter) ────────
+
+describe('assertOrientationMatch', () => {
+  it('accepts a dashboard whose orientation equals the device orientation', () => {
+    expect(() => assertOrientationMatch('landscape', 'landscape')).not.toThrow();
+    expect(() => assertOrientationMatch('portrait', 'portrait')).not.toThrow();
+  });
+
+  it('rejects a dashboard orientation-locked to the opposite device orientation', () => {
+    expect(() => assertOrientationMatch('landscape', 'portrait')).toThrow(OrientationMismatchError);
+    expect(() => assertOrientationMatch('portrait', 'landscape')).toThrow(OrientationMismatchError);
+  });
+
+  it("treats a 'both'-compatible dashboard as compatible with any device", () => {
+    // 'both' is the wildcard: it binds to either device orientation.
+    expect(() => assertOrientationMatch('both', 'landscape')).not.toThrow();
+    expect(() => assertOrientationMatch('both', 'portrait')).not.toThrow();
+  });
+});
 
 // ─── Pure logic: scheduleMatchesTime ─────────────────────────────────────────
 

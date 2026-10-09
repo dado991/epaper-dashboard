@@ -11,6 +11,7 @@ import {
   IconSearch,
   IconPlus,
   IconMinus,
+  IconInfo,
 } from './index';
 
 const icons = {
@@ -24,6 +25,7 @@ const icons = {
   IconSearch,
   IconPlus,
   IconMinus,
+  IconInfo,
 } as const;
 
 describe('inline SVG icon set', () => {

@@ -23,7 +23,10 @@ import * as schema from '../../db/schema.js';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
 
 
-const VALID_ORIENTATIONS = new Set(['landscape', 'portrait']);
+// Dashboard orientation doubles as the Device_Compatibility filter: 'landscape'
+// / 'portrait' lock the dashboard to a matching device, 'both' makes it
+// compatible with either. (Devices themselves stay strictly landscape/portrait.)
+const VALID_ORIENTATIONS = new Set(['landscape', 'portrait', 'both']);
 const VALID_BOX_BORDER_STYLES = new Set(['none', 'solid', 'dashed', 'dotted']);
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 
@@ -82,7 +85,7 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
       return reply.code(400).send({ error: 'layoutId must be a number' });
     }
     if (typeof orientation !== 'string' || !VALID_ORIENTATIONS.has(orientation)) {
-      return reply.code(400).send({ error: "orientation must be 'landscape' or 'portrait'" });
+      return reply.code(400).send({ error: "orientation must be 'landscape', 'portrait', or 'both'" });
     }
     if (boxBorderStyle !== undefined && (typeof boxBorderStyle !== 'string' || !VALID_BOX_BORDER_STYLES.has(boxBorderStyle))) {
       return reply.code(400).send({ error: "boxBorderStyle must be one of: none, solid, dashed, dotted" });
@@ -172,7 +175,7 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
       }
       if (orientation !== undefined) {
         if (typeof orientation !== 'string' || !VALID_ORIENTATIONS.has(orientation)) {
-          return reply.code(400).send({ error: "orientation must be 'landscape' or 'portrait'" });
+          return reply.code(400).send({ error: "orientation must be 'landscape', 'portrait', or 'both'" });
         }
         updates.orientation = orientation;
       }

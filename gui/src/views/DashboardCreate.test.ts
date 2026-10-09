@@ -129,12 +129,11 @@ function expectContractValid(payload: Parameters<typeof createDashboard>[0]): vo
   expect(typeof payload.name).toBe('string');
   expect(typeof payload.layoutId).toBe('number');
   expect(Number.isFinite(payload.layoutId)).toBe(true);
-  expect(typeof payload.resolutionWidth).toBe('number');
-  expect(typeof payload.resolutionHeight).toBe('number');
   expect(typeof payload.boxBorderWidth).toBe('number');
   expect(typeof payload.refreshIntervalMinutes).toBe('number');
-  expect(['landscape', 'portrait']).toContain(payload.orientation);
-  expect(['monochrome', 'color']).toContain(payload.colorMode);
+  // orientation doubles as the Device_Compatibility filter: landscape/portrait
+  // lock the dashboard to a matching device; 'both' fits either.
+  expect(['landscape', 'portrait', 'both']).toContain(payload.orientation);
   expect(['none', 'solid', 'dashed', 'dotted']).toContain(payload.boxBorderStyle);
   expect(payload.boxBorderColor).toMatch(HEX_RE);
   // boxBackground is either the 'transparent' sentinel or a hex string.
@@ -151,10 +150,7 @@ describe('DashboardCreate contract-valid payload (Batch 4d, Property 4)', () => 
       id: 42,
       name: 'New',
       layoutId: 1,
-      resolutionWidth: 800,
-      resolutionHeight: 480,
-      orientation: 'landscape',
-      colorMode: 'monochrome',
+      orientation: 'both',
       boxBorderStyle: 'none',
       boxBorderWidth: 1,
       boxBorderColor: '#000000',
@@ -170,10 +166,7 @@ describe('DashboardCreate contract-valid payload (Batch 4d, Property 4)', () => 
     await get(wrapper, 'dashboard-name').setValue('Living Room');
     // Select the '2x1' built-in layout (id 2) from the combined picker (Req 9.8).
     await get(wrapper, 'dashboard-layout').setValue('2');
-    await get(wrapper, 'dashboard-width').setValue(1024);
-    await get(wrapper, 'dashboard-height').setValue(600);
-    await selectSegmented(wrapper, 'dashboard-orientation', /landscape/i);
-    await selectSegmented(wrapper, 'dashboard-color-mode', /color/i);
+    await selectSegmented(wrapper, 'dashboard-orientation', /^landscape$/i);
     await get(wrapper, 'dashboard-border-style').setValue('dashed');
     await get(wrapper, 'dashboard-border-width').setValue(3);
     await get(wrapper, 'dashboard-border-color').setValue('#123456');
@@ -188,10 +181,7 @@ describe('DashboardCreate contract-valid payload (Batch 4d, Property 4)', () => 
     expectContractValid(payload);
     expect(payload.name).toBe('Living Room');
     expect(payload.layoutId).toBe(2);
-    // Orientation landscape keeps width >= height (watcher may swap); assert
-    // the value TYPE/enum contract, not exact dimensions.
     expect(payload.orientation).toBe('landscape');
-    expect(payload.colorMode).toBe('color');
     expect(payload.boxBorderStyle).toBe('dashed');
     expect(payload.boxBorderWidth).toBe(3);
     expect(payload.boxBorderColor).toBe('#123456');
@@ -247,6 +237,43 @@ describe('DashboardCreate contract-valid payload (Batch 4d, Property 4)', () => 
     expect(payload.boxBackground).toBe('transparent');
   });
 
+  it('exposes Device Compatibility with landscape/portrait/both and defaults to both', async () => {
+    const wrapper = mount(DashboardCreate);
+    await flushPromises();
+
+    const control = get(wrapper, 'dashboard-orientation');
+    expect(control.attributes('aria-label')).toBe('Device Compatibility');
+
+    const optionLabels = control.findAll('[role="radio"]').map((o) => o.text().trim());
+    expect(optionLabels).toEqual(['Landscape', 'Portrait', 'Both']);
+
+    // Default is the most permissive 'both'.
+    const checked = control
+      .findAll('[role="radio"]')
+      .find((o) => o.attributes('aria-checked') === 'true');
+    expect(checked?.text().trim()).toBe('Both');
+
+    // Submitting without touching the control sends 'both'.
+    await get(wrapper, 'dashboard-name').setValue('Anywhere');
+    await wrapper.get('form').trigger('submit.prevent');
+    await flushPromises();
+    expect(createDashboardMock.mock.calls[0]![0].orientation).toBe('both');
+  });
+
+  it('renders an info tooltip next to the Device Compatibility label', async () => {
+    const wrapper = mount(DashboardCreate);
+    await flushPromises();
+
+    const info = wrapper.find('[data-testid="dashboard-orientation-info"]');
+    expect(info.exists()).toBe(true);
+    // Hidden until hovered.
+    expect(wrapper.find('[role="tooltip"]').exists()).toBe(false);
+    await info.trigger('focus');
+    const bubble = wrapper.find('[role="tooltip"]');
+    expect(bubble.exists()).toBe(true);
+    expect(bubble.text().toLowerCase()).toContain('assigned to');
+  });
+
   // Req 9.8: the Layout_Picker is a single combined list from `listLayouts()`
   // (built-ins first, then customs, in API order) and binds `layoutId` (number).
   it('renders the combined layout list in API order and binds layoutId as a number (Req 9.8)', async () => {
@@ -281,23 +308,19 @@ describe('DashboardCreate contract-valid payload (Batch 4d, Property 4)', () => 
   // enumerable, so we drive fast-check across the exhaustive set. Each case
   // asserts the emitted payload preserves the value TYPE/enum contract the
   // backend accepts (Property 4 — Validates: Requirements 6.5, 7.3).
-  it('Property 4: any chosen orientation/colorMode/borderStyle enum round-trips as the correct string enum', async () => {
+  it('Property 4: any chosen Device_Compatibility/borderStyle enum round-trips as the correct string enum', async () => {
     const orientations = [
-      { value: 'landscape', re: /landscape/i },
-      { value: 'portrait', re: /portrait/i },
-    ] as const;
-    const colorModes = [
-      { value: 'monochrome', re: /monochrome/i },
-      { value: 'color', re: /color/i },
+      { value: 'landscape', re: /^landscape$/i },
+      { value: 'portrait', re: /^portrait$/i },
+      { value: 'both', re: /^both$/i },
     ] as const;
     const borderStyles = ['none', 'solid', 'dashed', 'dotted'] as const;
 
     await fc.assert(
       fc.asyncProperty(
         fc.constantFrom(...orientations),
-        fc.constantFrom(...colorModes),
         fc.constantFrom(...borderStyles),
-        async (orientation, colorMode, borderStyle) => {
+        async (orientation, borderStyle) => {
           createDashboardMock.mockClear();
 
           const wrapper = mount(DashboardCreate);
@@ -305,7 +328,6 @@ describe('DashboardCreate contract-valid payload (Batch 4d, Property 4)', () => 
 
           await get(wrapper, 'dashboard-name').setValue('Dash');
           await selectSegmented(wrapper, 'dashboard-orientation', orientation.re);
-          await selectSegmented(wrapper, 'dashboard-color-mode', colorMode.re);
           await get(wrapper, 'dashboard-border-style').setValue(borderStyle);
 
           await wrapper.get('form').trigger('submit.prevent');
@@ -314,12 +336,11 @@ describe('DashboardCreate contract-valid payload (Batch 4d, Property 4)', () => 
           const payload = createDashboardMock.mock.calls[0]![0];
           expectContractValid(payload);
           expect(payload.orientation).toBe(orientation.value);
-          expect(payload.colorMode).toBe(colorMode.value);
           expect(payload.boxBorderStyle).toBe(borderStyle);
           wrapper.unmount();
         },
       ),
-      { numRuns: orientations.length * colorModes.length * borderStyles.length },
+      { numRuns: orientations.length * borderStyles.length },
     );
   }, 30000);
 });

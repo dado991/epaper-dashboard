@@ -149,10 +149,7 @@ function makeDashboard(overrides: Partial<Dashboard> = {}): Dashboard {
     id: DASHBOARD_ID,
     name: 'Home',
     layoutId: 1,
-    resolutionWidth: 800,
-    resolutionHeight: 480,
     orientation: 'landscape',
-    colorMode: 'monochrome',
     boxBorderStyle: 'none',
     boxBorderWidth: 1,
     boxBorderColor: '#000000',
@@ -195,12 +192,10 @@ function expectContractValid(patch: NonNullable<Parameters<typeof updateDashboar
   expect(typeof patch.name).toBe('string');
   expect(typeof patch.layoutId).toBe('number');
   expect(Number.isFinite(patch.layoutId)).toBe(true);
-  expect(typeof patch.resolutionWidth).toBe('number');
-  expect(typeof patch.resolutionHeight).toBe('number');
   expect(typeof patch.boxBorderWidth).toBe('number');
   expect(typeof patch.refreshIntervalMinutes).toBe('number');
-  expect(['landscape', 'portrait']).toContain(patch.orientation);
-  expect(['monochrome', 'color']).toContain(patch.colorMode);
+  // orientation doubles as the Device_Compatibility filter.
+  expect(['landscape', 'portrait', 'both']).toContain(patch.orientation);
   expect(['none', 'solid', 'dashed', 'dotted']).toContain(patch.boxBorderStyle);
   expect(patch.boxBorderColor).toMatch(HEX_RE);
   expect(patch.boxBackground === 'transparent' || HEX_RE.test(patch.boxBackground ?? '')).toBe(
@@ -223,7 +218,7 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
 
   it('submits a numeric id and the migrated controls with the correct value types/enums (Req 6.5, 7.3)', async () => {
     getDashboardMock.mockResolvedValue(
-      makeDashboard({ orientation: 'landscape', colorMode: 'monochrome', boxBorderStyle: 'none' }),
+      makeDashboard({ orientation: 'landscape', boxBorderStyle: 'none' }),
     );
     const wrapper = mount(DashboardEdit);
     await settle();
@@ -231,10 +226,7 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
     await get(wrapper, 'dashboard-name').setValue('Office');
     // Switch to the '2x1' built-in layout (id 2) via the combined picker.
     await get(wrapper, 'dashboard-layout').setValue('2');
-    await get(wrapper, 'dashboard-width').setValue(1024);
-    await get(wrapper, 'dashboard-height').setValue(600);
-    await selectSegmented(wrapper, 'dashboard-orientation', /portrait/i);
-    await selectSegmented(wrapper, 'dashboard-color-mode', /color/i);
+    await selectSegmented(wrapper, 'dashboard-orientation', /^portrait$/i);
     await get(wrapper, 'dashboard-border-style').setValue('solid');
     await get(wrapper, 'dashboard-border-width').setValue(2);
     await get(wrapper, 'dashboard-border-color').setValue('#abcdef');
@@ -254,7 +246,6 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
     expect(patch.name).toBe('Office');
     expect(patch.layoutId).toBe(2);
     expect(patch.orientation).toBe('portrait');
-    expect(patch.colorMode).toBe('color');
     expect(patch.boxBorderStyle).toBe('solid');
     expect(patch.boxBorderWidth).toBe(2);
     expect(patch.boxBorderColor).toBe('#abcdef');
@@ -266,10 +257,7 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
       makeDashboard({
         name: 'Bedroom',
         layoutId: 3,
-        resolutionWidth: 480,
-        resolutionHeight: 800,
         orientation: 'portrait',
-        colorMode: 'color',
         boxBorderStyle: 'dotted',
         boxBorderWidth: 4,
         boxBorderColor: '#ff8800',
@@ -290,7 +278,6 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
     expect(patch.name).toBe('Bedroom');
     expect(patch.layoutId).toBe(3);
     expect(patch.orientation).toBe('portrait');
-    expect(patch.colorMode).toBe('color');
     expect(patch.boxBorderStyle).toBe('dotted');
     expect(patch.boxBorderColor).toBe('#ff8800');
     // A hex boxBackground stays a hex string (contract-valid).
@@ -334,28 +321,23 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
   // emitted patch preserves the value TYPE/enum contract the backend accepts
   // (Property 4 — Validates: Requirements 6.5, 7.3). Dimensions are asserted as
   // numbers only, since the orientation watcher may swap width/height.
-  it('Property 4: any chosen orientation/colorMode/borderStyle enum round-trips as the correct string enum', async () => {
+  it('Property 4: any chosen Device_Compatibility/borderStyle enum round-trips as the correct string enum', async () => {
     const orientations = [
-      { value: 'landscape', re: /landscape/i },
-      { value: 'portrait', re: /portrait/i },
-    ] as const;
-    const colorModes = [
-      { value: 'monochrome', re: /monochrome/i },
-      { value: 'color', re: /color/i },
+      { value: 'landscape', re: /^landscape$/i },
+      { value: 'portrait', re: /^portrait$/i },
+      { value: 'both', re: /^both$/i },
     ] as const;
     const borderStyles = ['none', 'solid', 'dashed', 'dotted'] as const;
 
     await fc.assert(
       fc.asyncProperty(
         fc.constantFrom(...orientations),
-        fc.constantFrom(...colorModes),
         fc.constantFrom(...borderStyles),
-        async (orientation, colorMode, borderStyle) => {
-          // Seed opposite enum values so each selection changes state.
+        async (orientation, borderStyle) => {
+          // Seed a different orientation so the selection changes state.
           getDashboardMock.mockResolvedValue(
             makeDashboard({
               orientation: orientation.value === 'landscape' ? 'portrait' : 'landscape',
-              colorMode: colorMode.value === 'monochrome' ? 'color' : 'monochrome',
               boxBorderStyle: borderStyle === 'none' ? 'solid' : 'none',
             }),
           );
@@ -368,7 +350,6 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
           await settle();
 
           await selectSegmented(wrapper, 'dashboard-orientation', orientation.re);
-          await selectSegmented(wrapper, 'dashboard-color-mode', colorMode.re);
           await get(wrapper, 'dashboard-border-style').setValue(borderStyle);
 
           await wrapper.get('form.details-form').trigger('submit.prevent');
@@ -377,14 +358,46 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
           const patch = updateDashboardMock.mock.calls[0]![1];
           expectContractValid(patch);
           expect(patch.orientation).toBe(orientation.value);
-          expect(patch.colorMode).toBe(colorMode.value);
           expect(patch.boxBorderStyle).toBe(borderStyle);
           wrapper.unmount();
         },
       ),
-      { numRuns: orientations.length * colorModes.length * borderStyles.length },
+      { numRuns: orientations.length * borderStyles.length },
     );
   }, 30000);
+
+  it('exposes Device Compatibility with landscape/portrait/both and loads a both value', async () => {
+    getDashboardMock.mockResolvedValue(makeDashboard({ orientation: 'both' }));
+    const wrapper = mount(DashboardEdit);
+    await settle();
+
+    const control = get(wrapper, 'dashboard-orientation');
+    expect(control.attributes('aria-label')).toBe('Device Compatibility');
+
+    const optionLabels = control.findAll('[role="radio"]').map((o) => o.text().trim());
+    expect(optionLabels).toEqual(['Landscape', 'Portrait', 'Both']);
+
+    // The loaded 'both' value is reflected as the active option.
+    const checked = control
+      .findAll('[role="radio"]')
+      .find((o) => o.attributes('aria-checked') === 'true');
+    expect(checked?.text().trim()).toBe('Both');
+
+    await wrapper.get('form.details-form').trigger('submit.prevent');
+    await flushPromises();
+    expect(updateDashboardMock.mock.calls[0]![1].orientation).toBe('both');
+  });
+
+  it('renders an info tooltip next to the Device Compatibility label', async () => {
+    const wrapper = mount(DashboardEdit);
+    await settle();
+
+    const info = wrapper.find('[data-testid="dashboard-orientation-info"]');
+    expect(info.exists()).toBe(true);
+    expect(wrapper.find('[role="tooltip"]').exists()).toBe(false);
+    await info.trigger('focus');
+    expect(wrapper.find('[role="tooltip"]').exists()).toBe(true);
+  });
 
   // Req 12.5: switching to a layout with fewer slots removes the now
   // out-of-range widget assignments; the backend reports them in `removedSlots`

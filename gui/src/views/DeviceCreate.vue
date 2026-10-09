@@ -14,6 +14,7 @@ import {
 import { AppSegmented, AppSelect } from '../components/controls';
 import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
 import { IconLandscape, IconPortrait } from '../components/icons';
+import { deviceCompatibilityLabel } from './dashboardFields';
 import { computed } from 'vue';
 import {
   SCREEN_TYPE_PRESETS,
@@ -336,9 +337,7 @@ async function copyUrl() {
             </div>
             <div class="card-meta">
               <span class="meta-item">{{ layoutName(dashboard.layoutId) }}</span>
-              <span class="meta-item">
-                {{ dashboard.resolutionWidth }}×{{ dashboard.resolutionHeight }}
-              </span>
+              <span class="meta-item">{{ deviceCompatibilityLabel(dashboard.orientation) }}</span>
             </div>
           </div>
         </div>

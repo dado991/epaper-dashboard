@@ -488,10 +488,12 @@ export interface Dashboard {
    * dashboard references it by id.
    */
   layoutId: number;
-  resolutionWidth: number;
-  resolutionHeight: number;
+  /**
+   * Device_Compatibility filter: 'landscape' | 'portrait' lock the dashboard to
+   * a device of that orientation; 'both' is compatible with either. (Resolution
+   * and color mode now live on the device, not the dashboard.)
+   */
   orientation: string;
-  colorMode: string;
   boxBorderStyle: string;
   boxBorderWidth: number;
   boxBorderColor: string;
@@ -596,10 +598,7 @@ export function getDashboard(id: number) {
 export function createDashboard(data: {
   name: string;
   layoutId: number;
-  resolutionWidth: number;
-  resolutionHeight: number;
   orientation: string;
-  colorMode: string;
   boxBorderStyle?: string;
   boxBorderWidth?: number;
   boxBorderColor?: string;
@@ -614,10 +613,7 @@ export function updateDashboard(
   data: {
     name?: string;
     layoutId?: number;
-    resolutionWidth?: number;
-    resolutionHeight?: number;
     orientation?: string;
-    colorMode?: string;
     boxBorderStyle?: string;
     boxBorderWidth?: number;
     boxBorderColor?: string;

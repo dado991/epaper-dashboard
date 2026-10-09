@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { listDashboards, listLayouts, type Dashboard, type Layout } from '../api';
+import { deviceCompatibilityLabel } from './dashboardFields';
 
 const router = useRouter();
 const dashboards = ref<Dashboard[]>([]);
@@ -100,14 +101,11 @@ onMounted(fetchDashboards);
 
         <div class="card-header">
           <span class="card-title">{{ dashboard.name }}</span>
-          <span class="badge">{{ dashboard.colorMode }}</span>
+          <span class="badge">{{ deviceCompatibilityLabel(dashboard.orientation) }}</span>
         </div>
 
         <div class="card-meta">
           <span class="meta-item">{{ layoutLabel(dashboard) }}</span>
-          <span class="meta-item"
-            >{{ dashboard.resolutionWidth }}x{{ dashboard.resolutionHeight }}</span
-          >
         </div>
       </div>
     </div>

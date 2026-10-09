@@ -33,10 +33,7 @@ async function insertDashboard(
   orientation: Orientation,
   name = 'Fixture Dashboard',
 ): Promise<number> {
-  const [row] = await db
-    .insert(schema.dashboards)
-    .values({ name, orientation })
-    .returning();
+  const [row] = await db.insert(schema.dashboards).values({ name, orientation }).returning();
   return row!.id;
 }
 
@@ -126,6 +123,17 @@ describe('device pages — invariants', () => {
       await expect(setPageDefault(db, id, 0, portraitDashboardId)).rejects.toBeInstanceOf(
         OrientationMismatchError,
       );
+    });
+
+    it("accepts a 'both'-compatible dashboard on any device (Device_Compatibility)", async () => {
+      // The device is landscape; a 'both' dashboard is the orientation wildcard
+      // and must be assignable regardless of the device orientation.
+      const id = await createBareDevice(db);
+      const [row] = await db
+        .insert(schema.dashboards)
+        .values({ name: 'Both-compatible', orientation: 'both' })
+        .returning();
+      await expect(setPageDefault(db, id, 0, row!.id)).resolves.not.toThrow();
     });
 
     it('every persisted page row carries a non-null defaultDashboardId', async () => {
@@ -236,10 +244,7 @@ describe('device pages — invariants', () => {
   // deleteDevice.
   describe('deleteDevice cascade (Req: FK-safe device deletion)', () => {
     /** Seeds a render_cache row for (dashboardId, deviceId) directly via the db client. */
-    async function seedRenderCache(
-      deviceId: number,
-      dashboardId: number,
-    ): Promise<void> {
+    async function seedRenderCache(deviceId: number, dashboardId: number): Promise<void> {
       await db.insert(schema.renderCache).values({
         dashboardId,
         deviceId,
@@ -268,10 +273,7 @@ describe('device pages — invariants', () => {
       expect(result).toBe(true);
 
       // The device is gone.
-      const deviceRows = await db
-        .select()
-        .from(schema.devices)
-        .where(eq(schema.devices.id, id));
+      const deviceRows = await db.select().from(schema.devices).where(eq(schema.devices.id, id));
       expect(deviceRows).toEqual([]);
 
       // No orphaned device_pages for this device.

@@ -453,10 +453,10 @@ const FORM_CONTRACTS: FormContract[] = [
   {
     form: 'DashboardCreate',
     control: 'AppSegmented',
-    testId: 'dashboard-color-mode',
-    payloadField: 'colorMode',
+    testId: 'dashboard-orientation',
+    payloadField: 'orientation',
     kind: 'string-enum',
-    enum: ['monochrome', 'color'],
+    enum: ['landscape', 'portrait', 'both'],
   },
   {
     form: 'WidgetFormShell',
@@ -513,10 +513,7 @@ describe('Cross-form control-mapping matrix — migrated forms preserve their su
       id: 42,
       name: 'New',
       layoutId: 1,
-      resolutionWidth: 800,
-      resolutionHeight: 480,
-      orientation: 'landscape',
-      colorMode: 'monochrome',
+      orientation: 'both',
       boxBorderStyle: 'none',
       boxBorderWidth: 1,
       boxBorderColor: '#000000',
@@ -585,21 +582,21 @@ describe('Cross-form control-mapping matrix — migrated forms preserve their su
     }
   });
 
-  it('DashboardCreate: AppSegmented colorMode + AppSwitch background stay contract-valid (enum string / transparent|hex)', async () => {
-    for (const value of ['monochrome', 'color'] as const) {
+  it('DashboardCreate: AppSegmented Device_Compatibility + AppSwitch background stay contract-valid (enum string / transparent|hex)', async () => {
+    for (const value of ['landscape', 'portrait', 'both'] as const) {
       dashboardCreate.mockClear();
       const wrapper = mount(DashboardCreate);
       await flushPromises();
 
       await get(wrapper, 'dashboard-name').setValue('Dash');
-      await selectSegmentedValue(wrapper, 'dashboard-color-mode', value);
+      await selectSegmentedValue(wrapper, 'dashboard-orientation', value);
       await wrapper.get('form').trigger('submit.prevent');
       await flushPromises();
 
       const payload = dashboardCreate.mock.calls[0]![0];
-      expect(typeof payload.colorMode).toBe('string');
-      expect(['monochrome', 'color']).toContain(payload.colorMode);
-      expect(payload.colorMode).toBe(value);
+      expect(typeof payload.orientation).toBe('string');
+      expect(['landscape', 'portrait', 'both']).toContain(payload.orientation);
+      expect(payload.orientation).toBe(value);
       // AppSwitch-backed background is either the 'transparent' sentinel or a hex.
       expect(
         payload.boxBackground === 'transparent' || HEX_RE.test(payload.boxBackground ?? ''),

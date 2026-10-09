@@ -24,9 +24,10 @@ import {
 import { useEventLog } from '../composables/useEventLog';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import EventLog from '../components/EventLog.vue';
-import { AppSegmented, AppSelect, AppSwitch } from '../components/controls';
+import { AppSegmented, AppSelect, AppSwitch, AppInfoTooltip } from '../components/controls';
 import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
-import { IconLandscape, IconPortrait, IconMoon, IconSun } from '../components/icons';
+import { IconLandscape, IconPortrait } from '../components/icons';
+import { DEVICE_COMPATIBILITY_HINT } from './dashboardFields';
 
 const route = useRoute();
 const router = useRouter();
@@ -55,10 +56,8 @@ const previewHidden = ref(false);
 // Edit form fields
 const name = ref('');
 const layoutId = ref<number | ''>('');
-const resolutionWidth = ref(800);
-const resolutionHeight = ref(480);
-const orientation = ref('landscape');
-const colorMode = ref('monochrome');
+// Device_Compatibility filter — 'landscape' | 'portrait' | 'both'.
+const orientation = ref('both');
 const boxBorderStyle = ref('none');
 const boxBorderWidth = ref(1);
 const boxBorderColor = ref('#000000');
@@ -77,15 +76,13 @@ const currentTemplate = computed<LayoutTemplate | undefined>(() =>
 );
 const slotCount = computed(() => currentTemplate.value?.slotCount ?? 0);
 
-// Orientation/color-mode keep their string-enum value contract (design §4).
+// Device_Compatibility — the dashboard's orientation filter. 'landscape' /
+// 'portrait' lock it to a matching device; 'both' fits either. (Resolution and
+// color now live on the device, so those controls were removed.)
 const orientationOptions: SegmentedOption<string>[] = [
   { value: 'landscape', label: 'Landscape', icon: IconLandscape },
   { value: 'portrait', label: 'Portrait', icon: IconPortrait },
-];
-
-const colorModeOptions: SegmentedOption<string>[] = [
-  { value: 'monochrome', label: 'Monochrome', icon: IconMoon },
-  { value: 'color', label: 'Color', icon: IconSun },
+  { value: 'both', label: 'Both' },
 ];
 
 const borderStyleOptions: { value: string; label: string }[] = [
@@ -135,22 +132,6 @@ const isTransparent = computed<boolean>({
   },
 });
 
-// Swap width/height when orientation changes to keep dimensions consistent
-watch(orientation, (newVal, oldVal) => {
-  if (newVal !== oldVal) {
-    const w = resolutionWidth.value;
-    const h = resolutionHeight.value;
-    const isLandscape = newVal === 'landscape';
-    if (isLandscape && h > w) {
-      resolutionWidth.value = h;
-      resolutionHeight.value = w;
-    } else if (!isLandscape && w > h) {
-      resolutionWidth.value = h;
-      resolutionHeight.value = w;
-    }
-  }
-});
-
 async function loadAll() {
   try {
     const [dash, tmpls, allLayouts, widgets, dashWidgets] = await Promise.all([
@@ -168,10 +149,7 @@ async function loadAll() {
 
     name.value = dash.name;
     layoutId.value = dash.layoutId;
-    resolutionWidth.value = dash.resolutionWidth;
-    resolutionHeight.value = dash.resolutionHeight;
     orientation.value = dash.orientation;
-    colorMode.value = dash.colorMode;
     boxBorderStyle.value = dash.boxBorderStyle;
     boxBorderWidth.value = dash.boxBorderWidth;
     boxBorderColor.value = dash.boxBorderColor;
@@ -219,10 +197,7 @@ async function handleSaveDetails() {
     const result = await updateDashboard(dashboardId.value, {
       name: name.value.trim(),
       layoutId: typeof layoutId.value === 'number' ? layoutId.value : undefined,
-      resolutionWidth: resolutionWidth.value,
-      resolutionHeight: resolutionHeight.value,
       orientation: orientation.value,
-      colorMode: colorMode.value,
       boxBorderStyle: boxBorderStyle.value,
       boxBorderWidth: boxBorderWidth.value,
       boxBorderColor: boxBorderColor.value,
@@ -394,45 +369,25 @@ watch(dashboardId, () => {
           </div>
 
           <div class="form-group">
-            <label for="dash-width">Width</label>
-            <input
-              id="dash-width"
-              v-model.number="resolutionWidth"
-              type="number"
-              min="1"
-              data-testid="dashboard-width"
-            />
-          </div>
-          <div class="form-group">
-            <label for="dash-height">Height</label>
-            <input
-              id="dash-height"
-              v-model.number="resolutionHeight"
-              type="number"
-              min="1"
-              data-testid="dashboard-height"
-            />
-          </div>
-          <div class="form-group">
-            <label id="dash-orient-label">Orientation</label>
+            <label id="dash-orient-label">
+              <span class="label-with-info">
+                Device Compatibility
+                <AppInfoTooltip
+                  label="About Device Compatibility"
+                  :text="DEVICE_COMPATIBILITY_HINT"
+                  data-testid="dashboard-orientation-info"
+                />
+              </span>
+            </label>
             <AppSegmented
               v-model="orientation"
               :options="orientationOptions"
-              aria-label="Orientation"
+              aria-label="Device Compatibility"
               data-testid="dashboard-orientation"
             />
           </div>
-          <div class="form-group">
-            <label id="dash-cm-label">Color Mode</label>
-            <AppSegmented
-              v-model="colorMode"
-              :options="colorModeOptions"
-              aria-label="Color Mode"
-              data-testid="dashboard-color-mode"
-            />
-          </div>
 
-          <div class="form-group form-grid__full">
+          <div class="form-group">
             <label for="dash-refresh">Refresh Interval (minutes)</label>
             <input
               id="dash-refresh"
@@ -631,6 +586,12 @@ watch(dashboardId, () => {
 .section-subheading {
   font-size: var(--font-md);
   margin-bottom: var(--space-2);
+}
+
+.label-with-info {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 
 .form-actions {

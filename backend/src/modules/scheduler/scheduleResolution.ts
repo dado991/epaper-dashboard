@@ -378,16 +378,24 @@ export async function deleteScheduleEntry(db: DbClient, scheduleId: number): Pro
  * Phase 2 page-default / page-schedule paths.
  *
  * Screen-specific fields (resolution, color) now live only on the device, so
- * orientation is the sole dashboard property that must match the device. A
- * dashboard laid out in landscape can't be shown on a portrait device (and
- * vice versa), so a mismatch is rejected with a clear 400-style error.
+ * orientation is the sole dashboard property that gates the binding — it acts
+ * as the dashboard's Device_Compatibility filter. A dashboard laid out in
+ * landscape can't be shown on a portrait device (and vice versa), so a mismatch
+ * is rejected with a clear 400-style error.
  *
- * @throws OrientationMismatchError when the two orientations differ.
+ * The dashboard side may be `'both'`, meaning the dashboard is compatible with
+ * either device orientation; such a dashboard binds to any device. The device
+ * side is always a concrete `'landscape' | 'portrait'`.
+ *
+ * @throws OrientationMismatchError when the dashboard is orientation-locked to
+ *   the opposite of the device.
  */
 export function assertOrientationMatch(
   dashboardOrientation: string,
   deviceOrientation: string,
 ): void {
+  // A 'both'-compatible dashboard fits any device orientation.
+  if (dashboardOrientation === 'both') return;
   if (dashboardOrientation !== deviceOrientation) {
     throw new OrientationMismatchError(dashboardOrientation, deviceOrientation);
   }
