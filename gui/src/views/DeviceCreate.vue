@@ -7,6 +7,7 @@ import {
   listLayouts,
   setPageDefault,
   resolveImageBaseUrl,
+  isDashboardCompatible,
   ApiError,
   type Dashboard,
   type Layout,
@@ -165,7 +166,9 @@ async function handleSubmit() {
       const [allDashboards, allLayouts] = await Promise.all([listDashboards(), listLayouts()]);
       layouts.value = allLayouts;
       // Orientation-only compatibility match (Req 1.6).
-      compatibleDashboards.value = allDashboards.filter((d) => d.orientation === orientation.value);
+      compatibleDashboards.value = allDashboards.filter((d) =>
+        isDashboardCompatible(d.orientation, orientation.value),
+      );
     } catch {
       // If we can't load dashboards, still allow proceeding
       compatibleDashboards.value = [];

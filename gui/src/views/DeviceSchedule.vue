@@ -12,6 +12,7 @@ import {
   createPageSchedule,
   updatePageSchedule,
   deletePageSchedule,
+  isDashboardCompatible,
   ApiError,
   type Device,
   type Dashboard,
@@ -113,7 +114,9 @@ onMounted(async () => {
     device.value = dev;
     layouts.value = allLayouts;
     // Orientation-only compatibility match (Req 1.6).
-    compatibleDashboards.value = allDashboards.filter((d) => d.orientation === dev.orientation);
+    compatibleDashboards.value = allDashboards.filter((d) =>
+      isDashboardCompatible(d.orientation, dev.orientation),
+    );
 
     await loadPages();
   } catch {

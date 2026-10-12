@@ -502,6 +502,21 @@ export interface Dashboard {
   widgets?: DashboardWidget[];
 }
 
+/**
+ * Whether a dashboard is compatible with a device, matching the backend's
+ * `assertOrientationMatch` (scheduler/scheduleResolution.ts): a 'both'
+ * dashboard fits any device orientation; otherwise the orientations must be
+ * equal. This is the single source of truth for the GUI's compatibility
+ * filters — do not reintroduce inline `d.orientation === device.orientation`
+ * checks, which incorrectly drop 'both' dashboards (Req 1.6).
+ */
+export function isDashboardCompatible(
+  dashboardOrientation: string,
+  deviceOrientation: string,
+): boolean {
+  return dashboardOrientation === 'both' || dashboardOrientation === deviceOrientation;
+}
+
 export interface LayoutTemplate {
   label: string;
   slotCount: number;

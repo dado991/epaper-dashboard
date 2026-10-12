@@ -10,6 +10,7 @@ import {
   listDevicePages,
   setPageDefault,
   resolveImageBaseUrl,
+  isDashboardCompatible,
   ApiError,
   type Dashboard,
   type Layout,
@@ -158,7 +159,9 @@ onMounted(async () => {
     // Load compatible dashboards for assignment — orientation-only match (Req 1.6).
     const [allDashboards, allLayouts] = await Promise.all([listDashboards(), listLayouts()]);
     layouts.value = allLayouts;
-    compatibleDashboards.value = allDashboards.filter((d) => d.orientation === device.orientation);
+    compatibleDashboards.value = allDashboards.filter((d) =>
+      isDashboardCompatible(d.orientation, device.orientation),
+    );
 
     // The per-device default dashboard is page 0's default (Phase 2). Load the
     // pages and pre-select page 0's current default, if any.
