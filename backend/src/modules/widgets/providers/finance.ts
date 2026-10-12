@@ -162,6 +162,11 @@ interface FinanceQuoteResponse {
  */
 export const financeProvider: WidgetProvider<FinanceConfig, FinanceData> = {
   type: 'finance',
+  dataPolicy: 'remote',
+  // The Yahoo Finance (yfapi.net) backend enforces a daily request quota.
+  dailyQuota(): boolean {
+    return true;
+  },
 
   /**
    * Fetches a single batch quote for the unique configured symbols and resolves

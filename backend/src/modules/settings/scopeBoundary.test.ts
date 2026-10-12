@@ -57,7 +57,7 @@ async function seedWidget(db: DbClient): Promise<number> {
       name: 'Living room weather',
       type: 'weather',
       config: JSON.stringify({ provider: 'met-no', latitude: 41.9, longitude: 12.5 }),
-      refreshIntervalSeconds: 3600,
+      minFetchIntervalSeconds: 3600,
       lastFetchStatus: 'pending',
     })
     .returning();

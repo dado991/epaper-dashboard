@@ -19,8 +19,7 @@ import type { Logger } from 'pino';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { recordEvent } from '../events/recorder.js';
-import { getProvider } from '../widgets/providers/index.js';
-import { classifyDataSource } from '../widgets/dataSource.js';
+import { refreshDueWidgets } from '../widgets/fetchService.js';
 import type { ProviderContext } from '../widgets/providers/types.js';
 import {
   applyConversionPipeline,
@@ -30,6 +29,7 @@ import {
   type DeviceRenderProfile,
   type ImageFormat,
 } from './pipeline.js';
+import { buildRenderSnapshot, registerSnapshot } from './renderSnapshot.js';
 
 /**
  * Render fetcher function shape; injected for testability
@@ -48,55 +48,6 @@ export interface DashboardRendererOptions {
   /** Injectable screenshot fetcher; defaults to an HTTP call to the render service. */
   fetcher: RenderFetcher;
   logger?: Logger;
-}
-
-/**
- * Determines if a widget is due for a data fetch.
- *
- * The static/live gate is authoritative: `'static'` widgets (per
- * {@link classifyDataSource}) are never scheduled for a fetch, regardless of
- * their stored interval. For `'live'` widgets, staleness is decided from
- * `lastFetchedAt` and `refreshIntervalSeconds`.
- *
- * Lives inside the dashboard renderer so it is self-contained.
- */
-export function isWidgetDue(
-  widget: { type: string; config: string; lastFetchedAt: string | null; refreshIntervalSeconds: number },
-  now: Date = new Date(),
-): boolean {
-  const { type, config, lastFetchedAt, refreshIntervalSeconds } = widget;
-
-  // Static widgets carry no refreshable data — never due (single source of
-  // truth = classifyDataSource, not the derived interval).
-  let parsedConfig: unknown;
-  try {
-    parsedConfig = JSON.parse(config);
-  } catch {
-    parsedConfig = {};
-  }
-  if (classifyDataSource(type, parsedConfig) === 'static') {
-    return false;
-  }
-
-  // Defensive: a live widget with a zero interval has no cadence to fetch on.
-  if (refreshIntervalSeconds === 0) {
-    return false;
-  }
-
-  if (!lastFetchedAt) {
-    // Never fetched — immediately due
-    return true;
-  }
-
-  const lastFetched = new Date(lastFetchedAt).getTime();
-  if (isNaN(lastFetched)) {
-    // Invalid date — treat as never fetched
-    return true;
-  }
-
-  const elapsedMs = now.getTime() - lastFetched;
-  const intervalMs = refreshIntervalSeconds * 1000;
-  return elapsedMs >= intervalMs;
 }
 
 export class DashboardRenderer {
@@ -208,13 +159,28 @@ export class DashboardRenderer {
       return null;
     }
 
-    // Refresh due widget data so the preview reflects current content.
-    await this.refreshDueWidgets(dashboardId);
+    // The preview path does NOT fetch (remote widgets render from their stored
+    // data). Build a device-less snapshot sized to the preview profile, then
+    // hand the render service a single-use token (Req 2.3). Building a snapshot
+    // keeps previews on the one rendering code path shared with device renders.
+    const ctx = await this.getProviderContext();
+    const built = await buildRenderSnapshot(
+      this.db,
+      dashboardId,
+      { width: profile.resolutionWidth, height: profile.resolutionHeight },
+      ctx,
+      null,
+      { logger: this.logger },
+    );
+    if (built.snapshot === null) {
+      this.logger?.error(
+        `Could not build render snapshot for dashboard ${dashboardId} preview (${built.reason})`,
+      );
+      return null;
+    }
 
-    // Size the render document via explicit dimensions (no `?device=` lookup).
-    const renderUrl =
-      `${this.internalRenderBaseUrl}/internal/render/${dashboardId}` +
-      `?w=${profile.resolutionWidth}&h=${profile.resolutionHeight}`;
+    const token = registerSnapshot(built.snapshot);
+    const renderUrl = `${this.internalRenderBaseUrl}/internal/render/${dashboardId}?snapshot=${token}`;
 
     let screenshot: Buffer;
     try {
@@ -325,13 +291,47 @@ export class DashboardRenderer {
       return null;
     }
 
-    // 2–4. Refresh any due widget data for this dashboard (Req 10.1–10.3).
-    await this.refreshDueWidgets(dashboardId);
+    // 2–4. Refresh any due widget data for this dashboard FIRST (Req 4.1), so a
+    // remote widget's stored `lastDataJson` is current before the snapshot
+    // reads it. The due-check + fetch step is owned by the widgets module
+    // (`fetchService.refreshDueWidgets`); the renderer only decides WHEN to run
+    // it (before building the snapshot) and supplies the provider context.
+    const ctx = await this.getProviderContext();
+    const assignments = await this.db.query.dashboardWidgets.findMany({
+      where: eq(schema.dashboardWidgets.dashboardId, dashboardId),
+    });
+    await refreshDueWidgets(
+      this.db,
+      assignments.map((a) => a.widgetId),
+      ctx,
+      { logger: this.logger },
+    );
 
-    // 5. Always perform the screenshot-and-conversion step (Req 11.1, 11.2).
-    // The render HTML is sized to the device via the `?device=` query param
-    // (the render service consumes this — GET /internal/render/:dashboardId?device=:deviceId).
-    const renderUrl = `${this.internalRenderBaseUrl}/internal/render/${dashboardId}?device=${deviceId}`;
+    // 5. Build the per-render snapshot (Req 2.3): gather the layout, box style,
+    // language and fully-resolved slot data once, in the backend, so the
+    // screenshot reflects exactly these values. Computed widgets are calculated
+    // in memory now; remote widgets read the stored data just refreshed above.
+    const built = await buildRenderSnapshot(
+      this.db,
+      dashboardId,
+      { width: device.resolutionWidth, height: device.resolutionHeight },
+      ctx,
+      deviceId,
+      { logger: this.logger },
+    );
+    if (built.snapshot === null) {
+      this.logger?.error(
+        `Could not build render snapshot for dashboard ${dashboardId}, device ${deviceId} (${built.reason})`,
+      );
+      return null;
+    }
+
+    // 6. Always perform the screenshot-and-conversion step (Req 11.1, 11.2).
+    // Register the snapshot and point the render service at the single-use
+    // token — GET /internal/render/:dashboardId?snapshot=:token. The token only
+    // travels the internal Docker network.
+    const token = registerSnapshot(built.snapshot);
+    const renderUrl = `${this.internalRenderBaseUrl}/internal/render/${dashboardId}?snapshot=${token}`;
 
     // Resolution comes from the Device_Profile, not the dashboard.
     let screenshot: Buffer;
@@ -348,7 +348,7 @@ export class DashboardRenderer {
       return null;
     }
 
-    // 6. Delegate conversion + persistence to the pipeline, driven by the
+    // 7. Delegate conversion + persistence to the pipeline, driven by the
     // device's render profile and keyed by (dashboardId, deviceId).
     const deviceProfile: DeviceRenderProfile = {
       colorModel: device.colorModel,
@@ -370,106 +370,6 @@ export class DashboardRenderer {
     );
 
     return result;
-  }
-
-  /**
-   * Fetches a single widget's provider data.
-   *
-   * On success: updates lastDataJson, lastFetchedAt, lastFetchStatus = 'ok'.
-   * On failure: preserves lastDataJson, updates lastFetchedAt, sets
-   *             lastFetchStatus = 'error' (Requirement 10.2).
-   */
-  private async fetchWidgetData(
-    widget: typeof schema.widgets.$inferSelect,
-    ctx: ProviderContext,
-    now: Date,
-  ): Promise<void> {
-    const provider = getProvider(widget.type);
-    if (!provider) {
-      this.logger?.warn(
-        `No provider registered for widget type: ${widget.type} (widget ${widget.id})`,
-      );
-      return;
-    }
-
-    let config: unknown;
-    try {
-      config = JSON.parse(widget.config);
-    } catch {
-      config = {};
-    }
-
-    try {
-      const data = await provider.fetch(config, ctx);
-
-      // Success: update data + timestamp + status (Req 10.2)
-      await this.db
-        .update(schema.widgets)
-        .set({
-          lastDataJson: JSON.stringify(data),
-          lastFetchedAt: now.toISOString(),
-          lastFetchStatus: 'ok',
-        })
-        .where(eq(schema.widgets.id, widget.id));
-
-      // Record a light, low-noise success event (no fetched payload — Req 3.2).
-      recordEvent(this.db, {
-        type: 'widget-fetch-success',
-        description: `Widget fetch ok: id ${widget.id} (${widget.name}) [${widget.type}]`,
-        widgetId: widget.id,
-      });
-    } catch (err) {
-      // Failure: preserve lastDataJson, record error status (Req 10.2)
-      this.logger?.error(
-        `Widget ${widget.id} (${widget.type}) fetch failed during dashboard render: ${err}`,
-      );
-
-      await this.db
-        .update(schema.widgets)
-        .set({
-          lastFetchedAt: now.toISOString(),
-          lastFetchStatus: 'error',
-        })
-        .where(eq(schema.widgets.id, widget.id));
-
-      // Record the failure with a bounded failure-reason summary (Req 3.3, 3.4).
-      recordEvent(this.db, {
-        type: 'widget-fetch-error',
-        description: `Widget fetch failed: id ${widget.id} (${widget.name}) [${widget.type}] — ${String(err).slice(0, 200)}`,
-        widgetId: widget.id,
-      });
-    }
-  }
-
-  /**
-   * Loads a dashboard's assigned widgets and fetches fresh data for the ones
-   * whose staleness gate says they are due (Req 10.1–10.3). Shared by the real
-   * render path and the ephemeral preview path so a preview reflects the same
-   * data a real render would use.
-   */
-  private async refreshDueWidgets(dashboardId: number): Promise<void> {
-    const assignments = await this.db.query.dashboardWidgets.findMany({
-      where: eq(schema.dashboardWidgets.dashboardId, dashboardId),
-    });
-
-    const widgetIds = assignments.map((a) => a.widgetId);
-    const widgetRows =
-      widgetIds.length > 0
-        ? await this.db.query.widgets.findMany({
-            where: (widgets, { inArray }) => inArray(widgets.id, widgetIds),
-          })
-        : [];
-
-    const ctx = await this.getProviderContext();
-    const now = new Date();
-
-    for (const widget of widgetRows) {
-      if (!isWidgetDue(widget, now)) {
-        // Not due — reuse cached lastDataJson (Req 10.3)
-        continue;
-      }
-      await this.fetchWidgetData(widget, ctx, now);
-    }
   }
 
   /**

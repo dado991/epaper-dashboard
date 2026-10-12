@@ -370,3 +370,33 @@ function invalidAxis(trackCount: number, kind: 'count' | 'nonpositive' | 'badsum
     }
   }
 }
+
+// --- Req 10.1: empty-slot placeholder background per render mode -----------
+//
+// Device renders must NOT emit the `#f5f5f5` empty-slot background (it dithers
+// into full-screen noise on the panel); dashboard previews MUST emit it so the
+// editor shows where unassigned slots are. `makeInput` leaves `slots` empty, so
+// every slot is an empty `.slot-empty` div, exercising the placeholder rule.
+describe('empty-slot placeholder CSS per mode (Req 10.1)', () => {
+  const EMPTY_SLOT_CSS = '.slot-empty {\n  background: #f5f5f5;\n}';
+
+  it("emits the #f5f5f5 .slot-empty background in mode: 'preview'", () => {
+    const html = renderDashboardHtml(makeInput({ layoutTemplate: 'single', mode: 'preview' }));
+    expect(html).toContain(EMPTY_SLOT_CSS);
+    // The empty slot div is present so the rule actually applies to something.
+    expect(html).toContain('class="slot slot-empty"');
+  });
+
+  it("omits the .slot-empty background in mode: 'device'", () => {
+    const html = renderDashboardHtml(makeInput({ layoutTemplate: 'single', mode: 'device' }));
+    expect(html).not.toContain(EMPTY_SLOT_CSS);
+    expect(html).not.toContain('background: #f5f5f5');
+    // The empty slot div itself is still emitted; only its background differs.
+    expect(html).toContain('class="slot slot-empty"');
+  });
+
+  it('defaults to device hygiene when mode is omitted (no placeholder)', () => {
+    const html = renderDashboardHtml(makeInput({ layoutTemplate: 'single' }));
+    expect(html).not.toContain('background: #f5f5f5');
+  });
+});

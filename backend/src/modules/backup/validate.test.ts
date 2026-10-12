@@ -421,10 +421,13 @@ function makeWidget(id: number): LogicalData['widgets'][number] {
     name: `Widget ${id}`,
     type: 'static_image',
     config: JSON.stringify({ imageSourceMode: 'url' }),
-    refreshIntervalSeconds: 10800,
+    minFetchIntervalSeconds: 10800,
     lastFetchedAt: null,
     lastDataJson: null,
     lastFetchStatus: null,
+    lastSuccessAt: null,
+    nextRetryAt: null,
+    fetchErrorCount: 0,
   };
 }
 

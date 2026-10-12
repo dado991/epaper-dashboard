@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
@@ -126,5 +129,80 @@ describe('admin Restore_Gate write guard (Req 9.2, 15.1)', () => {
     const resp = await admin.inject({ method: 'POST', url: '/api/does-not-exist' });
 
     expect(resp.statusCode).not.toBe(503);
+  });
+});
+
+/**
+ * Admin not-found handling (Req 10.2).
+ *
+ * An unmatched `/api/*` request must return HTTP 404 with a JSON body
+ * `{ error: 'Not found' }` so API clients get a real error instead of the SPA's
+ * index.html with a 200. Every other non-API path falls through to the SPA
+ * (index.html) so Vue Router can handle client-side navigation.
+ *
+ * The SPA fallback serves a real file, so the test points `guiRoot` at a temp
+ * directory containing a sentinel index.html; auth is disabled so the request
+ * reaches the not-found handler rather than the auth hook.
+ */
+describe('admin /api/* 404 vs SPA fallback (Req 10.2)', () => {
+  let app: FastifyInstance | undefined;
+  let cleanup: (() => void) | undefined;
+  let guiDir: string | undefined;
+
+  afterEach(async () => {
+    await app?.close();
+    app = undefined;
+    cleanup?.();
+    cleanup = undefined;
+    if (guiDir) {
+      rmSync(guiDir, { recursive: true, force: true });
+      guiDir = undefined;
+    }
+  });
+
+  const SPA_SENTINEL = '<!doctype html><title>spa-root-index</title>';
+
+  function buildAdminWithGui(): FastifyInstance {
+    guiDir = mkdtempSync(path.join(tmpdir(), 'epaper-gui-'));
+    writeFileSync(path.join(guiDir, 'index.html'), SPA_SENTINEL);
+    const { db, cleanup: dbCleanup } = createTestDb();
+    cleanup = dbCleanup;
+    const built = buildApp({
+      listener: 'admin',
+      db,
+      sessionSecret: SESSION_SECRET,
+      disableAuth: true,
+      guiRoot: guiDir,
+    });
+    app = built;
+    return built;
+  }
+
+  it('returns 404 JSON { error: "Not found" } for an unmatched /api/* path', async () => {
+    const admin = buildAdminWithGui();
+    const resp = await admin.inject({ method: 'GET', url: '/api/does-not-exist' });
+
+    expect(resp.statusCode).toBe(404);
+    expect(resp.headers['content-type']).toContain('application/json');
+    expect(resp.json()).toEqual({ error: 'Not found' });
+    // The SPA sentinel must NOT leak into an API 404.
+    expect(resp.body).not.toContain('spa-root-index');
+  });
+
+  it('returns 404 JSON for the bare /api path too', async () => {
+    const admin = buildAdminWithGui();
+    const resp = await admin.inject({ method: 'GET', url: '/api' });
+
+    expect(resp.statusCode).toBe(404);
+    expect(resp.json()).toEqual({ error: 'Not found' });
+  });
+
+  it('serves the SPA index.html for an unmatched non-API path', async () => {
+    const admin = buildAdminWithGui();
+    const resp = await admin.inject({ method: 'GET', url: '/some/client/route' });
+
+    expect(resp.statusCode).toBe(200);
+    expect(resp.headers['content-type']).toContain('text/html');
+    expect(resp.body).toContain('spa-root-index');
   });
 });

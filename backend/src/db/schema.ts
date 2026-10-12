@@ -160,13 +160,21 @@ export const widgets = sqliteTable('widgets', {
   type: text('type').notNull(),
   // JSON
   config: text('config').notNull(),
-  // seconds; default 3h per design doc
-  refreshIntervalSeconds: integer('refresh_interval_seconds').notNull().default(10800),
+  // Minimum seconds between remote fetches (the fetch "floor"); 0 = no limit.
+  // Default 900s (15 min). Static/computed widgets carry 0 (never fetched).
+  minFetchIntervalSeconds: integer('min_fetch_interval_seconds').notNull().default(900),
   lastFetchedAt: text('last_fetched_at'),
   // JSON, cached last-good data
   lastDataJson: text('last_data_json'),
   // 'ok' | 'error' | 'pending'
   lastFetchStatus: text('last_fetch_status'),
+  // ISO-8601 timestamp of the last successful fetch (null until first success).
+  lastSuccessAt: text('last_success_at'),
+  // ISO-8601 timestamp before which the widget must not be retried after a
+  // failure (null when not in backoff).
+  nextRetryAt: text('next_retry_at'),
+  // Consecutive fetch-failure count driving the retry backoff; reset to 0 on success.
+  fetchErrorCount: integer('fetch_error_count').notNull().default(0),
 });
 
 export const dashboardWidgets = sqliteTable(

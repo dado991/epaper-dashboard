@@ -179,10 +179,10 @@ function insertAll(sqlite: Database.Database, data: LogicalData): void {
   );
   const insertWidget = sqlite.prepare(
     `INSERT INTO widgets
-       (id, name, type, config, refresh_interval_seconds,
+       (id, name, type, config, min_fetch_interval_seconds,
         last_fetched_at, last_data_json, last_fetch_status)
      VALUES
-       (@id, @name, @type, @config, @refreshIntervalSeconds,
+       (@id, @name, @type, @config, @minFetchIntervalSeconds,
         @lastFetchedAt, @lastDataJson, @lastFetchStatus)`,
   );
   const insertDevice = sqlite.prepare(

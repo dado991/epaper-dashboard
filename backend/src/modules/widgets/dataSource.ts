@@ -1,38 +1,40 @@
 /**
  * Widget data-source classification — the single source of truth for the
- * "static vs live" distinction used across the backend and GUI.
+ * static / computed / remote distinction used across the backend and GUI.
  *
- * Kept dependency-free (no DB, no provider, no render imports) so it can be
- * imported anywhere — the widgets service, the dashboard renderer, and routes —
- * without creating import cycles.
+ * The authoritative definition lives on each provider (its `dataPolicy` /
+ * `resolveDataPolicy`); this module resolves it via the provider registry so
+ * all other checks (forcing no fetch interval, gating fetches, hiding the
+ * manual-refresh action, GUI badges) derive from one place and can never drift.
  */
+
+import { resolveProviderDataPolicy } from './providers/index.js';
+import type { DataPolicy } from './providers/types.js';
 
 /**
  * A widget's data source classification.
  *
- * - `'static'`: carries no refreshable data. It never goes through a provider
- *   fetch, is never scheduled, and cannot be manually refreshed. Today this is
- *   `static_text` and `static_image` in upload mode.
- * - `'live'`: has data that is (re)computed or fetched on a schedule. This
- *   includes network-backed widgets (google_calendar, weather, immich,
- *   url-mode static_image) as well as no-network-but-recomputed widgets
- *   (datetime, countdown).
+ * - `'static'`:   carries no refreshable data. Never fetched, never scheduled,
+ *                 and cannot be manually refreshed. Content comes only from
+ *                 config (e.g. `static_text`, upload-mode `static_image`).
+ * - `'computed'`: data is derived locally with NO network, recomputed at render
+ *                 time (e.g. `datetime`, `countdown`, `world_clocks`). Never
+ *                 persisted; has no fetch interval and no manual refresh.
+ * - `'remote'`:   data is fetched from an external or LAN service, subject to
+ *                 the per-widget minimum fetch interval (e.g. google_calendar,
+ *                 weather, immich, home_assistant, finance, url-mode
+ *                 static_image).
  */
-export type WidgetDataSource = 'static' | 'live';
+export type WidgetDataSource = DataPolicy;
 
 /**
- * Classifies a widget as `'static'` or `'live'` from its type and config.
+ * Classifies a widget as `'static'`, `'computed'` or `'remote'` from its type
+ * and config, by resolving the registered provider's data policy.
  *
- * This is the authoritative definition of static-ness. All other checks
- * (forcing a zero refresh interval, gating scheduler fetches, hiding the
- * manual-refresh action) derive from this single function so they can never
- * drift apart.
+ * This is the authoritative classifier. An unknown type resolves to `'remote'`
+ * (the registry's safe default), so a missing provider surfaces as a fetch
+ * error rather than being silently treated as static.
  */
 export function classifyDataSource(type: string, config: unknown): WidgetDataSource {
-  if (type === 'static_text') return 'static';
-  if (type === 'static_image') {
-    const cfg = (config ?? {}) as Record<string, unknown>;
-    return cfg.imageSourceMode === 'upload' ? 'static' : 'live';
-  }
-  return 'live';
+  return resolveProviderDataPolicy(type, config);
 }

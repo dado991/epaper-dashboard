@@ -1026,6 +1026,7 @@ export function createImmichProvider(
 
   return {
     type: 'immich',
+    dataPolicy: 'remote',
 
     async fetch(config: ImmichConfig, _ctx: ProviderContext): Promise<ImmichData> {
       // Resolve the connection once, up front, so a missing URL/key fails with

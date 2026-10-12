@@ -7,6 +7,15 @@ import { buildApp } from '../../app.js';
 import { createTestDb } from '../../db/testHelpers.js';
 import * as schema from '../../db/schema.js';
 import type { DbClient } from '../../db/client.js';
+import type { ProviderContext } from '../widgets/providers/types.js';
+import { buildRenderSnapshot, registerSnapshot } from './renderSnapshot.js';
+
+const CTX: ProviderContext = {
+  timezone: 'UTC',
+  unitSystem: 'metric',
+  language: 'en',
+  locale: 'en',
+};
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -193,6 +202,121 @@ describe('Internal render endpoint: GET /internal/render/:dashboardId', () => {
     // Should NOT reference any remote URLs
     expect(html).not.toContain('https://fonts.googleapis.com');
     expect(html).not.toContain('https://cdn');
+  });
+
+  // ── Snapshot token path (Req 2.3) ──────────────────────────────────────
+
+  it('renders from a registered snapshot token (?snapshot=)', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    const { dashboard } = await seedDashboard(db);
+    const device = await seedDevice(db);
+
+    // Build and register a device-targeted snapshot, exactly as the renderer
+    // does, then point the route at the single-use token.
+    const built = await buildRenderSnapshot(
+      db,
+      dashboard.id,
+      { width: device.resolutionWidth, height: device.resolutionHeight },
+      CTX,
+      device.id,
+    );
+    expect(built.snapshot).not.toBeNull();
+    const token = registerSnapshot(built.snapshot!);
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/render/${dashboard.id}?snapshot=${token}`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toContain('text/html');
+    const html = response.body;
+    // Rendered from the snapshot's captured slot data.
+    expect(html).toContain('Hello World');
+    expect(html).toContain('New Year 2030');
+    // Sized to the snapshot's resolution.
+    expect(html).toContain('width: 800px');
+    expect(html).toContain('height: 480px');
+    // A device-targeted snapshot renders in device mode: no empty-slot
+    // placeholder background (Req 10.1).
+    expect(html).not.toContain('.slot-empty {');
+  });
+
+  it('a device-less snapshot renders in preview mode (empty-slot placeholder)', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    // A 2x1 dashboard with no widgets assigned → both slots are empty.
+    const layoutId = await builtinLayoutId(db, '2x1');
+    const [dashboard] = await db
+      .insert(schema.dashboards)
+      .values({ name: 'Preview Dashboard', layoutId, orientation: 'landscape' })
+      .returning();
+
+    const built = await buildRenderSnapshot(
+      db,
+      dashboard!.id,
+      { width: 800, height: 480 },
+      CTX,
+      null,
+    );
+    const token = registerSnapshot(built.snapshot!);
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/render/${dashboard!.id}?snapshot=${token}`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    // Device-less snapshot → preview mode → empty-slot placeholder present.
+    expect(response.body).toContain('.slot-empty {');
+  });
+
+  it('consumes the snapshot token single-use (second read → 404)', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    const { dashboard } = await seedDashboard(db);
+    const device = await seedDevice(db);
+    const built = await buildRenderSnapshot(
+      db,
+      dashboard.id,
+      { width: device.resolutionWidth, height: device.resolutionHeight },
+      CTX,
+      device.id,
+    );
+    const token = registerSnapshot(built.snapshot!);
+
+    const first = await app.inject({
+      method: 'GET',
+      url: `/internal/render/${dashboard.id}?snapshot=${token}`,
+    });
+    expect(first.statusCode).toBe(200);
+
+    // The token was deleted on first read, so a second use must 404.
+    const second = await app.inject({
+      method: 'GET',
+      url: `/internal/render/${dashboard.id}?snapshot=${token}`,
+    });
+    expect(second.statusCode).toBe(404);
+    expect(second.json()).toEqual({ error: 'Snapshot not found or expired' });
+  });
+
+  it('returns 404 for an unknown snapshot token', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    const { dashboard } = await seedDashboard(db);
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/render/${dashboard.id}?snapshot=does-not-exist`,
+    });
+
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ error: 'Snapshot not found or expired' });
   });
 
   it('returns 404 for a non-existent dashboard', async () => {
@@ -495,5 +619,218 @@ describe('Internal render endpoint: GET /internal/render/:dashboardId', () => {
     expect(response.statusCode).toBe(404);
     await imageApp.close();
     c2();
+  });
+});
+
+describe('Internal widget-preview endpoint: GET /internal/widget-preview/:id', () => {
+  let cleanup: (() => void) | undefined;
+
+  afterEach(() => {
+    cleanup?.();
+    cleanup = undefined;
+  });
+
+  // -------------------------------------------------------------------------
+  // Requirement 2.6: computed widget previews are computed at preview time.
+  // A Computed_Widget's preview must reflect the moment the preview is
+  // generated, never the (potentially hours-old) persisted lastDataJson.
+  // -------------------------------------------------------------------------
+  it('computes a computed widget (datetime) fresh at preview time, ignoring stale lastDataJson', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    // A stale persisted snapshot from a year ago. If the preview incorrectly
+    // read lastDataJson, this ISO would surface in the rendered <time> tag.
+    const staleIso = '2020-01-01T00:00:00.000Z';
+    const [widget] = await db
+      .insert(schema.widgets)
+      .values({
+        name: 'Clock',
+        type: 'datetime',
+        config: JSON.stringify({ formatPattern: 'YYYY-MM-DDTHH:mm:ss' }),
+        lastDataJson: JSON.stringify({ iso: staleIso, formatted: '2020-01-01 (stale)' }),
+        lastFetchStatus: 'ok',
+      })
+      .returning();
+
+    const before = Date.now();
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/widget-preview/${widget!.id}`,
+    });
+    const after = Date.now();
+
+    expect(response.statusCode).toBe(200);
+    const html = response.body;
+
+    // The stale persisted data must NOT appear in the preview.
+    expect(html).not.toContain(staleIso);
+    expect(html).not.toContain('(stale)');
+
+    // The rendered <time datetime="..."> must carry a freshly-computed ISO
+    // within the request window — proving data was computed at preview time.
+    const match = html.match(/datetime="([^"]+)"/);
+    expect(match).not.toBeNull();
+    const renderedMs = new Date(match![1]!).getTime();
+    expect(renderedMs).toBeGreaterThanOrEqual(before - 1000);
+    expect(renderedMs).toBeLessThanOrEqual(after + 1000);
+  });
+
+  // -------------------------------------------------------------------------
+  // Static widget previews likewise come from the provider (config), not from
+  // a diverged persisted lastDataJson.
+  // -------------------------------------------------------------------------
+  it('computes a static widget (static_text) fresh from config, ignoring stale lastDataJson', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    const [widget] = await db
+      .insert(schema.widgets)
+      .values({
+        name: 'Label',
+        type: 'static_text',
+        config: JSON.stringify({ text: 'Fresh config text' }),
+        // A diverged, stale snapshot — must not leak into the preview.
+        lastDataJson: JSON.stringify({ text: 'Old stale text' }),
+        lastFetchStatus: 'ok',
+      })
+      .returning();
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/widget-preview/${widget!.id}`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    const html = response.body;
+    expect(html).toContain('Fresh config text');
+    expect(html).not.toContain('Old stale text');
+  });
+
+  // -------------------------------------------------------------------------
+  // Remote widgets keep their established behaviour: on a fetch failure with
+  // no config override, the preview falls back to the stored lastDataJson so
+  // it can still show the last-good data. The finance provider throws before
+  // any network call when the API key is missing, giving a deterministic
+  // offline failure.
+  // -------------------------------------------------------------------------
+  it('falls back to stored lastDataJson for a remote widget when the live fetch fails (no override)', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    const storedData = {
+      quotes: [
+        {
+          symbol: 'ACME',
+          name: 'Acme Corp',
+          available: true,
+          price: 123.45,
+          currency: 'USD',
+          changePercent: 1.5,
+        },
+      ],
+      walletMixedCurrency: false,
+      generatedAt: '2024-01-01T00:00:00.000Z',
+      labels: {
+        unavailable: 'N/A',
+        walletTotal: 'Total',
+        mixedCurrency: 'mixed',
+      },
+    };
+
+    const [widget] = await db
+      .insert(schema.widgets)
+      .values({
+        name: 'Portfolio',
+        type: 'finance',
+        // No apiKey → finance provider.fetch throws synchronously (offline).
+        config: JSON.stringify({ holdings: [{ symbol: 'ACME' }] }),
+        lastDataJson: JSON.stringify(storedData),
+        lastFetchStatus: 'ok',
+      })
+      .returning();
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/widget-preview/${widget!.id}`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    // The stored last-good data was used as the fallback and rendered.
+    expect(response.body).toContain('Acme Corp');
+  });
+
+  // -------------------------------------------------------------------------
+  // When a config override is present, a remote fetch failure is NOT masked by
+  // stored data — the caller is explicitly testing the overridden config.
+  // -------------------------------------------------------------------------
+  it('does not fall back to stored data for a remote widget when a config override is present', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    const storedData = {
+      quotes: [
+        {
+          symbol: 'ACME',
+          name: 'Acme Corp',
+          available: true,
+          price: 1,
+          currency: 'USD',
+          changePercent: 0,
+        },
+      ],
+      walletMixedCurrency: false,
+      generatedAt: '2024-01-01T00:00:00.000Z',
+      labels: { unavailable: 'N/A', walletTotal: 'Total', mixedCurrency: 'mixed' },
+    };
+
+    const [widget] = await db
+      .insert(schema.widgets)
+      .values({
+        name: 'Portfolio',
+        type: 'finance',
+        config: JSON.stringify({ apiKey: 'k', holdings: [{ symbol: 'ACME' }] }),
+        lastDataJson: JSON.stringify(storedData),
+        lastFetchStatus: 'ok',
+      })
+      .returning();
+
+    // Override omits the apiKey → fetch throws; with an override the stored
+    // last-good data must NOT be used.
+    const override = encodeURIComponent(JSON.stringify({ holdings: [{ symbol: 'ACME' }] }));
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/widget-preview/${widget!.id}?config=${override}`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).not.toContain('Acme Corp');
+  });
+
+  it('returns 400 for an invalid widget ID', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+    void db;
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/internal/widget-preview/abc',
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: 'Invalid widget ID' });
+  });
+
+  it('returns 404 for a non-existent widget', async () => {
+    const { app, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/internal/widget-preview/9999',
+    });
+
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ error: 'Widget not found' });
   });
 });

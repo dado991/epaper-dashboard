@@ -1,7 +1,9 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import fc from 'fast-check';
 import type { FastifyInstance } from 'fastify';
-import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../../app.js';
 import { createTestDb } from '../../db/testHelpers.js';
+import { getProvider } from './providers/index.js';
 
 const SESSION_SECRET = 'test-secret-at-least-32-characters-long';
 
@@ -68,7 +70,7 @@ describe('widget routes', () => {
     expect(created.name).toBe('My Static Text');
     expect(created.type).toBe('static_text');
     expect(created.config).toEqual({ text: 'Hello, world!' });
-    expect(created.refreshIntervalMinutes).toBe(0);
+    expect(created.minFetchIntervalMinutes).toBe(0);
     expect(created.lastFetchStatus).toBe('pending');
 
     // Read
@@ -342,50 +344,167 @@ describe('widget routes', () => {
     await app.close();
   });
 
-  it('POST /api/widgets/:id/refresh fetches and persists provider data', async () => {
+  it('POST /api/widgets/:id/refresh fetches and persists provider data (Req 3.8)', async () => {
     const { app, cleanup: c } = setupApp();
     cleanup = c;
     const cookie = await authenticatedCookie(app);
 
-    // A countdown widget resolves without any external network call and has a
-    // non-zero refresh interval, so it is refreshable.
+    // A remote widget (weather) is refreshable. Spy on the provider fetch so no
+    // real network call is made — the route delegates to fetchWidgetNow.
+    const provider = getProvider('weather')!;
+    const spy = vi.spyOn(provider, 'fetch').mockResolvedValue({ tempC: 21 });
+
+    try {
+      const createRes = await app.inject({
+        method: 'POST',
+        url: '/api/widgets',
+        headers: { cookie },
+        payload: {
+          name: 'Weather Widget',
+          type: 'weather',
+          config: { provider: 'metno', lat: 0, lon: 0 },
+          refreshIntervalMinutes: 60,
+        },
+      });
+      expect(createRes.statusCode).toBe(201);
+      const widget = createRes.json();
+      // Not yet fetched.
+      expect(widget.lastFetchedAt).toBeNull();
+
+      const refreshRes = await app.inject({
+        method: 'POST',
+        url: `/api/widgets/${widget.id}/refresh`,
+        headers: { cookie },
+      });
+      expect(refreshRes.statusCode).toBe(200);
+      const refreshed = refreshRes.json();
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(refreshed.lastFetchStatus).toBe('ok');
+      expect(refreshed.lastFetchedAt).toBeTruthy();
+      // Data was persisted (the mocked provider payload).
+      expect(refreshed.lastDataJson.tempC).toBe(21);
+
+      // The persisted data is visible via a subsequent GET.
+      const getRes = await app.inject({
+        method: 'GET',
+        url: `/api/widgets/${widget.id}`,
+        headers: { cookie },
+      });
+      expect(getRes.json().lastFetchStatus).toBe('ok');
+      expect(getRes.json().lastDataJson.tempC).toBe(21);
+    } finally {
+      spy.mockRestore();
+    }
+
+    await app.close();
+  });
+
+  it('refresh bypasses floor and backoff, always fetching (Req 3.8)', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+    const cookie = await authenticatedCookie(app);
+
+    const provider = getProvider('weather')!;
+    const spy = vi.spyOn(provider, 'fetch').mockResolvedValue({ tempC: 5 });
+
+    try {
+      const createRes = await app.inject({
+        method: 'POST',
+        url: '/api/widgets',
+        headers: { cookie },
+        payload: {
+          name: 'Weather Widget',
+          type: 'weather',
+          config: { provider: 'metno', lat: 0, lon: 0 },
+          refreshIntervalMinutes: 1440,
+        },
+      });
+      const widget = createRes.json();
+
+      // First refresh succeeds and sets lastSuccessAt (well within the 24h floor).
+      const first = await app.inject({
+        method: 'POST',
+        url: `/api/widgets/${widget.id}/refresh`,
+        headers: { cookie },
+      });
+      expect(first.statusCode).toBe(200);
+
+      // A second refresh, still deep inside the floor, must still fetch — manual
+      // refresh ignores Min_Fetch_Interval and any pending backoff.
+      const second = await app.inject({
+        method: 'POST',
+        url: `/api/widgets/${widget.id}/refresh`,
+        headers: { cookie },
+      });
+      expect(second.statusCode).toBe(200);
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+
+    await app.close();
+  });
+
+  it('refresh returns 502 when the provider fetch fails', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+    const cookie = await authenticatedCookie(app);
+
+    const provider = getProvider('weather')!;
+    const spy = vi.spyOn(provider, 'fetch').mockRejectedValue(new Error('upstream boom'));
+
+    try {
+      const createRes = await app.inject({
+        method: 'POST',
+        url: '/api/widgets',
+        headers: { cookie },
+        payload: {
+          name: 'Weather Widget',
+          type: 'weather',
+          config: { provider: 'metno', lat: 0, lon: 0 },
+          refreshIntervalMinutes: 60,
+        },
+      });
+      const widget = createRes.json();
+
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/widgets/${widget.id}/refresh`,
+        headers: { cookie },
+      });
+      expect(res.statusCode).toBe(502);
+      expect(res.json().error).toContain('Fetch failed');
+    } finally {
+      spy.mockRestore();
+    }
+
+    await app.close();
+  });
+
+  it('refresh returns 409 for a computed widget (Req 3.8)', async () => {
+    const { app, cleanup: c } = setupApp();
+    cleanup = c;
+    const cookie = await authenticatedCookie(app);
+
+    // countdown is a computed widget: derived in memory, never fetched.
     const createRes = await app.inject({
       method: 'POST',
       url: '/api/widgets',
       headers: { cookie },
       payload: {
-        name: 'Countdown Widget',
+        name: 'Countdown',
         type: 'countdown',
         config: { targetDate: '2099-12-31T23:59:59Z', label: 'Far Future' },
-        refreshIntervalMinutes: 60,
       },
     });
-    expect(createRes.statusCode).toBe(201);
     const widget = createRes.json();
-    // Not yet fetched.
-    expect(widget.lastFetchedAt).toBeNull();
 
-    const refreshRes = await app.inject({
+    const res = await app.inject({
       method: 'POST',
       url: `/api/widgets/${widget.id}/refresh`,
       headers: { cookie },
     });
-    expect(refreshRes.statusCode).toBe(200);
-    const refreshed = refreshRes.json();
-    expect(refreshed.lastFetchStatus).toBe('ok');
-    expect(refreshed.lastFetchedAt).toBeTruthy();
-    // Data was persisted (countdown fetch returns the computed countdown).
-    expect(refreshed.lastDataJson.label).toBe('Far Future');
-    expect(refreshed.lastDataJson.isPast).toBe(false);
-
-    // The persisted data is visible via a subsequent GET.
-    const getRes = await app.inject({
-      method: 'GET',
-      url: `/api/widgets/${widget.id}`,
-      headers: { cookie },
-    });
-    expect(getRes.json().lastFetchStatus).toBe('ok');
-    expect(getRes.json().lastDataJson.label).toBe('Far Future');
+    expect(res.statusCode).toBe(409);
 
     await app.close();
   });
@@ -422,7 +541,7 @@ describe('widget routes', () => {
       },
     });
     const widget = createRes.json();
-    expect(widget.refreshIntervalMinutes).toBe(0);
+    expect(widget.minFetchIntervalMinutes).toBe(0);
 
     const res = await app.inject({
       method: 'POST',
@@ -453,5 +572,316 @@ describe('widget routes', () => {
     expect(res.statusCode).toBe(401);
 
     await app.close();
+  });
+
+  describe('minFetchIntervalMinutes validation', () => {
+    const weatherConfig = { provider: 'openweathermap', lat: 0, lon: 0 };
+
+    it('accepts 0 (no limit) for a remote widget and stores it', async () => {
+      const { app, cleanup: c } = setupApp();
+      cleanup = c;
+      const cookie = await authenticatedCookie(app);
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/widgets',
+        headers: { cookie },
+        payload: {
+          name: 'Weather',
+          type: 'weather',
+          config: weatherConfig,
+          minFetchIntervalMinutes: 0,
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      expect(res.json().minFetchIntervalMinutes).toBe(0);
+
+      await app.close();
+    });
+
+    it('accepts 1440 (upper bound) for a remote widget', async () => {
+      const { app, cleanup: c } = setupApp();
+      cleanup = c;
+      const cookie = await authenticatedCookie(app);
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/widgets',
+        headers: { cookie },
+        payload: {
+          name: 'Weather',
+          type: 'weather',
+          config: weatherConfig,
+          minFetchIntervalMinutes: 1440,
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      expect(res.json().minFetchIntervalMinutes).toBe(1440);
+
+      await app.close();
+    });
+
+    it('defaults a remote widget to 15 min when no value is supplied', async () => {
+      const { app, cleanup: c } = setupApp();
+      cleanup = c;
+      const cookie = await authenticatedCookie(app);
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/widgets',
+        headers: { cookie },
+        payload: { name: 'Weather', type: 'weather', config: weatherConfig },
+      });
+      expect(res.statusCode).toBe(201);
+      expect(res.json().minFetchIntervalMinutes).toBe(15);
+
+      await app.close();
+    });
+
+    it('rejects a value above 1440 for a remote widget', async () => {
+      const { app, cleanup: c } = setupApp();
+      cleanup = c;
+      const cookie = await authenticatedCookie(app);
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/widgets',
+        headers: { cookie },
+        payload: {
+          name: 'Weather',
+          type: 'weather',
+          config: weatherConfig,
+          minFetchIntervalMinutes: 1441,
+        },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toContain('between 0 and 1440');
+
+      await app.close();
+    });
+
+    it('rejects a negative value for a remote widget', async () => {
+      const { app, cleanup: c } = setupApp();
+      cleanup = c;
+      const cookie = await authenticatedCookie(app);
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/widgets',
+        headers: { cookie },
+        payload: {
+          name: 'Weather',
+          type: 'weather',
+          config: weatherConfig,
+          minFetchIntervalMinutes: -1,
+        },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toContain('between 0 and 1440');
+
+      await app.close();
+    });
+
+    it('rejects minFetchIntervalMinutes for a static widget on create', async () => {
+      const { app, cleanup: c } = setupApp();
+      cleanup = c;
+      const cookie = await authenticatedCookie(app);
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/widgets',
+        headers: { cookie },
+        payload: {
+          name: 'Static',
+          type: 'static_text',
+          config: { text: 'Hello' },
+          minFetchIntervalMinutes: 30,
+        },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toContain('static/computed');
+
+      await app.close();
+    });
+
+    it('rejects minFetchIntervalMinutes for a computed widget on create', async () => {
+      const { app, cleanup: c } = setupApp();
+      cleanup = c;
+      const cookie = await authenticatedCookie(app);
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/widgets',
+        headers: { cookie },
+        payload: {
+          name: 'Clock',
+          type: 'datetime',
+          config: { format: 'HH:mm' },
+          minFetchIntervalMinutes: 30,
+        },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toContain('static/computed');
+
+      await app.close();
+    });
+
+    it('updates minFetchIntervalMinutes on a remote widget via PATCH', async () => {
+      const { app, cleanup: c } = setupApp();
+      cleanup = c;
+      const cookie = await authenticatedCookie(app);
+
+      const createRes = await app.inject({
+        method: 'POST',
+        url: '/api/widgets',
+        headers: { cookie },
+        payload: { name: 'Weather', type: 'weather', config: weatherConfig },
+      });
+      const id = createRes.json().id;
+
+      const patchRes = await app.inject({
+        method: 'PATCH',
+        url: `/api/widgets/${id}`,
+        headers: { cookie },
+        payload: { minFetchIntervalMinutes: 120 },
+      });
+      expect(patchRes.statusCode).toBe(200);
+      expect(patchRes.json().minFetchIntervalMinutes).toBe(120);
+
+      await app.close();
+    });
+
+    it('rejects minFetchIntervalMinutes on PATCH for a static widget', async () => {
+      const { app, cleanup: c } = setupApp();
+      cleanup = c;
+      const cookie = await authenticatedCookie(app);
+
+      const createRes = await app.inject({
+        method: 'POST',
+        url: '/api/widgets',
+        headers: { cookie },
+        payload: { name: 'Static', type: 'static_text', config: { text: 'Hi' } },
+      });
+      const id = createRes.json().id;
+
+      const patchRes = await app.inject({
+        method: 'PATCH',
+        url: `/api/widgets/${id}`,
+        headers: { cookie },
+        payload: { minFetchIntervalMinutes: 30 },
+      });
+      expect(patchRes.statusCode).toBe(400);
+      expect(patchRes.json().error).toContain('static/computed');
+
+      await app.close();
+    });
+
+    // --- Property-based bounds coverage (Req 3.2, 3.4) -------------------
+    //
+    // The example cases above pin the boundaries (0, 1440, 1441, -1, default
+    // 15) and the static/computed rejection. These properties assert the
+    // 0–1440 contract holds across arbitrary values for a REMOTE widget: every
+    // in-range value is accepted and round-trips, every out-of-range value is
+    // rejected with the bounds message.
+
+    it('accepts and round-trips every in-range value (0–1440) on a remote widget', async () => {
+      const { app, cleanup: c } = setupApp();
+      cleanup = c;
+      const cookie = await authenticatedCookie(app);
+
+      await fc.assert(
+        fc.asyncProperty(fc.integer({ min: 0, max: 1440 }), async (minutes) => {
+          const res = await app.inject({
+            method: 'POST',
+            url: '/api/widgets',
+            headers: { cookie },
+            payload: {
+              name: `Weather ${minutes}`,
+              type: 'weather',
+              config: weatherConfig,
+              minFetchIntervalMinutes: minutes,
+            },
+          });
+          expect(res.statusCode).toBe(201);
+          // Stored as whole seconds (minutes·60) and reported back as the same
+          // whole-minute value.
+          expect(res.json().minFetchIntervalMinutes).toBe(minutes);
+        }),
+        { numRuns: 40 },
+      );
+
+      await app.close();
+    });
+
+    it('rejects every out-of-range value for a remote widget with the bounds message', async () => {
+      const { app, cleanup: c } = setupApp();
+      cleanup = c;
+      const cookie = await authenticatedCookie(app);
+
+      await fc.assert(
+        fc.asyncProperty(
+          fc.oneof(
+            fc.integer({ min: -100_000, max: -1 }),
+            fc.integer({ min: 1441, max: 100_000 }),
+          ),
+          async (minutes) => {
+            const res = await app.inject({
+              method: 'POST',
+              url: '/api/widgets',
+              headers: { cookie },
+              payload: {
+                name: 'Weather',
+                type: 'weather',
+                config: weatherConfig,
+                minFetchIntervalMinutes: minutes,
+              },
+            });
+            expect(res.statusCode).toBe(400);
+            expect(res.json().error).toContain('between 0 and 1440');
+          },
+        ),
+        { numRuns: 40 },
+      );
+
+      await app.close();
+    });
+
+    it('rejects any supplied interval for static/computed widgets regardless of value', async () => {
+      const { app, cleanup: c } = setupApp();
+      cleanup = c;
+      const cookie = await authenticatedCookie(app);
+
+      const nonRemote = [
+        { type: 'static_text', config: { text: 'hi' } },
+        { type: 'datetime', config: { format: 'HH:mm' } },
+        { type: 'countdown', config: { targetDate: '2099-01-01T00:00:00Z' } },
+      ];
+
+      await fc.assert(
+        fc.asyncProperty(
+          fc.constantFrom(...nonRemote),
+          // Even an otherwise in-range value is rejected for static/computed.
+          fc.integer({ min: 0, max: 1440 }),
+          async (kind, minutes) => {
+            const res = await app.inject({
+              method: 'POST',
+              url: '/api/widgets',
+              headers: { cookie },
+              payload: {
+                name: 'Non-remote',
+                type: kind.type,
+                config: kind.config,
+                minFetchIntervalMinutes: minutes,
+              },
+            });
+            expect(res.statusCode).toBe(400);
+            expect(res.json().error).toContain('static/computed');
+          },
+        ),
+        { numRuns: 30 },
+      );
+
+      await app.close();
+    });
   });
 });

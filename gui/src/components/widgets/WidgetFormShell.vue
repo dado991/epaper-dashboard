@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
-import { updateWidget, ApiError } from '../../api';
+import { updateWidget, ApiError, type WidgetDataSource } from '../../api';
 import { AppRadioGroup, AppSlider, AppCollapsible } from '../controls';
 import type { RadioOption } from '../controls/AppRadioGroup.vue';
 
@@ -13,9 +13,21 @@ const props = defineProps<{
   widgetId: number;
   widgetType: string;
   initialName: string;
-  initialRefreshIntervalMinutes: number;
+  initialMinFetchIntervalMinutes: number;
   initialConversionMode: string;
   initialThresholdValue: number;
+  /**
+   * Backend classification (the single source of truth). Only `'remote'`
+   * widgets fetch data on a schedule, so the minimum-fetch-interval field is
+   * shown for them alone — `'static'` and `'computed'` widgets hide it (Req 2.5).
+   */
+  dataSource: WidgetDataSource;
+  /**
+   * Whether this widget's backing API enforces a daily request quota (e.g.
+   * OpenWeatherMap weather, finance). When true a quota warning is shown next to
+   * the minimum-fetch-interval field (Req 3.7).
+   */
+  dailyQuota?: boolean;
 }>();
 
 // Clone/Delete act on the whole widget, so the shell delegates them to the
@@ -25,7 +37,7 @@ defineEmits<{ clone: []; delete: [] }>();
 const router = useRouter();
 
 const name = ref(props.initialName);
-const refreshIntervalMinutes = ref(props.initialRefreshIntervalMinutes);
+const minFetchIntervalMinutes = ref(props.initialMinFetchIntervalMinutes);
 const conversionMode = ref(props.initialConversionMode);
 const thresholdValue = ref(props.initialThresholdValue);
 const error = ref('');
@@ -67,23 +79,46 @@ const conversionOptions: RadioOption<string>[] = [
 // Ref to the type-specific form component, set by the parent via scoped slot
 const typeFormRef = ref<TypeFormExposed | null>(null);
 
-// The shell listens for this event from StaticImageForm to toggle refresh interval visibility
-const childShowRefreshInterval = ref(true);
+// StaticImageForm emits this so the shell can react to a live url/upload switch
+// before the widget is saved (the saved `dataSource` lags the in-form choice).
+const childShowFetchInterval = ref(true);
 
-const showRefreshInterval = computed(() => {
-  if (props.widgetType === 'static_text') return false;
-  if (props.widgetType === 'static_image' && !childShowRefreshInterval.value) return false;
+// The minimum fetch interval only applies to remote widgets. Static
+// (config-only) and computed (in-memory, no network) widgets never fetch on a
+// schedule, so the field is hidden for them (Req 2.5). `dataSource` is the
+// backend's single source of truth; the child toggle only narrows further for
+// static_image's in-form url/upload switch (which can flip remote → static
+// before save).
+const showFetchInterval = computed(() => {
+  if (props.dataSource !== 'remote') return false;
+  if (props.widgetType === 'static_image' && !childShowFetchInterval.value) return false;
   return true;
+});
+
+// Quota warning (Req 3.7): remote widgets whose backing API enforces a daily
+// request quota (e.g. OpenWeatherMap weather, finance) show the approximate
+// maximum calls/day for the selected interval. At 0 ("No limit") the widget
+// fetches on every render, which can exhaust the quota.
+const showQuotaWarning = computed(() => showFetchInterval.value && props.dailyQuota === true);
+
+const quotaWarningText = computed(() => {
+  const m = minFetchIntervalMinutes.value;
+  if (m <= 0) {
+    return 'This API enforces a daily request quota. At "No limit" the widget fetches on every render, which can exhaust the quota.';
+  }
+  const callsPerDay = Math.floor(1440 / m);
+  return `This API enforces a daily request quota. ≈ ${callsPerDay} calls/day at this interval.`;
 });
 
 // Label of the currently selected conversion mode, shown in the collapsed
 // section's summary so users see the choice without expanding.
 const conversionLabel = computed(
-  () => conversionOptions.find((o) => o.value === conversionMode.value)?.label ?? conversionMode.value,
+  () =>
+    conversionOptions.find((o) => o.value === conversionMode.value)?.label ?? conversionMode.value,
 );
 
 function onUpdateShowRefreshInterval(show: boolean) {
-  childShowRefreshInterval.value = show;
+  childShowFetchInterval.value = show;
 }
 
 function setTypeFormRef(el: unknown) {
@@ -109,8 +144,8 @@ async function handleSubmit() {
       type: props.widgetType,
       config,
     };
-    if (showRefreshInterval.value) {
-      payload.refreshIntervalMinutes = refreshIntervalMinutes.value;
+    if (showFetchInterval.value) {
+      payload.minFetchIntervalMinutes = minFetchIntervalMinutes.value;
     }
 
     await updateWidget(props.widgetId, payload);
@@ -152,20 +187,31 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
       <input id="widget-name" v-model="name" type="text" required data-testid="widget-name" />
     </div>
 
-    <div v-if="showRefreshInterval" class="form-group">
-      <label for="widget-refresh">Refresh Interval (minutes, 15–1440)</label>
+    <div v-if="showFetchInterval" class="form-group">
+      <label for="widget-refresh">Minimum fetch interval (minutes, 0–1440)</label>
+      <p class="help-text">
+        Smallest time between provider fetches.
+        <strong>0 = No limit</strong> (fetches on every render).
+      </p>
       <AppSlider
-        v-model="refreshIntervalMinutes"
-        :min="15"
+        v-model="minFetchIntervalMinutes"
+        :min="0"
         :max="1440"
         :step="15"
-        aria-label="Refresh interval in minutes"
+        aria-label="Minimum fetch interval in minutes"
         data-testid="widget-refresh"
       />
+      <p class="interval-value" data-testid="widget-refresh-value">
+        {{ minFetchIntervalMinutes === 0 ? 'No limit' : `Min ${minFetchIntervalMinutes} min` }}
+      </p>
+      <p v-if="showQuotaWarning" class="quota-warning" data-testid="widget-quota-warning">
+        &#x26A0;&#xFE0F; {{ quotaWarningText }}
+      </p>
     </div>
     <div v-else class="form-group">
       <p class="info-text">
-        Static widgets don't need periodic refreshes. The content is updated only when you save.
+        This widget doesn't fetch data on a schedule. Its content is computed at render time or
+        updated only when you save.
       </p>
     </div>
 
@@ -244,6 +290,21 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
   color: var(--color-text-muted);
   font-size: var(--font-sm);
   margin: var(--space-1) 0 var(--space-2);
+}
+
+.interval-value {
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
+  margin: var(--space-1) 0 0;
+}
+
+.quota-warning {
+  color: var(--color-badge-error-text, #b02a37);
+  background: var(--color-badge-error-bg, #fdecea);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  margin-top: var(--space-2);
+  font-size: var(--font-sm);
 }
 
 .form-actions {

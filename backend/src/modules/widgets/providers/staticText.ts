@@ -15,6 +15,7 @@ export interface StaticTextData {
  */
 export const staticTextProvider: WidgetProvider<StaticTextConfig, StaticTextData> = {
   type: 'static_text',
+  dataPolicy: 'static',
 
   async fetch(config: StaticTextConfig, _ctx: ProviderContext): Promise<StaticTextData> {
     return { text: config.text };

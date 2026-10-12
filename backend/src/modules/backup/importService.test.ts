@@ -85,10 +85,13 @@ function widgetRow(id: number, overrides: Partial<WidgetRow> = {}): WidgetRow {
     name: `Widget ${id}`,
     type: 'static_text',
     config: JSON.stringify({ text: `widget ${id}` }),
-    refreshIntervalSeconds: 10800,
+    minFetchIntervalSeconds: 10800,
     lastFetchedAt: null,
     lastDataJson: null,
     lastFetchStatus: null,
+    lastSuccessAt: null,
+    nextRetryAt: null,
+    fetchErrorCount: 0,
     ...overrides,
   };
 }

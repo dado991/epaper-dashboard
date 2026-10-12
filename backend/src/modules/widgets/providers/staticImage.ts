@@ -1,5 +1,7 @@
 import path from 'node:path';
+import type { DbClient } from '../../../db/client.js';
 import type { ConversionMode } from '../../render/conversion.js';
+import { downloadAndStoreImage } from '../imageDownload.js';
 import type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
 
 export interface StaticImageConfig {
@@ -19,6 +21,13 @@ export interface StaticImageConfig {
 export interface StaticImageData {
   src: string;
   alt: string;
+  /**
+   * sha256 hex digest of the stored image bytes, present for url-mode fetches
+   * (Requirement 4.7). It makes the data — and therefore the render
+   * fingerprint — change when the remote image content changes, even if the
+   * stored path (`src`) stays the same. Absent in upload (static) mode.
+   */
+  contentHash?: string;
 }
 
 /**
@@ -44,21 +53,52 @@ function toServableSrc(rawSrc: string): string {
 }
 
 /**
- * Static image widget provider. Resolves immediately without any external
- * network call (Requirement 3.2). The image URL/path is stored in config
- * and passed through as data — actual fetching/caching of remote images
- * is handled by the background download in the widget service.
+ * Static image widget provider.
+ *
+ * - UPLOAD mode (`static`): pure config, no network. The stored local path is
+ *   passed through as data.
+ * - URL mode (`remote`): re-downloads the image on every fetch via
+ *   {@link downloadAndStoreImage} (download → validate → store, updating
+ *   `config.src`), and returns a content hash of the stored bytes alongside the
+ *   src/alt so the render fingerprint changes when the remote image content
+ *   changes (Requirement 4.7). The re-download runs in the BACKEND via the
+ *   widgets fetch step — the render service stays internet-free.
+ *
+ * The `db` and `widgetId` needed for the url-mode download are carried on the
+ * {@link ProviderContext} (populated by the fetch step). If they are absent
+ * (e.g. a preview-time call that supplies no DB handle), the url-mode fetch
+ * falls back to passing through the stored path without re-downloading.
  */
 export const staticImageProvider: WidgetProvider<StaticImageConfig, StaticImageData> = {
   type: 'static_image',
+  // Upload mode is pure config (static); url mode fetches a remote image.
+  resolveDataPolicy(config: StaticImageConfig): 'static' | 'remote' {
+    return config.imageSourceMode === 'url' ? 'remote' : 'static';
+  },
 
-  async fetch(config: StaticImageConfig, _ctx: ProviderContext): Promise<StaticImageData> {
-    // Use local stored path if available; fall back to sourceUrl for URL mode
-    // (covers the case where background download hasn't completed yet)
+  async fetch(config: StaticImageConfig, ctx: ProviderContext): Promise<StaticImageData> {
+    const alt = config.alt ?? '';
+
+    // URL mode: re-download, validate and store the remote image, then return a
+    // content hash of the stored bytes (Requirement 4.7). Needs a DB handle and
+    // the widget id from the fetch step; both ride on the ProviderContext.
+    if (config.imageSourceMode === 'url' && config.sourceUrl) {
+      const db = ctx.db as DbClient | undefined;
+      const widgetId = ctx.widgetId;
+      if (db && typeof widgetId === 'number') {
+        const { src, contentHash } = await downloadAndStoreImage(db, widgetId, config.sourceUrl);
+        return { src: toServableSrc(src), alt, contentHash };
+      }
+      // No DB handle available (e.g. preview-time call): fall through to a
+      // network-free pass-through of the current stored/source path.
+    }
+
+    // Upload mode (and the url-mode fallback): use the local stored path if
+    // available; fall back to sourceUrl for url mode (covers the case where the
+    // first download hasn't completed yet). No network call.
     const rawSrc = config.src || (config.imageSourceMode === 'url' ? config.sourceUrl : '') || '';
-    // Convert filesystem paths to HTTP-accessible paths served by the internal listener
     const src = toServableSrc(rawSrc);
-    return { src, alt: config.alt ?? '' };
+    return { src, alt };
   },
 
   render(data: StaticImageData, config: StaticImageConfig): HtmlFragment {

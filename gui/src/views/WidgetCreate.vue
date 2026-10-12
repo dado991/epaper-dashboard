@@ -20,11 +20,12 @@ async function handleSubmit() {
   error.value = '';
   submitting.value = true;
   try {
+    // No minimum-fetch-interval is sent on create: the backend defaults remote
+    // widgets to 15 min and forces static/computed widgets to 0 (Req 3.4, 3.6).
     const widget = await createWidget({
       name: name.value.trim(),
       type: type.value,
       config: {},
-      refreshIntervalMinutes: 180,
     });
     await router.push(`/widgets/${widget.id}/edit`);
   } catch (err) {

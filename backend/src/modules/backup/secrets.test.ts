@@ -13,10 +13,13 @@ function widget(id: number, type: string, config: Record<string, unknown>): Widg
     name: `w${id}`,
     type,
     config: JSON.stringify(config),
-    refreshIntervalSeconds: 10800,
+    minFetchIntervalSeconds: 10800,
     lastFetchedAt: null,
     lastDataJson: null,
     lastFetchStatus: null,
+    lastSuccessAt: null,
+    nextRetryAt: null,
+    fetchErrorCount: 0,
   };
 }
 

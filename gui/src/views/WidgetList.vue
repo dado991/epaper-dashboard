@@ -21,11 +21,17 @@ function timeAgo(dateStr: string | null): string {
   return `${days}d ago`;
 }
 
-function formatRefresh(minutes: number): string {
-  if (minutes < 60) return `${minutes} min`;
+/**
+ * Renders a remote widget's minimum fetch interval. `0` means no floor — the
+ * widget fetches on every render — shown as "No limit"; otherwise "Min X"
+ * (e.g. "Min 15 min", "Min 1h 30m") (Req 3.6).
+ */
+function formatMinFetch(minutes: number): string {
+  if (minutes <= 0) return 'No limit';
+  if (minutes < 60) return `Min ${minutes} min`;
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
-  return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  return m > 0 ? `Min ${h}h ${m}m` : `Min ${h}h`;
 }
 
 async function fetchWidgets() {
@@ -81,13 +87,16 @@ onMounted(async () => {
         <div class="card-header">
           <span class="card-title">{{ widget.name }}</span>
           <span v-if="widget.dataSource === 'static'" class="badge badge-static">static</span>
+          <span v-else-if="widget.dataSource === 'computed'" class="badge badge-static"
+            >computed</span
+          >
           <span v-else class="badge" :class="'badge-' + (widget.lastFetchStatus || 'pending')">
             {{ widget.lastFetchStatus || 'pending' }}
           </span>
         </div>
 
         <div
-          v-if="widget.dataSource === 'live' && widget.lastFetchStatus === 'error'"
+          v-if="widget.dataSource === 'remote' && widget.lastFetchStatus === 'error'"
           class="fetch-error-note"
         >
           ⚠️ Last fetch failed. Check widget configuration or URL.
@@ -95,12 +104,12 @@ onMounted(async () => {
 
         <div class="card-meta">
           <span class="meta-item">{{ widget.type }}</span>
-          <span v-if="widget.dataSource === 'live'" class="meta-item">
-            Every {{ formatRefresh(widget.refreshIntervalMinutes) }}
+          <span v-if="widget.dataSource === 'remote'" class="meta-item">
+            {{ formatMinFetch(widget.minFetchIntervalMinutes) }}
           </span>
         </div>
 
-        <div v-if="widget.dataSource === 'live'" class="card-meta">
+        <div v-if="widget.dataSource === 'remote'" class="card-meta">
           <span class="meta-item meta-muted">Updated: {{ timeAgo(widget.lastFetchedAt) }}</span>
         </div>
 

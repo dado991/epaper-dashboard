@@ -378,9 +378,13 @@ describe('image-serving endpoint (GET /image)', () => {
         url: `/image?device_token=${freshDevice.deviceToken}`,
       });
 
-      // A fresh render was triggered for the fresh device specifically.
+      // A fresh render was triggered for the fresh device specifically. The
+      // render pipeline now hands the render target a single-use snapshot token
+      // (?snapshot=<uuid>) rather than the old ?device= query.
       expect(mockFetcher).toHaveBeenCalledWith(
-        `http://localhost:8082/internal/render/${dashboardId}?device=${freshDevice.id}`,
+        expect.stringMatching(
+          new RegExp(`/internal/render/${dashboardId}\\?snapshot=[0-9a-f-]+$`),
+        ),
         800,
         480,
       );
@@ -514,7 +518,7 @@ describe('image-serving endpoint (GET /image)', () => {
 
   describe('cache-miss triggers render (Req 6.2)', () => {
     it('triggers a render when no cache exists and returns the image', async () => {
-      const { deviceToken, deviceId, dashboardId } = await seedDeviceWithDashboard({
+      const { deviceToken, dashboardId } = await seedDeviceWithDashboard({
         skipCache: true,
       });
 
@@ -523,9 +527,12 @@ describe('image-serving endpoint (GET /image)', () => {
         url: `/image?device_token=${deviceToken}`,
       });
 
-      // The mock fetcher should have been called with the device-scoped URL.
+      // The mock fetcher should have been called with the single-use snapshot
+      // render URL (?snapshot=<uuid>), not the old device-scoped ?device= query.
       expect(mockFetcher).toHaveBeenCalledWith(
-        `http://localhost:8082/internal/render/${dashboardId}?device=${deviceId}`,
+        expect.stringMatching(
+          new RegExp(`/internal/render/${dashboardId}\\?snapshot=[0-9a-f-]+$`),
+        ),
         800,
         480,
       );
@@ -730,7 +737,7 @@ describe('image-serving endpoint (GET /image)', () => {
     }
 
     it('lazy, no cache → renders synchronously then serves (Req 3.2.4)', async () => {
-      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('lazy', 300);
+      const { deviceToken, dashboardId } = await seedCadenceDevice('lazy', 300);
 
       const resp = await imageApp.inject({
         method: 'GET',
@@ -738,8 +745,11 @@ describe('image-serving endpoint (GET /image)', () => {
       });
 
       expect(mockFetcher).toHaveBeenCalledTimes(1);
+      // Rendered via a single-use snapshot token (?snapshot=<uuid>).
       expect(mockFetcher).toHaveBeenCalledWith(
-        `http://localhost:8082/internal/render/${dashboardId}?device=${deviceId}`,
+        expect.stringMatching(
+          new RegExp(`/internal/render/${dashboardId}\\?snapshot=[0-9a-f-]+$`),
+        ),
         800,
         480,
       );
@@ -801,7 +811,7 @@ describe('image-serving endpoint (GET /image)', () => {
     });
 
     it('scheduled, no cache → renders once then serves (serve-on-miss)', async () => {
-      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('scheduled', 300);
+      const { deviceToken, dashboardId } = await seedCadenceDevice('scheduled', 300);
 
       const resp = await imageApp.inject({
         method: 'GET',
@@ -809,8 +819,11 @@ describe('image-serving endpoint (GET /image)', () => {
       });
 
       expect(mockFetcher).toHaveBeenCalledTimes(1);
+      // Rendered via a single-use snapshot token (?snapshot=<uuid>).
       expect(mockFetcher).toHaveBeenCalledWith(
-        `http://localhost:8082/internal/render/${dashboardId}?device=${deviceId}`,
+        expect.stringMatching(
+          new RegExp(`/internal/render/${dashboardId}\\?snapshot=[0-9a-f-]+$`),
+        ),
         800,
         480,
       );

@@ -339,21 +339,30 @@ export async function resolveImageBaseUrl(): Promise<string> {
 }
 
 // --- Widgets ---
-export type WidgetDataSource = 'static' | 'live';
+export type WidgetDataSource = 'static' | 'computed' | 'remote';
 
 export interface Widget {
   id: number;
   name: string;
   type: string;
   config: string;
-  refreshIntervalMinutes: number;
   /**
-   * Single source of truth for the static/live distinction (computed by the
-   * backend). `'static'` widgets carry no refreshable data — they have no fetch
-   * status and cannot be manually refreshed. Prefer this over re-deriving from
-   * refreshIntervalMinutes.
+   * Minimum minutes between provider fetches for a `'remote'` widget (0–1440);
+   * `0` means "no limit" — the widget fetches on every render. Only meaningful
+   * for `'remote'` widgets; `'static'` and `'computed'` widgets carry `0` and
+   * never fetch on a schedule.
+   */
+  minFetchIntervalMinutes: number;
+  /**
+   * Single source of truth for the static/computed/remote distinction (computed
+   * by the backend). `'static'` (config-only) and `'computed'` (in-memory, no
+   * network) widgets carry no fetched data — they have no fetch status and
+   * cannot be manually refreshed. Only `'remote'` widgets fetch. Prefer this
+   * over re-deriving from minFetchIntervalMinutes.
    */
   dataSource: WidgetDataSource;
+  /** Whether this widget's backing API enforces a daily request quota. */
+  dailyQuota: boolean;
   lastFetchedAt: string | null;
   lastDataJson: string | null;
   lastFetchStatus: string | null;
@@ -372,7 +381,7 @@ export function createWidget(data: {
   name: string;
   type: string;
   config: Record<string, unknown>;
-  refreshIntervalMinutes?: number;
+  minFetchIntervalMinutes?: number;
 }) {
   return request<Widget>('POST', '/api/widgets', data);
 }
@@ -383,7 +392,7 @@ export function updateWidget(
     name?: string;
     type?: string;
     config?: Record<string, unknown>;
-    refreshIntervalMinutes?: number;
+    minFetchIntervalMinutes?: number;
   },
 ) {
   return request<Widget>('PATCH', `/api/widgets/${id}`, data);

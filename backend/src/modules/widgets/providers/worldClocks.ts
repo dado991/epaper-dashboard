@@ -202,6 +202,7 @@ export function computeDayRelative(zoneDate: string, homeDate: string): DayRelat
  */
 export const worldClocksProvider: WidgetProvider<WorldClocksConfig, WorldClocksData> = {
   type: 'world_clocks',
+  dataPolicy: 'computed',
 
   async fetch(config: WorldClocksConfig, ctx: ProviderContext): Promise<WorldClocksData> {
     // Req 3.12: at least one clock is required.

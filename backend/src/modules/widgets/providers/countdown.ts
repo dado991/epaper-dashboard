@@ -75,6 +75,7 @@ function hasExplicitOffset(dateStr: string): boolean {
 
 export const countdownProvider: WidgetProvider<CountdownConfig, CountdownData> = {
   type: 'countdown',
+  dataPolicy: 'computed',
 
   async fetch(config: CountdownConfig, ctx: ProviderContext): Promise<CountdownData> {
     const now = new Date();

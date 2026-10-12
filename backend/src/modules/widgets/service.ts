@@ -4,9 +4,10 @@ import * as schema from '../../db/schema.js';
 import { getProvider, getRegisteredTypes } from './providers/index.js';
 import type { ProviderContext } from './providers/types.js';
 import { classifyDataSource } from './dataSource.js';
+import { providerHasDailyQuota } from './providers/index.js';
 export { classifyDataSource, type WidgetDataSource } from './dataSource.js';
-import { copyImage, deleteImage, storeImage } from './imageStore.js';
-import { validateImage } from './imageValidation.js';
+import { copyImage, deleteImage } from './imageStore.js';
+import { downloadAndStoreImage } from './imageDownload.js';
 import { recordEvent } from '../events/recorder.js';
 import type { Logger } from '../../logger.js';
 import type { RenderFetcher } from '../render/dashboardRenderer.js';
@@ -94,7 +95,7 @@ export interface CreateWidgetInput {
   name: string;
   type: string;
   config: unknown;
-  refreshIntervalSeconds?: number;
+  minFetchIntervalSeconds?: number;
 }
 
 /**
@@ -115,9 +116,23 @@ function getSourceUrl(config: unknown): string | undefined {
 }
 
 /**
- * Downloads, validates, and stores an image for a static_image widget in url mode.
- * On success: updates config.src, lastDataJson, lastFetchStatus='ok', lastFetchedAt.
- * On failure: sets lastFetchStatus='error', preserves existing image.
+ * Downloads, validates, and stores an image for a static_image widget in url
+ * mode, used by the STANDALONE callers (create-time download,
+ * {@link triggerBackgroundDownload}, {@link regenerateWidgetPreview}) that own
+ * the widget's fetch bookkeeping themselves.
+ *
+ * The networked download/validate/store + `config.src` update is delegated to
+ * {@link downloadAndStoreImage}; this wrapper additionally persists the fetch
+ * status so a subsequent render has data available:
+ *   On success: `lastDataJson` (with the stored src + content hash),
+ *               `lastFetchStatus='ok'`, `lastFetchedAt`.
+ *   On failure: `lastFetchStatus='error'`, preserving the existing image.
+ *
+ * NOTE: the render-time widgets fetch step (`fetchService.ts`) does NOT call
+ * this wrapper. It calls the `static_image` provider's `fetch`, which runs
+ * {@link downloadAndStoreImage} directly and returns `{ src, alt, contentHash }`;
+ * the fetch step then owns the `lastDataJson` / status bookkeeping. This wrapper
+ * exists only for the non-fetch-step call sites.
  *
  * Returns a promise so callers can await completion (used by
  * regenerateWidgetPreview's sequential pipeline).
@@ -132,55 +147,35 @@ export async function downloadWidgetImage(db: DbClient, widgetId: number, source
 
   log.debug({ widgetId, sourceUrl }, 'Starting download');
   try {
-    const response = await fetch(sourceUrl, {
-      signal: AbortSignal.timeout(30_000),
-    });
+    const { src, contentHash } = await downloadAndStoreImage(db, widgetId, sourceUrl, log);
 
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} ${response.statusText}`);
-    }
-
-    const arrayBuffer = await response.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-    log.debug({ widgetId, bytes: buffer.length }, 'Downloaded');
-
-    // Validate image (size + magic bytes)
-    const mimeType = await validateImage(buffer);
-    log.debug({ widgetId, mimeType }, 'Validated');
-
-    // Get the current widget row to find existing image path
+    // Re-read the alt so lastDataJson mirrors what the provider fetch returns.
     const currentRow = await db.query.widgets.findFirst({
       where: eq(schema.widgets.id, widgetId),
     });
-    if (!currentRow) {
-      log.warn({ widgetId }, 'Widget not found in DB, aborting');
-      return;
-    }
+    const alt =
+      currentRow && (() => {
+        try {
+          const cfg = JSON.parse(currentRow.config) as Record<string, unknown>;
+          return typeof cfg.alt === 'string' ? cfg.alt : '';
+        } catch {
+          return '';
+        }
+      })();
 
-    const currentConfig = JSON.parse(currentRow.config) as Record<string, unknown>;
-    const previousPath = typeof currentConfig.src === 'string' ? currentConfig.src : undefined;
-
-    // Store the image
-    const newPath = await storeImage(widgetId, buffer, mimeType, previousPath);
-    log.debug({ widgetId, path: newPath }, 'Stored image');
-
-    // Update widget: set src in config and status to 'ok'
-    currentConfig.src = newPath;
-
-    // Also persist lastDataJson so the dashboard render has data available
-    const dataJson = JSON.stringify({ src: newPath, alt: (currentConfig.alt as string) ?? '' });
+    // Persist lastDataJson (with the content hash) so a render has data ready.
+    const dataJson = JSON.stringify({ src, alt: alt || '', contentHash });
 
     await db
       .update(schema.widgets)
       .set({
-        config: JSON.stringify(currentConfig),
         lastDataJson: dataJson,
         lastFetchStatus: 'ok',
         lastFetchedAt: new Date().toISOString(),
       })
       .where(eq(schema.widgets.id, widgetId));
 
-    log.debug({ widgetId, src: newPath }, 'Download complete');
+    log.debug({ widgetId, src }, 'Download complete');
   } catch (err) {
     log.error({ widgetId, err }, 'Download FAILED');
     // On failure: set status to 'error', preserve existing image
@@ -334,7 +329,7 @@ export interface UpdateWidgetInput {
   name?: string;
   type?: string;
   config?: unknown;
-  refreshIntervalSeconds?: number;
+  minFetchIntervalSeconds?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -439,12 +434,13 @@ export class WidgetInUseError extends Error {
 }
 
 /**
- * Determines whether a widget should have its refresh interval forced to zero.
- * Static widgets never need scheduler-driven refreshes. Derived from
- * {@link classifyDataSource} so there is exactly one static-ness rule.
+ * Determines whether a widget should have its Min_Fetch_Interval forced to
+ * zero. Only remote widgets are rate-limited; static and computed widgets carry
+ * no fetched data and ignore the interval (Req 3.4), so both store 0. Derived
+ * from {@link classifyDataSource} so there is exactly one rule.
  */
 function shouldForceZeroInterval(type: string, config: unknown): boolean {
-  return classifyDataSource(type, config) === 'static';
+  return classifyDataSource(type, config) !== 'remote';
 }
 
 /**
@@ -460,10 +456,12 @@ export async function createWidget(
     throw new WidgetTypeNotFoundError(input.type);
   }
 
-  // Enforce zero refresh interval for static widgets (Req 1.2, 1.3)
-  const refreshIntervalSeconds = shouldForceZeroInterval(input.type, input.config)
+  // Static/computed widgets ignore Min_Fetch_Interval and store 0; remote
+  // widgets use the supplied value or the schema default (900 s = 15 min)
+  // (Req 3.2, 3.4).
+  const minFetchIntervalSeconds = shouldForceZeroInterval(input.type, input.config)
     ? 0
-    : (input.refreshIntervalSeconds ?? 10800);
+    : (input.minFetchIntervalSeconds ?? 900);
 
   // Determine initial fetch status: 'fetching' for url-mode static_image (Req 5.1),
   // 'pending' otherwise until the first provider fetch. Static widgets stay
@@ -478,7 +476,7 @@ export async function createWidget(
       name: input.name,
       type: input.type,
       config: JSON.stringify(input.config ?? {}),
-      refreshIntervalSeconds,
+      minFetchIntervalSeconds,
       lastFetchStatus: isUrlDownload ? 'fetching' : 'pending',
       lastFetchedAt: isUrlDownload ? now : undefined,
     })
@@ -581,15 +579,14 @@ export async function updateWidget(
     }
     updates.config = JSON.stringify(newConfig);
   }
-  if (input.refreshIntervalSeconds !== undefined) updates.refreshIntervalSeconds = input.refreshIntervalSeconds;
+  if (input.minFetchIntervalSeconds !== undefined)
+    updates.minFetchIntervalSeconds = input.minFetchIntervalSeconds;
 
-  // Enforce zero refresh interval for static widgets (Req 1.2, 1.3)
+  // Static/computed widgets ignore Min_Fetch_Interval and store 0 (Req 3.4).
   const effectiveType = input.type ?? existing.type;
   const effectiveConfig = input.config ?? JSON.parse(existing.config);
-
-  // Enforce zero refresh interval for static widgets (Req 1.2, 1.3)
   if (shouldForceZeroInterval(effectiveType, effectiveConfig)) {
-    updates.refreshIntervalSeconds = 0;
+    updates.minFetchIntervalSeconds = 0;
   }
 
   // Detect if we need a background URL download (Req 5.1, 5.5)
@@ -694,7 +691,7 @@ export async function deleteWidget(db: DbClient, id: number) {
 /**
  * Clones an existing widget, creating an independent copy.
  *
- * - Copies name (with " (copy)" suffix), type, config, refreshIntervalSeconds.
+ * - Copies name (with " (copy)" suffix), type, config, minFetchIntervalSeconds.
  * - Resets transient fields (lastFetchedAt, lastDataJson, lastFetchStatus).
  * - For static_image widgets with a stored image file, copies the file on disk
  *   to `<newWidgetId>.<ext>` and updates config.src.
@@ -720,7 +717,7 @@ export async function cloneWidget(
       name: `${existing.name} (copy)`,
       type: existing.type,
       config: existing.config, // will be overwritten below if image is copied
-      refreshIntervalSeconds: existing.refreshIntervalSeconds,
+      minFetchIntervalSeconds: existing.minFetchIntervalSeconds,
     })
     .returning();
 
@@ -775,88 +772,14 @@ export async function previewWidgetData(db: DbClient, id: number, ctx: ProviderC
 }
 
 /**
- * Manually refreshes a widget's data on demand: runs the provider `fetch` and
- * **persists** the result (unlike {@link previewWidgetData}, which only returns
- * it). This mirrors the scheduler-driven refresh in
- * `DashboardRenderer.fetchWidgetData` so a subsequent render reuses the freshly
- * cached data instead of re-fetching.
- *
- * On success: updates `lastDataJson`, `lastFetchedAt`, `lastFetchStatus = 'ok'`.
- * On failure: preserves `lastDataJson`, updates `lastFetchedAt`, sets
- *             `lastFetchStatus = 'error'`, and rethrows so the caller can
- *             surface the failure.
- *
- * Static widgets (refresh interval 0, e.g. static_text or upload-mode
- * static_image) have no external data to fetch and are rejected with
- * {@link WidgetNotRefreshableError}.
- *
- * Returns the updated widget in the standard API shape.
+ * Manual "Refresh now" now lives in `fetchService.ts` as {@link fetchWidgetNow},
+ * which the refresh route calls directly. It ignores the minimum fetch interval
+ * and any pending backoff (Req 3.8), refuses static/computed widgets with
+ * {@link WidgetNotRefreshableError}, and shares the success/failure bookkeeping
+ * with the render-time fetch path. The old `refreshWidgetData` service wrapper
+ * was removed to keep a single fetch implementation and avoid a module cycle
+ * (fetchService → service for the error type).
  */
-export async function refreshWidgetData(db: DbClient, id: number, ctx: ProviderContext) {
-  const widget = await db.query.widgets.findFirst({
-    where: eq(schema.widgets.id, id),
-  });
-  if (!widget) {
-    throw new WidgetNotFoundError(id);
-  }
-
-  const provider = getProvider(widget.type);
-  if (!provider) {
-    throw new WidgetTypeNotFoundError(widget.type);
-  }
-
-  let config: unknown;
-  try {
-    config = JSON.parse(widget.config);
-  } catch {
-    config = {};
-  }
-
-  // Static widgets carry nothing external to fetch and cannot be refreshed.
-  if (classifyDataSource(widget.type, config) === 'static') {
-    throw new WidgetNotRefreshableError(id, widget.type);
-  }
-
-  const now = new Date().toISOString();
-
-  try {
-    const data = await provider.fetch(config, ctx);
-
-    await db
-      .update(schema.widgets)
-      .set({
-        lastDataJson: JSON.stringify(data),
-        lastFetchedAt: now,
-        lastFetchStatus: 'ok',
-      })
-      .where(eq(schema.widgets.id, id));
-
-    recordEvent(db, {
-      type: 'widget-fetch-success',
-      description: `Widget fetch ok (manual): id ${widget.id} (${widget.name}) [${widget.type}]`,
-      widgetId: widget.id,
-    });
-  } catch (err) {
-    // Preserve last-good data; only update timestamp + error status.
-    await db
-      .update(schema.widgets)
-      .set({
-        lastFetchedAt: now,
-        lastFetchStatus: 'error',
-      })
-      .where(eq(schema.widgets.id, id));
-
-    recordEvent(db, {
-      type: 'widget-fetch-error',
-      description: `Widget fetch failed (manual): id ${widget.id} (${widget.name}) [${widget.type}] — ${String(err).slice(0, 200)}`,
-      widgetId: widget.id,
-    });
-
-    throw err;
-  }
-
-  return getWidget(db, id);
-}
 
 /**
  * Format a DB row into a clean API response object, parsing JSON fields.
@@ -868,10 +791,13 @@ function formatWidget(row: typeof schema.widgets.$inferSelect) {
     name: row.name,
     type: row.type,
     config,
-    refreshIntervalMinutes: Math.round(row.refreshIntervalSeconds / 60),
-    // Single source of truth for the static/live distinction (see
+    minFetchIntervalMinutes: Math.round(row.minFetchIntervalSeconds / 60),
+    // Single source of truth for the static/computed/remote distinction (see
     // classifyDataSource). The GUI branches on this rather than re-deriving it.
     dataSource: classifyDataSource(row.type, config),
+    // Whether this widget's backing API enforces a daily request quota, so the
+    // GUI can warn when a short (or zero) fetch interval risks exhausting it.
+    dailyQuota: providerHasDailyQuota(row.type, config),
     lastFetchedAt: row.lastFetchedAt,
     lastDataJson: row.lastDataJson ? JSON.parse(row.lastDataJson) : null,
     lastFetchStatus: row.lastFetchStatus,

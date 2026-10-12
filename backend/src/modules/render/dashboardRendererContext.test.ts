@@ -9,9 +9,10 @@
  * cannot be called directly. Instead we observe the context it builds through
  * the only public path that exercises it: `renderNow()` calls
  * `provider.fetch(config, ctx)` for every widget that is due for a re-fetch.
- * By spying on a registered provider's `fetch` (here the built-in
- * `static_text` provider) we capture the exact `ProviderContext` the renderer
- * assembled from the stored settings row.
+ * Only `'remote'` widgets are fetched by the renderer, so we seed a `weather`
+ * widget and spy on the registered `weather` provider's `fetch` (mocked, no
+ * network) to capture the exact `ProviderContext` the renderer assembled from
+ * the stored settings row.
  *
  * We seed the single `settings` row with various `language`/`locale` values
  * (all supported combinations) and assert the captured context mirrors them
@@ -89,19 +90,21 @@ async function seedDevice(db: DbClient) {
 }
 
 /**
- * Inserts a `datetime` widget that is due for a fetch (null lastFetchedAt), so
+ * Inserts a `weather` widget that is due for a fetch (null lastFetchedAt), so
  * `renderNow` invokes `provider.fetch(config, ctx)` and the spy observes the
- * context. A `datetime` widget is a *live* widget (recomputed on a schedule),
- * unlike static_text, so the renderer's static/live gate lets it fetch.
+ * context. Only `'remote'` widgets are fetched by the renderer (static carry
+ * no data; computed are derived in memory), so a remote type is required to
+ * reach the fetch path. The provider's `fetch` is mocked (see `fetchSpy`) so
+ * no real network call is made.
  */
 async function seedDueWidget(db: DbClient) {
   const [row] = await db
     .insert(schema.widgets)
     .values({
       name: 'Ctx Widget',
-      type: 'datetime',
-      config: JSON.stringify({}),
-      refreshIntervalSeconds: 3600,
+      type: 'weather',
+      config: JSON.stringify({ provider: 'openweathermap', lat: 0, lon: 0 }),
+      minFetchIntervalSeconds: 3600,
       lastFetchedAt: null,
       lastDataJson: null,
       lastFetchStatus: 'pending',
@@ -158,11 +161,11 @@ describe('DashboardRenderer provider context (DB-backed property)', () => {
     const widget = await seedDueWidget(db);
     await assignWidget(db, dashboardId, widget.id);
 
-    // Spy on the registered datetime provider's fetch to capture the ctx the
-    // renderer passes in. Keep the original implementation so the widget still
-    // resolves data and the render proceeds normally.
-    const provider = getProvider('datetime')!;
-    fetchSpy = vi.spyOn(provider, 'fetch');
+    // Spy on the registered weather provider's fetch to capture the ctx the
+    // renderer passes in. Mock the implementation (no network) while still
+    // resolving data so the render proceeds normally.
+    const provider = getProvider('weather')!;
+    fetchSpy = vi.spyOn(provider, 'fetch').mockResolvedValue({ ok: true });
   });
 
   afterEach(() => {
@@ -181,11 +184,16 @@ describe('DashboardRenderer provider context (DB-backed property)', () => {
   /** Runs a render and returns the ProviderContext captured by the fetch spy. */
   async function captureContext(): Promise<ProviderContext> {
     fetchSpy.mockClear();
-    // A prior render marks the widget fetched; reset it so it is due again and
-    // the renderer re-invokes provider.fetch (and thus rebuilds the context).
-    await db
-      .update(schema.widgets)
-      .set({ lastFetchedAt: null, lastFetchStatus: 'pending' });
+    // A prior render marks the widget successfully fetched; reset the fields
+    // the due-check reads (lastSuccessAt / nextRetryAt / fetchErrorCount) so it
+    // is due again and the renderer re-invokes provider.fetch (rebuilding ctx).
+    await db.update(schema.widgets).set({
+      lastFetchedAt: null,
+      lastSuccessAt: null,
+      nextRetryAt: null,
+      fetchErrorCount: 0,
+      lastFetchStatus: 'pending',
+    });
     const renderer = createRenderer();
     await renderer.renderNow(dashboardId, deviceId);
     expect(fetchSpy).toHaveBeenCalled();

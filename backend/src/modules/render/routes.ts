@@ -1,39 +1,106 @@
 /**
- * Internal-only render endpoint (Requirement 5.1, 10.3).
+ * Internal-only render endpoint (Requirement 2.3, 5.1, 10.3).
  *
- * `GET /internal/render/:dashboardId?device=:deviceId` — reads the dashboard's
- * current layout, slot assignments, and each widget's `lastDataJson`, then
- * produces a full HTML document for the render container to screenshot. The
- * document is sized to the device's resolution (Req 1.9); the dashboard still
- * owns layout template, box style, and orientation.
+ * `GET /internal/render/:dashboardId?snapshot=:token` — the primary path. The
+ * backend builds a {@link RenderSnapshot} (layout, box style, language, output
+ * size, and the fully-resolved slot data), registers it to get a single-use
+ * token, and points the render container's screenshot at this URL. The route
+ * reads the snapshot back and produces the HTML. Because the slot data was
+ * gathered once and travels in the snapshot, the screenshot and the (later)
+ * Render_Fingerprint describe exactly the same values (Req 2.3). An unknown or
+ * expired token resolves to a 404.
+ *
+ * `GET /internal/render/:dashboardId?device=:id` / `?w=&h=` — a fallback that
+ * builds a snapshot INLINE (no remote fetching) and renders from it, so manual
+ * debugging still works and there is a single rendering code path. `?device=`
+ * sizes the document to a real device's resolution (→ `'device'` mode); `?w=&h=`
+ * gives explicit dimensions for the ephemeral preview path (→ `'preview'` mode).
  *
  * This endpoint is served ONLY on the internal port (reachable only from the
- * render container on internal-net), never on the admin or image ports.
+ * render container on internal-net), never on the admin or image ports. The
+ * snapshot token therefore only ever travels the internal Docker network.
  */
 
 import type { FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
-import { type LayoutTemplateKey, isValidLayoutTemplate } from '../dashboards/layoutTemplates.js';
-import { parseDividerPercentages } from '../layouts/dividers.js';
 import {
   renderDashboardHtml,
   renderWidgetPreviewHtml,
   type OnInvalidAxis,
-  type SlotData,
 } from './templateEngine.js';
 import { getProvider } from '../widgets/providers/index.js';
+import { classifyDataSource } from '../widgets/dataSource.js';
+import {
+  buildRenderSnapshot,
+  takeSnapshot,
+  type RenderSnapshot,
+} from './renderSnapshot.js';
+import type { ProviderContext } from '../widgets/providers/types.js';
+import type { Logger } from 'pino';
 
 /**
- * Query for the internal render target. `device` sizes the document to a real
- * device's resolution; when absent, `w`/`h` give explicit dimensions for the
- * ephemeral preview path (no device lookup).
+ * Query for the internal render target. `snapshot` is the primary path (a
+ * single-use token minted by `registerSnapshot`). When absent, the route builds
+ * a snapshot inline: `device` sizes the document to a real device's resolution;
+ * `w`/`h` give explicit dimensions for the ephemeral preview path.
  */
 interface RenderQuery {
+  snapshot?: string;
   device?: string;
   w?: string;
   h?: string;
+}
+
+/**
+ * Renders a {@link RenderSnapshot} into the dashboard HTML document — the single
+ * rendering code path shared by the snapshot-token and inline-fallback branches.
+ * Both resolve to a snapshot first, so the screenshot always reflects exactly
+ * the slot data captured in that snapshot (Req 2.3).
+ *
+ * `mode` follows the snapshot's `deviceId`: a device-targeted snapshot renders
+ * in `'device'` mode (no empty-slot placeholder — Req 10.1); a device-less
+ * snapshot (dashboard preview) renders in `'preview'` mode.
+ */
+function renderSnapshotToHtml(snapshot: RenderSnapshot, onInvalidAxis?: OnInvalidAxis): string {
+  return renderDashboardHtml(
+    {
+      dashboardId: snapshot.dashboardId,
+      layoutTemplate: snapshot.layout.layoutTemplate,
+      resolutionWidth: snapshot.width,
+      resolutionHeight: snapshot.height,
+      slots: snapshot.slots,
+      columnSizes: snapshot.layout.columnSizes,
+      rowSizes: snapshot.layout.rowSizes,
+      boxBorderStyle: snapshot.box.boxBorderStyle,
+      boxBorderWidth: snapshot.box.boxBorderWidth,
+      boxBorderColor: snapshot.box.boxBorderColor,
+      boxBackground: snapshot.box.boxBackground,
+      language: snapshot.language,
+      // Device-targeted snapshots are what a real panel fetches, so empty slots
+      // get no background (Req 10.1). A device-less snapshot is the GUI
+      // dashboard preview, which shows the empty-slot placeholder.
+      mode: snapshot.deviceId !== null ? 'device' : 'preview',
+    },
+    '/static',
+    onInvalidAxis,
+  );
+}
+
+/**
+ * Reads the system settings into a {@link ProviderContext} for an inline
+ * snapshot build (the fallback debug path). Falls back to sensible defaults
+ * when no settings row exists yet — the same defaults the renderer uses.
+ */
+async function buildProviderContext(db: DbClient): Promise<ProviderContext> {
+  const settingsRow = await db.query.settings.findFirst();
+  return {
+    timezone: settingsRow?.timezone ?? 'UTC',
+    unitSystem: (settingsRow?.unitSystem as 'metric' | 'imperial') ?? 'metric',
+    language: (settingsRow?.language as 'en' | 'it') ?? 'en',
+    locale: (settingsRow?.locale as 'en' | 'it') ?? 'en',
+  };
 }
 
 export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
@@ -46,33 +113,60 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
         return reply.status(400).send({ error: 'Invalid dashboard ID' });
       }
 
-      // Resolution normally comes from the device (Req 1.9). Two sizing modes:
-      //   - `?device=<id>` → look up the device and size to its resolution (the
-      //     real render path used by the scheduler / image endpoint).
-      //   - `?w=&h=`        → explicit dimensions, NO device lookup, used by the
-      //     ephemeral dashboard-preview path (incl. the synthetic "dumb
-      //     device"), so a preview can render even when no device is assigned.
-      // `device` wins when both are present. The HTML only needs resolution +
-      // layout + slots — never the device row beyond resolution.
+      // A warning hook invoked when a snapshot's track sizing is present but
+      // invalid for the base preset; the engine still falls back to equal
+      // tracks (Req 11.4). Shared by both the token and inline-build paths.
+      const onInvalidAxis: OnInvalidAxis = (axis, sizes, trackCount) => {
+        request.log.warn(
+          `Invalid Divider_Percentages for dashboard ${dashboardId}: ` +
+            `${axis} axis ${JSON.stringify(sizes)} invalid for the base preset ` +
+            `(expected ${trackCount} track(s)); falling back to equal tracks`,
+        );
+      };
+
+      // PRIMARY PATH (Req 2.3): a single-use snapshot token. The backend
+      // (device render / dashboard preview) gathered the slot data once, built
+      // the snapshot, and handed us the token — so the screenshot reflects
+      // exactly those values. An unknown / expired / already-read token → 404.
+      const rawToken = request.query.snapshot;
+      if (rawToken !== undefined && rawToken !== '') {
+        const snapshot = takeSnapshot(rawToken);
+        if (!snapshot) {
+          return reply.status(404).send({ error: 'Snapshot not found or expired' });
+        }
+        const html = renderSnapshotToHtml(snapshot, onInvalidAxis);
+        return reply.type('text/html; charset=utf-8').send(html);
+      }
+
+      // FALLBACK PATH: no token. Build a snapshot INLINE (no remote fetching —
+      // remote widgets read their stored `lastDataJson`) so manual debugging
+      // still works through the same rendering code path. Two sizing modes:
+      //   - `?device=<id>` → look up the device, size to its resolution, and
+      //     carry its id so the snapshot renders in `'device'` mode (Req 10.1).
+      //   - `?w=&h=`        → explicit dimensions, NO device lookup, device-less
+      //     snapshot → `'preview'` mode, so a preview can render even when no
+      //     device is assigned. `device` wins when both are present.
       const rawDevice = request.query.device;
       const hasDevice = rawDevice !== undefined && rawDevice !== '';
 
       let resolutionWidth: number;
       let resolutionHeight: number;
+      let deviceId: number | null = null;
 
       if (hasDevice) {
-        const deviceId = Number.parseInt(rawDevice, 10);
-        if (!Number.isFinite(deviceId) || deviceId <= 0) {
+        const parsedDeviceId = Number.parseInt(rawDevice, 10);
+        if (!Number.isFinite(parsedDeviceId) || parsedDeviceId <= 0) {
           return reply.status(400).send({ error: 'Invalid device ID' });
         }
         const device = await db.query.devices.findFirst({
-          where: eq(schema.devices.id, deviceId),
+          where: eq(schema.devices.id, parsedDeviceId),
         });
         if (!device) {
           return reply.status(404).send({ error: 'Device not found' });
         }
         resolutionWidth = device.resolutionWidth;
         resolutionHeight = device.resolutionHeight;
+        deviceId = device.id;
       } else {
         // Explicit-dimension (preview) mode. Clamp so a bad query param can't
         // produce a huge/zero canvas (mirrors the widget-preview handler).
@@ -85,121 +179,27 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
         resolutionHeight = clampDim(request.query.h, 480);
       }
 
-      // Fetch the dashboard
-      const dashboard = await db.query.dashboards.findFirst({
-        where: eq(schema.dashboards.id, dashboardId),
-      });
-
-      if (!dashboard) {
-        return reply.status(404).send({ error: 'Dashboard not found' });
-      }
-
-      // Flexible Layouts: the dashboard references its layout by `layoutId`
-      // (the former `layoutTemplate` column has been dropped). Resolve the
-      // layout row and read its `basePresetKey` — that preset key carries the
-      // grid geometry the render engine expects — plus its stored
-      // `Divider_Percentages`, which drive per-axis track sizing (Req 11.1).
-      if (dashboard.layoutId === null) {
-        return reply.status(500).send({ error: 'Dashboard has no layout assigned' });
-      }
-
-      const layout = await db.query.layouts.findFirst({
-        where: eq(schema.layouts.id, dashboard.layoutId),
-      });
-
-      if (!layout) {
-        return reply.status(500).send({ error: 'Referenced layout not found for dashboard' });
-      }
-
-      if (!isValidLayoutTemplate(layout.basePresetKey)) {
-        return reply.status(500).send({ error: 'Invalid layout template on dashboard' });
-      }
-
-      // Parse the layout's stored track sizing. Malformed JSON (or a shape
-      // mismatch) yields `null` → pass `undefined` so the engine falls back to
-      // equal tracks (`repeat(N, 1fr)`) — Req 11.4.
-      const dividers = parseDividerPercentages(layout.dividerPercentages);
-
-      // Fetch slot assignments for the dashboard
-      const assignments = await db.query.dashboardWidgets.findMany({
-        where: eq(schema.dashboardWidgets.dashboardId, dashboardId),
-      });
-
-      // Fetch widget data for each assigned widget
-      const widgetIds = assignments.map((a) => a.widgetId);
-      const widgetRows =
-        widgetIds.length > 0
-          ? await db.query.widgets.findMany({
-              where: (widgets, { inArray }) => inArray(widgets.id, widgetIds),
-            })
-          : [];
-
-      const widgetMap = new Map(widgetRows.map((w) => [w.id, w]));
-
-      // Build slot data array
-      const slots: SlotData[] = [];
-      for (const assignment of assignments) {
-        const widget = widgetMap.get(assignment.widgetId);
-        if (!widget) continue;
-
-        let config: unknown = {};
-        try {
-          config = JSON.parse(widget.config);
-        } catch {
-          // Leave config as empty object if parse fails
-        }
-
-        let data: unknown = null;
-        if (widget.lastDataJson) {
-          try {
-            data = JSON.parse(widget.lastDataJson);
-          } catch {
-            // Leave data as null if parse fails
-          }
-        }
-
-        slots.push({
-          slotIndex: assignment.slotIndex,
-          widgetType: widget.type,
-          config,
-          data,
-        });
-      }
-
-      // Read the global settings row so the rendered document reflects the
-      // configured language on the root `<html lang>` attribute (Req 10.1,
-      // 10.2). Falls back to 'en' when no settings row / language is present.
-      const settingsRow = await db.query.settings.findFirst();
-
-      // Log a warning when an axis's percentages are present but invalid for
-      // the base preset; the engine still falls back to equal tracks (Req 11.4).
-      const onInvalidAxis: OnInvalidAxis = (axis, sizes, trackCount) => {
-        request.log.warn(
-          `Invalid Divider_Percentages for layout ${layout.id} (dashboard ${dashboardId}): ` +
-            `${axis} axis ${JSON.stringify(sizes)} invalid for base preset ` +
-            `"${layout.basePresetKey}" (expected ${trackCount} track(s)); falling back to equal tracks`,
-        );
-      };
-
-      const html = renderDashboardHtml(
-        {
-          dashboardId,
-          layoutTemplate: layout.basePresetKey as LayoutTemplateKey,
-          resolutionWidth,
-          resolutionHeight,
-          slots,
-          columnSizes: dividers?.columnSizes,
-          rowSizes: dividers?.rowSizes,
-          boxBorderStyle: dashboard.boxBorderStyle,
-          boxBorderWidth: dashboard.boxBorderWidth,
-          boxBorderColor: dashboard.boxBorderColor,
-          boxBackground: dashboard.boxBackground,
-          language: settingsRow?.language ?? 'en',
-        },
-        '/static',
-        onInvalidAxis,
+      const ctx = await buildProviderContext(db);
+      const result = await buildRenderSnapshot(
+        db,
+        dashboardId,
+        { width: resolutionWidth, height: resolutionHeight },
+        ctx,
+        deviceId,
+        { logger: request.log as Logger },
       );
 
+      if (result.snapshot === null) {
+        // Map the build failure reason to the status the previous inline path
+        // returned: a missing dashboard was a 404; a missing/invalid layout was
+        // a 500 ("Dashboard has no layout assigned" / "Invalid layout …").
+        if (result.reason === 'dashboard-not-found') {
+          return reply.status(404).send({ error: 'Dashboard not found' });
+        }
+        return reply.status(500).send({ error: 'Dashboard cannot be rendered' });
+      }
+
+      const html = renderSnapshotToHtml(result.snapshot, onInvalidAxis);
       return reply.type('text/html; charset=utf-8').send(html);
     },
   );
@@ -287,18 +287,31 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
         locale: (settingsRow?.locale as 'en' | 'it') ?? 'en',
       };
 
-      // Fetch fresh data using the resolved context. When a config override is
-      // present, do NOT fall back to cached data on fetch failure (the caller
-      // explicitly wants to test live fetching with the overridden config —
-      // masking a failure with stale data would be misleading). When no
-      // override is present, retain the existing fallback to cached
-      // lastDataJson.
+      // Compute the preview data at preview time (Req 2.6). Branch on the
+      // widget's Data_Policy so static/computed widgets always reflect the
+      // current moment, while remote widgets keep their established behaviour:
+      //
+      //   - static / computed: derived from config (plus the render context for
+      //     computed widgets), with NO network. Always computed fresh here and
+      //     NEVER sourced from the persisted `lastDataJson` — a stale clock or
+      //     countdown must not leak into its own preview. A compute failure
+      //     renders the provider's fallback (data = null); it is not masked
+      //     with stored data.
+      //   - remote: fetched live via the provider. When no config override is
+      //     present, fall back to the cached `lastDataJson` on fetch failure
+      //     (previews should still show the last-good data). When an override
+      //     is present, do NOT fall back — the caller explicitly wants to test
+      //     live fetching with the overridden config, so masking a failure with
+      //     stale data would be misleading.
+      const dataSource = classifyDataSource(widget.type, config);
+      const allowStaleFallback = dataSource === 'remote' && !hasOverride;
+
       let data: unknown = null;
       try {
         data = await provider.fetch(config, ctx);
       } catch (err) {
         request.log.error(`Widget preview fetch failed for widget ${widgetId}: ${err}`);
-        if (!hasOverride && widget.lastDataJson) {
+        if (allowStaleFallback && widget.lastDataJson) {
           try {
             data = JSON.parse(widget.lastDataJson);
           } catch {

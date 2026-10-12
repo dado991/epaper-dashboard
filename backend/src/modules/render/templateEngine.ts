@@ -108,6 +108,18 @@ export interface RenderDashboardInput {
   boxBackground?: string;
   /** BCP-47 language tag emitted as the root `<html lang>` attribute. Defaults to 'en'. */
   language?: string;
+  /**
+   * Output target for the rendered document (Req 10.1):
+   *   - `'device'`  — the image a real device fetches. Empty slots render with
+   *     NO background, so the editor placeholder is never dithered into
+   *     full-screen noise on the panel.
+   *   - `'preview'` — a dashboard preview in the GUI. Empty slots get the
+   *     `#f5f5f5` placeholder background so the editor shows where unassigned
+   *     slots are.
+   * Defaults to `'device'`: the device-serving path is the one that must never
+   * emit the placeholder, so the safe default is the hygienic one.
+   */
+  mode?: 'device' | 'preview';
 }
 
 /**
@@ -159,6 +171,11 @@ function axisTemplate(
  * exactly to the dashboard's resolution, with each widget slot positioned
  * according to the layout template's grid geometry.
  *
+ * The `input.mode` field controls empty-slot hygiene (Req 10.1): in `'preview'`
+ * mode empty slots get the `#f5f5f5` editor placeholder background; in
+ * `'device'` mode (the default) no empty-slot background is emitted, so an
+ * unassigned slot stays white instead of being dithered into noise on the panel.
+ *
  * @param input - Dashboard rendering input including layout, resolution, and slot data.
  * @param baseUrl - Base URL for local static assets (fonts, icons). Defaults to '/static'.
  * @param onInvalidAxis - Optional callback invoked when an axis's percentages
@@ -200,6 +217,13 @@ export function renderDashboardHtml(
   const gridGap = hasBorder ? `gap: ${borderWidth}px;` : 'gap: 0;';
 
   const lang = escapeHtmlAttr(input.language ?? 'en');
+
+  // Empty-slot placeholder background (Req 10.1): only in preview mode. On
+  // device renders we emit no rule at all, so an unassigned slot stays the
+  // page background (white) instead of the #f5f5f5 placeholder that would
+  // otherwise be dithered into full-screen noise on the panel.
+  const mode = input.mode ?? 'device';
+  const emptySlotCss = mode === 'preview' ? `.slot-empty {\n  background: #f5f5f5;\n}` : '';
 
   return `<!DOCTYPE html>
 <html lang="${lang}">
@@ -247,9 +271,7 @@ html, body {
   ${slotBorderCss}
   ${slotBackgroundCss}
 }
-.slot-empty {
-  background: #f5f5f5;
-}
+${emptySlotCss}
 .material-symbols {
   font-family: 'Material Symbols';
   font-weight: normal;

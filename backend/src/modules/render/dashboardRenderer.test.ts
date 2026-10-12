@@ -20,11 +20,8 @@ import sharp from 'sharp';
 import { createTestDb } from '../../db/testHelpers.js';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
-import {
-  DashboardRenderer,
-  isWidgetDue,
-  type RenderFetcher,
-} from './dashboardRenderer.js';
+import { DashboardRenderer, type RenderFetcher } from './dashboardRenderer.js';
+import { getProvider } from '../widgets/providers/index.js';
 import { GENERIC_PREVIEW_PROFILE, type DeviceRenderProfile } from './pipeline.js';
 
 // ---------------------------------------------------------------------------
@@ -106,7 +103,7 @@ async function seedWidget(
       name: 'Test Widget',
       type: 'static_text',
       config: JSON.stringify({ text: 'hello' }),
-      refreshIntervalSeconds: 3600,
+      minFetchIntervalSeconds: 3600,
       ...overrides,
     })
     .returning();
@@ -127,72 +124,6 @@ async function seedSettings(db: DbClient) {
     unitSystem: 'metric',
   });
 }
-
-// ---------------------------------------------------------------------------
-// isWidgetDue (pure function)
-// ---------------------------------------------------------------------------
-
-describe('isWidgetDue', () => {
-  // A representative live widget; only lastFetchedAt/interval vary per case.
-  const live = (lastFetchedAt: string | null, refreshIntervalSeconds: number) => ({
-    type: 'weather',
-    config: '{}',
-    lastFetchedAt,
-    refreshIntervalSeconds,
-  });
-
-  it('returns true when lastFetchedAt is null', () => {
-    expect(isWidgetDue(live(null, 3600))).toBe(true);
-  });
-
-  it('returns true when lastFetchedAt is an invalid date string', () => {
-    expect(isWidgetDue(live('not-a-date', 3600))).toBe(true);
-  });
-
-  it('returns true when elapsed time >= interval', () => {
-    const now = new Date();
-    const twoHoursAgo = new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString();
-    expect(isWidgetDue(live(twoHoursAgo, 3600), now)).toBe(true);
-  });
-
-  it('returns true at exactly the interval boundary', () => {
-    const now = new Date();
-    const exactlyOneHourAgo = new Date(now.getTime() - 3600 * 1000).toISOString();
-    expect(isWidgetDue(live(exactlyOneHourAgo, 3600), now)).toBe(true);
-  });
-
-  it('returns false when elapsed time < interval', () => {
-    const now = new Date();
-    const fiveMinAgo = new Date(now.getTime() - 5 * 60 * 1000).toISOString();
-    expect(isWidgetDue(live(fiveMinAgo, 3600), now)).toBe(false);
-  });
-
-  it('returns false for live widgets with a zero interval', () => {
-    expect(isWidgetDue(live(null, 0))).toBe(false);
-  });
-
-  it('returns false for static widgets regardless of interval or lastFetchedAt', () => {
-    // Static by classification (static_text) — never due even with a positive
-    // interval and a null lastFetchedAt that would otherwise be "due".
-    expect(
-      isWidgetDue({
-        type: 'static_text',
-        config: '{}',
-        lastFetchedAt: null,
-        refreshIntervalSeconds: 3600,
-      }),
-    ).toBe(false);
-    // Upload-mode static_image is also static.
-    expect(
-      isWidgetDue({
-        type: 'static_image',
-        config: JSON.stringify({ imageSourceMode: 'upload' }),
-        lastFetchedAt: null,
-        refreshIntervalSeconds: 3600,
-      }),
-    ).toBe(false);
-  });
-});
 
 // ---------------------------------------------------------------------------
 // DashboardRenderer
@@ -266,6 +197,14 @@ describe('DashboardRenderer', () => {
       const devA = await seedDevice(db, { name: 'Device A' });
       const devB = await seedDevice(db, { name: 'Device B' });
 
+      // Both renders now point the fetcher at an opaque `?snapshot=<token>`
+      // URL, so the two concurrent calls can no longer be told apart by the
+      // URL. Instead, hand out resolvers in fetcher-invocation order: the first
+      // invocation gets `resolveA`, the second `resolveB`. Which device is
+      // "first" is irrelevant to the property under test — we only need both
+      // fetchers to fire, both renders to be in-flight at once, and two
+      // independent cache rows to result.
+      const resolvers: Array<(buf: Buffer) => void> = [];
       let resolveA!: (buf: Buffer) => void;
       let resolveB!: (buf: Buffer) => void;
       let fetcherAInvoked!: () => void;
@@ -273,15 +212,17 @@ describe('DashboardRenderer', () => {
       const fetcherACalledPromise = new Promise<void>((r) => { fetcherAInvoked = r; });
       const fetcherBCalledPromise = new Promise<void>((r) => { fetcherBInvoked = r; });
 
-      // Both devices share the same dashboardId, so distinguish by the
-      // `?device=` query param rather than the dashboard path segment.
-      const controlledFetcher: RenderFetcher = vi.fn((url: string) => {
-        if (url.includes(`device=${devA.id}`)) {
-          fetcherAInvoked();
-          return new Promise<Buffer>((resolve) => { resolveA = resolve; });
-        }
-        fetcherBInvoked();
-        return new Promise<Buffer>((resolve) => { resolveB = resolve; });
+      const controlledFetcher: RenderFetcher = vi.fn(() => {
+        return new Promise<Buffer>((resolve) => {
+          resolvers.push(resolve);
+          if (resolvers.length === 1) {
+            resolveA = resolve;
+            fetcherAInvoked();
+          } else {
+            resolveB = resolve;
+            fetcherBInvoked();
+          }
+        });
       });
 
       const renderer = createRenderer(controlledFetcher);
@@ -361,31 +302,45 @@ describe('DashboardRenderer', () => {
      * **Validates: Requirements 10.1, 10.3**
      *
      * For any widget W whose elapsed time since lastFetchedAt is less than
-     * refreshIntervalSeconds, renderDashboardNow SHALL NOT invoke W's
+     * minFetchIntervalSeconds, renderDashboardNow SHALL NOT invoke W's
      * provider fetch() and SHALL use W.lastDataJson unchanged.
      */
 
-    it('does not re-fetch a widget that was recently fetched', async () => {
+    it('does not re-fetch a remote widget that recently succeeded (within the floor)', async () => {
       const dashboard = await seedDashboard(db);
       const device = await seedDevice(db);
-      const widget = await seedWidget(db, {
-        refreshIntervalSeconds: 3600,
-        lastFetchedAt: new Date().toISOString(),
-        lastDataJson: JSON.stringify({ text: 'cached' }),
-        lastFetchStatus: 'ok',
-      });
-      await assignWidget(db, dashboard.id, widget.id);
+      // A remote widget that succeeded a moment ago is not due again until its
+      // floor elapses — the due-check keys off lastSuccessAt (Req 3.3). Spy on
+      // the provider so a (non-)fetch is observable without a real network call.
+      const provider = getProvider('weather')!;
+      const fetchSpy = vi.spyOn(provider, 'fetch').mockResolvedValue({ ok: true });
+      try {
+        const recent = new Date().toISOString();
+        const widget = await seedWidget(db, {
+          type: 'weather',
+          config: JSON.stringify({ provider: 'openweathermap', lat: 0, lon: 0 }),
+          minFetchIntervalSeconds: 3600,
+          lastFetchedAt: recent,
+          lastSuccessAt: recent,
+          lastDataJson: JSON.stringify({ text: 'cached' }),
+          lastFetchStatus: 'ok',
+        });
+        await assignWidget(db, dashboard.id, widget.id);
 
-      const renderer = createRenderer();
-      await renderer.renderNow(dashboard.id, device.id);
+        const renderer = createRenderer();
+        await renderer.renderNow(dashboard.id, device.id);
 
-      // Verify widget data was NOT updated (lastDataJson unchanged)
-      const after = await db.query.widgets.findFirst({
-        where: eq(schema.widgets.id, widget.id),
-      });
-      expect(after!.lastDataJson).toBe(JSON.stringify({ text: 'cached' }));
-      // The widget's lastFetchedAt should not have been touched either
-      expect(after!.lastFetchedAt).toBe(widget.lastFetchedAt);
+        // Provider not called; cached data and timestamps untouched (Req 3.3).
+        expect(fetchSpy).not.toHaveBeenCalled();
+        const after = await db.query.widgets.findFirst({
+          where: eq(schema.widgets.id, widget.id),
+        });
+        expect(after!.lastDataJson).toBe(JSON.stringify({ text: 'cached' }));
+        expect(after!.lastSuccessAt).toBe(recent);
+        expect(after!.lastFetchedAt).toBe(recent);
+      } finally {
+        fetchSpy.mockRestore();
+      }
     });
   });
 
@@ -397,7 +352,7 @@ describe('DashboardRenderer', () => {
     /**
      * **Validates: Requirements 10.1, 10.2**
      *
-     * For any widget W whose lastFetchedAt is null OR elapsed >= refreshIntervalSeconds,
+     * For any widget W whose lastFetchedAt is null OR elapsed >= minFetchIntervalSeconds,
      * renderDashboardNow SHALL invoke W's provider fetch() exactly once, and on success
      * SHALL update lastDataJson, lastFetchedAt, lastFetchStatus.
      */
@@ -405,54 +360,79 @@ describe('DashboardRenderer', () => {
     it('fetches a widget that has never been fetched (null lastFetchedAt)', async () => {
       const dashboard = await seedDashboard(db);
       const device = await seedDevice(db);
-      // Use a *live* widget type (datetime): static widgets are never fetched.
-      const widget = await seedWidget(db, {
-        type: 'datetime',
-        config: JSON.stringify({}),
-        refreshIntervalSeconds: 3600,
-        lastFetchedAt: null,
-        lastDataJson: null,
-        lastFetchStatus: 'pending',
-      });
-      await assignWidget(db, dashboard.id, widget.id);
+      // Only remote widgets are fetched by the renderer; static (config-only)
+      // and computed (in-memory) widgets are never due. Use a remote type
+      // (weather) and spy on its fetch so no real network call is made.
+      const provider = getProvider('weather')!;
+      const fetchSpy = vi.spyOn(provider, 'fetch').mockResolvedValue({ ok: true });
+      try {
+        const widget = await seedWidget(db, {
+          type: 'weather',
+          config: JSON.stringify({ provider: 'openweathermap', lat: 0, lon: 0 }),
+          minFetchIntervalSeconds: 3600,
+          lastFetchedAt: null,
+          lastDataJson: null,
+          lastFetchStatus: 'pending',
+        });
+        await assignWidget(db, dashboard.id, widget.id);
 
-      const renderer = createRenderer();
-      await renderer.renderNow(dashboard.id, device.id);
+        const renderer = createRenderer();
+        await renderer.renderNow(dashboard.id, device.id);
 
-      const after = await db.query.widgets.findFirst({
-        where: eq(schema.widgets.id, widget.id),
-      });
-      expect(after!.lastFetchedAt).not.toBeNull();
-      expect(after!.lastFetchStatus).toBe('ok');
-      // The datetime provider resolved and cached some data.
-      expect(after!.lastDataJson).not.toBeNull();
+        const after = await db.query.widgets.findFirst({
+          where: eq(schema.widgets.id, widget.id),
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(after!.lastFetchedAt).not.toBeNull();
+        expect(after!.lastFetchStatus).toBe('ok');
+        // The remote provider resolved and cached some data.
+        expect(after!.lastDataJson).not.toBeNull();
+      } finally {
+        fetchSpy.mockRestore();
+      }
     });
 
-    it('fetches a widget whose data is stale (elapsed > interval)', async () => {
+    it('fetches a widget whose last success is stale (elapsed > interval)', async () => {
       const dashboard = await seedDashboard(db);
       const device = await seedDevice(db);
       const staleTime = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
-      // Use a *live* widget type (datetime): static widgets are never fetched.
-      const widget = await seedWidget(db, {
-        type: 'datetime',
-        config: JSON.stringify({}),
-        refreshIntervalSeconds: 3600,
-        lastFetchedAt: staleTime,
-        lastDataJson: JSON.stringify({ old: true }),
-        lastFetchStatus: 'ok',
-      });
-      await assignWidget(db, dashboard.id, widget.id);
+      // Remote type (weather) with a mocked fetch — static/computed widgets are
+      // never fetched by the renderer, so staleness only applies to remote.
+      const provider = getProvider('weather')!;
+      const fetchSpy = vi.spyOn(provider, 'fetch').mockResolvedValue({ ok: true });
+      try {
+        const widget = await seedWidget(db, {
+          type: 'weather',
+          config: JSON.stringify({ provider: 'openweathermap', lat: 0, lon: 0 }),
+          minFetchIntervalSeconds: 3600,
+          lastFetchedAt: staleTime,
+          lastSuccessAt: staleTime,
+          lastDataJson: JSON.stringify({ old: true }),
+          lastFetchStatus: 'ok',
+        });
+        await assignWidget(db, dashboard.id, widget.id);
 
-      const renderer = createRenderer();
-      await renderer.renderNow(dashboard.id, device.id);
+        const renderer = createRenderer();
+        await renderer.renderNow(dashboard.id, device.id);
 
-      const after = await db.query.widgets.findFirst({
-        where: eq(schema.widgets.id, widget.id),
-      });
-      // lastFetchedAt should be updated to a more recent time
-      expect(new Date(after!.lastFetchedAt!).getTime()).toBeGreaterThan(new Date(staleTime).getTime());
-      expect(after!.lastFetchStatus).toBe('ok');
-      expect(after!.lastDataJson).not.toBeNull();
+        const after = await db.query.widgets.findFirst({
+          where: eq(schema.widgets.id, widget.id),
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        // Success bookkeeping (Req 4.4): lastSuccessAt + lastFetchedAt advance.
+        expect(new Date(after!.lastSuccessAt!).getTime()).toBeGreaterThan(
+          new Date(staleTime).getTime(),
+        );
+        expect(new Date(after!.lastFetchedAt!).getTime()).toBeGreaterThan(
+          new Date(staleTime).getTime(),
+        );
+        expect(after!.lastFetchStatus).toBe('ok');
+        expect(after!.fetchErrorCount).toBe(0);
+        expect(after!.nextRetryAt).toBeNull();
+        expect(after!.lastDataJson).not.toBeNull();
+      } finally {
+        fetchSpy.mockRestore();
+      }
     });
 
     it('preserves lastDataJson on fetch failure but updates status/timestamp (Req 10.2)', async () => {
@@ -462,7 +442,7 @@ describe('DashboardRenderer', () => {
       const widget = await seedWidget(db, {
         type: 'google_calendar',
         config: JSON.stringify({ icsUrl: 'http://fail.test/cal.ics' }),
-        refreshIntervalSeconds: 60,
+        minFetchIntervalSeconds: 60,
         lastFetchedAt: null,
         lastDataJson: JSON.stringify({ events: ['preserved'] }),
         lastFetchStatus: 'ok',
@@ -475,12 +455,15 @@ describe('DashboardRenderer', () => {
       const after = await db.query.widgets.findFirst({
         where: eq(schema.widgets.id, widget.id),
       });
-      // Prior data preserved
+      // Prior data and last success preserved (Req 4.5)
       expect(after!.lastDataJson).toBe(JSON.stringify({ events: ['preserved'] }));
-      // Status updated to error
+      expect(after!.lastSuccessAt).toBeNull();
+      // Status updated to error, last-attempt timestamp set
       expect(after!.lastFetchStatus).toBe('error');
-      // Timestamp updated
       expect(after!.lastFetchedAt).not.toBeNull();
+      // Backoff bookkeeping: first failure → count 1, retry scheduled 60 s out.
+      expect(after!.fetchErrorCount).toBe(1);
+      expect(after!.nextRetryAt).not.toBeNull();
     });
 
     it('skips fetching when widget type has no registered provider', async () => {
@@ -489,7 +472,7 @@ describe('DashboardRenderer', () => {
       const widget = await seedWidget(db, {
         type: 'nonexistent_provider',
         config: '{}',
-        refreshIntervalSeconds: 60,
+        minFetchIntervalSeconds: 60,
         lastFetchedAt: null,
         lastDataJson: JSON.stringify({ old: true }),
         lastFetchStatus: 'pending',
@@ -527,7 +510,7 @@ describe('DashboardRenderer', () => {
       const device = await seedDevice(db);
       // Widget whose data is fresh (not due) — won't be re-fetched
       const widget = await seedWidget(db, {
-        refreshIntervalSeconds: 3600,
+        minFetchIntervalSeconds: 3600,
         lastFetchedAt: new Date().toISOString(),
         lastDataJson: JSON.stringify({ text: 'hello' }),
         lastFetchStatus: 'ok',
@@ -702,11 +685,18 @@ describe('DashboardRenderer', () => {
 
       await renderer.renderNow(dashboard.id, device.id);
 
-      expect(exactFetcher).toHaveBeenCalledWith(
-        `http://localhost:8082/internal/render/${dashboard.id}?device=${device.id}`,
-        800,
-        480,
+      // The render service is pointed at a single-use snapshot token (Req 2.3),
+      // not the device/dimensions directly. The URL carries the dashboard path
+      // segment and a `?snapshot=<token>` query; resolution is still passed to
+      // the fetcher as explicit width/height.
+      expect(exactFetcher).toHaveBeenCalledTimes(1);
+      const [calledUrl, calledW, calledH] = (exactFetcher as unknown as import('vitest').Mock).mock
+        .calls[0]!;
+      expect(calledUrl).toMatch(
+        new RegExp(`^http://localhost:8082/internal/render/${dashboard.id}\\?snapshot=.+$`),
       );
+      expect(calledW).toBe(800);
+      expect(calledH).toBe(480);
     });
   });
 
@@ -724,12 +714,17 @@ describe('DashboardRenderer', () => {
       const image = await renderer.renderPreview(dashboard.id, GENERIC_PREVIEW_PROFILE);
 
       expect(image).toBeInstanceOf(Buffer);
-      // Sized via explicit ?w=&h= (no ?device= lookup) at the generic 800×480.
-      expect(exactFetcher).toHaveBeenCalledWith(
-        `http://localhost:8082/internal/render/${dashboard.id}?w=800&h=480`,
-        800,
-        480,
+      // The preview renders from a device-less snapshot token (Req 2.3), sized
+      // to the generic 800×480 profile. The URL carries `?snapshot=<token>`;
+      // resolution is passed to the fetcher explicitly.
+      expect(exactFetcher).toHaveBeenCalledTimes(1);
+      const [calledUrl, calledW, calledH] = (exactFetcher as unknown as import('vitest').Mock).mock
+        .calls[0]!;
+      expect(calledUrl).toMatch(
+        new RegExp(`^http://localhost:8082/internal/render/${dashboard.id}\\?snapshot=.+$`),
       );
+      expect(calledW).toBe(800);
+      expect(calledH).toBe(480);
       // The preview must not create any render_cache rows.
       const anyCache = await db.query.renderCache.findMany();
       expect(anyCache).toHaveLength(0);

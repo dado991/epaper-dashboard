@@ -8,7 +8,6 @@ import {
   getWidget,
   listWidgets,
   previewWidgetData,
-  refreshWidgetData,
   updateWidget,
   WidgetInUseError,
   WidgetNotFoundError,
@@ -16,7 +15,9 @@ import {
   WidgetTypeNotFoundError,
   type WidgetPreviewRendererOptions,
 } from './service.js';
+import { fetchWidgetNow } from './fetchService.js';
 import { getRegisteredTypes } from './providers/index.js';
+import { classifyDataSource } from './dataSource.js';
 import type { ProviderContext } from './providers/types.js';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
@@ -42,14 +43,14 @@ interface CreateWidgetBody {
   name?: unknown;
   type?: unknown;
   config?: unknown;
-  refreshIntervalMinutes?: unknown;
+  minFetchIntervalMinutes?: unknown;
 }
 
 interface UpdateWidgetBody {
   name?: unknown;
   type?: unknown;
   config?: unknown;
-  refreshIntervalMinutes?: unknown;
+  minFetchIntervalMinutes?: unknown;
 }
 
 interface IdParams {
@@ -401,7 +402,7 @@ export function registerWidgetRoutes(
 
   // POST /api/widgets — create a widget
   app.post<{ Body: CreateWidgetBody }>('/api/widgets', async (request, reply) => {
-    const { name, type, config, refreshIntervalMinutes } = request.body ?? {};
+    const { name, type, config, minFetchIntervalMinutes } = request.body ?? {};
 
     if (typeof name !== 'string' || name.trim().length === 0) {
       return reply.code(400).send({ error: 'name is required' });
@@ -409,15 +410,22 @@ export function registerWidgetRoutes(
     if (typeof type !== 'string' || type.trim().length === 0) {
       return reply.code(400).send({ error: 'type is required' });
     }
-    if (refreshIntervalMinutes !== undefined) {
+    if (minFetchIntervalMinutes !== undefined) {
+      // Min_Fetch_Interval applies to remote widgets only; static/computed
+      // widgets ignore it, so the API refuses a value for them (Req 3.4).
+      if (classifyDataSource(type, config) !== 'remote') {
+        return reply.code(400).send({
+          error: 'minFetchIntervalMinutes is not accepted for static/computed widgets',
+        });
+      }
       if (
-        typeof refreshIntervalMinutes !== 'number' ||
-        refreshIntervalMinutes < 15 ||
-        refreshIntervalMinutes > 1440
+        typeof minFetchIntervalMinutes !== 'number' ||
+        minFetchIntervalMinutes < 0 ||
+        minFetchIntervalMinutes > 1440
       ) {
         return reply
           .code(400)
-          .send({ error: 'refreshIntervalMinutes must be a number between 15 and 1440' });
+          .send({ error: 'minFetchIntervalMinutes must be a number between 0 and 1440' });
       }
     }
 
@@ -428,8 +436,8 @@ export function registerWidgetRoutes(
           name,
           type,
           config,
-          refreshIntervalSeconds:
-            refreshIntervalMinutes != null ? (refreshIntervalMinutes as number) * 60 : undefined,
+          minFetchIntervalSeconds:
+            minFetchIntervalMinutes != null ? (minFetchIntervalMinutes as number) * 60 : undefined,
         },
         previewRendererOptions,
       );
@@ -451,7 +459,7 @@ export function registerWidgetRoutes(
         return reply.code(400).send({ error: 'Invalid widget ID' });
       }
 
-      const { name, type, config, refreshIntervalMinutes } = request.body ?? {};
+      const { name, type, config, minFetchIntervalMinutes } = request.body ?? {};
 
       const input: Record<string, unknown> = {};
       if (name !== undefined) {
@@ -469,17 +477,42 @@ export function registerWidgetRoutes(
       if (config !== undefined) {
         input.config = config;
       }
-      if (refreshIntervalMinutes !== undefined) {
+      if (minFetchIntervalMinutes !== undefined) {
+        // Classify using the effective type/config (body values if supplied,
+        // otherwise the stored ones) so Min_Fetch_Interval is only accepted for
+        // remote widgets (Req 3.4).
+        const existing = await db.query.widgets.findFirst({
+          where: eq(schema.widgets.id, id),
+        });
+        if (!existing) {
+          return reply.code(404).send({ error: `Widget not found: ${id}` });
+        }
+        const effectiveType = typeof type === 'string' ? type : existing.type;
+        let effectiveConfig: unknown;
+        if (config !== undefined) {
+          effectiveConfig = config;
+        } else {
+          try {
+            effectiveConfig = JSON.parse(existing.config);
+          } catch {
+            effectiveConfig = {};
+          }
+        }
+        if (classifyDataSource(effectiveType, effectiveConfig) !== 'remote') {
+          return reply.code(400).send({
+            error: 'minFetchIntervalMinutes is not accepted for static/computed widgets',
+          });
+        }
         if (
-          typeof refreshIntervalMinutes !== 'number' ||
-          refreshIntervalMinutes < 15 ||
-          refreshIntervalMinutes > 1440
+          typeof minFetchIntervalMinutes !== 'number' ||
+          minFetchIntervalMinutes < 0 ||
+          minFetchIntervalMinutes > 1440
         ) {
           return reply
             .code(400)
-            .send({ error: 'refreshIntervalMinutes must be a number between 15 and 1440' });
+            .send({ error: 'minFetchIntervalMinutes must be a number between 0 and 1440' });
         }
-        input.refreshIntervalSeconds = refreshIntervalMinutes * 60;
+        input.minFetchIntervalSeconds = minFetchIntervalMinutes * 60;
       }
 
       try {
@@ -561,32 +594,40 @@ export function registerWidgetRoutes(
     }
   });
 
-  // POST /api/widgets/:id/refresh — manually fetch and persist the widget's
-  // provider data now (for widgets with a fetch interval: calendar, weather,
-  // immich, etc.). Returns the updated widget.
+  // POST /api/widgets/:id/refresh — manual "Refresh now": fetch and persist the
+  // widget's provider data immediately, ignoring the minimum fetch interval and
+  // any pending backoff (Req 3.8). Remote widgets only — static and computed
+  // widgets carry nothing to fetch and are refused with 409. Returns the
+  // updated widget.
   app.post<{ Params: IdParams }>('/api/widgets/:id/refresh', async (request, reply) => {
     const id = Number(request.params.id);
     if (!Number.isInteger(id) || id <= 0) {
       return reply.code(400).send({ error: 'Invalid widget ID' });
     }
 
+    // Load the widget row for fetchWidgetNow; 404 if it doesn't exist.
+    const widget = await db.query.widgets.findFirst({
+      where: eq(schema.widgets.id, id),
+    });
+    if (!widget) {
+      return reply.code(404).send({ error: new WidgetNotFoundError(id).message });
+    }
+
     try {
       const ctx = await getProviderContext(db);
-      const widget = await refreshWidgetData(db, id, ctx);
-      return widget;
+      // fetchWidgetNow bypasses the floor + backoff, applies the standard
+      // success/failure bookkeeping, refuses static/computed widgets with
+      // WidgetNotRefreshableError, and rethrows provider errors on failure.
+      await fetchWidgetNow(db, widget, ctx);
+      // Re-read so the response reflects the freshly persisted data.
+      return await getWidget(db, id);
     } catch (error) {
-      if (error instanceof WidgetNotFoundError) {
-        return reply.code(404).send({ error: error.message });
-      }
-      if (error instanceof WidgetTypeNotFoundError) {
-        return reply.code(400).send({ error: error.message });
-      }
       if (error instanceof WidgetNotRefreshableError) {
         return reply.code(409).send({ error: error.message });
       }
       // Provider fetch failed (e.g. upstream calendar/weather/immich error).
-      // The data has been left intact and lastFetchStatus set to 'error';
-      // surface a 502 so the GUI can show a fetch failure.
+      // The previous data has been left intact and lastFetchStatus set to
+      // 'error'; surface a 502 so the GUI can show a fetch failure.
       return reply.code(502).send({ error: `Fetch failed: ${String(error).slice(0, 200)}` });
     }
   });
@@ -686,7 +727,7 @@ export function registerWidgetRoutes(
       .update(schema.widgets)
       .set({
         config: JSON.stringify(config),
-        refreshIntervalSeconds: 0,
+        minFetchIntervalSeconds: 0,
         lastDataJson: dataJson,
         lastFetchStatus: 'ok',
         lastFetchedAt: new Date().toISOString(),

@@ -328,9 +328,16 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       decorateReply: false,
     });
 
-    // SPA fallback: any non-API route that doesn't match a static file
-    // serves index.html so Vue Router can handle client-side navigation.
-    app.setNotFoundHandler(async (_request, reply) => {
+    // Not-found handling for the admin listener (Req 10.2):
+    // - Unmatched `/api/*` routes return a 404 JSON error so API clients get a
+    //   proper error instead of the SPA's index.html with a 200.
+    // - Any other non-API route that doesn't match a static file serves
+    //   index.html so Vue Router can handle client-side navigation (SPA fallback).
+    app.setNotFoundHandler(async (request, reply) => {
+      const requestPath = request.url.split('?')[0] ?? request.url;
+      if (requestPath === '/api' || requestPath.startsWith('/api/')) {
+        return reply.status(404).send({ error: 'Not found' });
+      }
       return reply.sendFile('index.html', guiRoot);
     });
   }

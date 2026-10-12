@@ -25,6 +25,7 @@ export interface DatetimeData {
  */
 export const datetimeProvider: WidgetProvider<DatetimeConfig, DatetimeData> = {
   type: 'datetime',
+  dataPolicy: 'computed',
 
   async fetch(config: DatetimeConfig, ctx: ProviderContext): Promise<DatetimeData> {
     const now = new Date();

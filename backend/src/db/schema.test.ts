@@ -163,7 +163,7 @@ describe('schema CRUD round-trips', () => {
         config: JSON.stringify({ format: 'HH:mm' }),
       })
       .returning();
-    expect(widget?.refreshIntervalSeconds).toBe(10800);
+    expect(widget?.minFetchIntervalSeconds).toBe(900);
     expect(widget?.lastFetchStatus).toBeNull();
 
     const found = await client.query.widgets.findFirst({

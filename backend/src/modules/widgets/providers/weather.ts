@@ -992,6 +992,12 @@ function escapeHtml(str: string): string {
 
 export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
   type: 'weather',
+  dataPolicy: 'remote',
+  // Only the OpenWeatherMap backend enforces a daily request quota; MET Norway,
+  // Open-Meteo and MeteoAM do not.
+  dailyQuota(config: WeatherConfig): boolean {
+    return config.provider === 'openweathermap';
+  },
 
   async fetch(config: WeatherConfig, ctx: ProviderContext): Promise<WeatherData> {
     const sub = subProviders.get(config.provider);

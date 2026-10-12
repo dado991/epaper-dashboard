@@ -321,6 +321,7 @@ async function fetchEntityState(
 
 export const homeAssistantProvider: WidgetProvider<HomeAssistantConfig, HomeAssistantData> = {
   type: 'home_assistant',
+  dataPolicy: 'remote',
 
   /**
    * Resolves the connection, then fetches each configured entity's state over

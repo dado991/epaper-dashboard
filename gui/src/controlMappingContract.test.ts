@@ -615,9 +615,10 @@ describe('Cross-form control-mapping matrix — migrated forms preserve their su
           widgetId: 7,
           widgetType: 'static_text',
           initialName: 'W',
-          initialRefreshIntervalMinutes: 60,
+          initialMinFetchIntervalMinutes: 60,
           initialConversionMode: mode === 'dither' ? 'none' : 'dither',
           initialThresholdValue: 128,
+          dataSource: 'static' as const,
         },
         slots: {
           default: `

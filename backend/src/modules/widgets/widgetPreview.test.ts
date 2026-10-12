@@ -46,7 +46,7 @@ async function seedWidget(
       name: 'Preview Widget',
       type: 'static_text',
       config: JSON.stringify({ text: 'hello' }),
-      refreshIntervalSeconds: 3600,
+      minFetchIntervalSeconds: 3600,
       ...overrides,
     })
     .returning();

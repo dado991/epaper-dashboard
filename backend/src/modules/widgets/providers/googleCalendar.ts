@@ -274,6 +274,7 @@ export function extractEvents(
  */
 export const googleCalendarProvider: WidgetProvider<GoogleCalendarConfig, GoogleCalendarData> = {
   type: 'google_calendar',
+  dataPolicy: 'remote',
 
   async fetch(config: GoogleCalendarConfig, ctx: ProviderContext): Promise<GoogleCalendarData> {
     const { icsUrl, maxEvents = 10, daysAhead = 7 } = config;

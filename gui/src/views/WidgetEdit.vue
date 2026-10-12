@@ -29,8 +29,9 @@ const { events, loading: eventsLoading, reload: reloadEvents } = useEventLog(eve
 const widget = ref<{
   name: string;
   type: string;
-  refreshIntervalMinutes: number;
+  minFetchIntervalMinutes: number;
   dataSource: WidgetDataSource;
+  dailyQuota: boolean;
 } | null>(null);
 const parsedConfig = ref<Record<string, unknown>>({});
 const loading = ref(true);
@@ -43,12 +44,13 @@ const lastFetchedAt = ref<string | null>(null);
 const lastFetchStatus = ref<string | null>(null);
 
 /**
- * Live widgets pull data from a provider and can be refreshed on demand.
- * Static widgets (static_text / upload-mode static_image) have nothing to
- * fetch, so the manual-fetch action is hidden for them. Driven by the
- * backend's `dataSource` classification — the single source of truth.
+ * Only remote widgets pull data from a provider and can be refreshed on demand.
+ * Static widgets (static_text / upload-mode static_image) and computed widgets
+ * (datetime / countdown / world_clocks, derived in-memory at render time) have
+ * nothing to fetch, so the manual-fetch action is hidden for them. Driven by
+ * the backend's `dataSource` classification — the single source of truth.
  */
-const canFetchData = computed(() => widget.value?.dataSource === 'live');
+const canFetchData = computed(() => widget.value?.dataSource === 'remote');
 
 function formatFetchStatus(status: string | null): string {
   if (status === 'ok') return 'OK';
@@ -92,8 +94,12 @@ async function loadWidget() {
     widget.value = {
       name: w.name,
       type: w.type,
-      refreshIntervalMinutes: w.refreshIntervalMinutes,
+      // Default new remote widgets to 15 min (Req 3.6). The backend seeds
+      // remote widgets at 15 on create, but guard here so a 0/undefined value
+      // never shows the slider at the wrong default.
+      minFetchIntervalMinutes: w.minFetchIntervalMinutes ?? 15,
       dataSource: w.dataSource,
+      dailyQuota: w.dailyQuota,
     };
     lastFetchedAt.value = w.lastFetchedAt;
     lastFetchStatus.value = w.lastFetchStatus;
@@ -235,7 +241,9 @@ async function handleDelete() {
         :widget-id="widgetId"
         :widget-type="widget.type"
         :initial-name="widget.name"
-        :initial-refresh-interval-minutes="widget.refreshIntervalMinutes"
+        :initial-min-fetch-interval-minutes="widget.minFetchIntervalMinutes"
+        :data-source="widget.dataSource"
+        :daily-quota="widget.dailyQuota"
         :initial-conversion-mode="(parsedConfig.conversionMode as string) || 'dither'"
         :initial-threshold-value="(parsedConfig.thresholdValue as number) || 128"
         @clone="handleClone"

@@ -20,12 +20,18 @@ import { DashboardRenderer, type RenderFetcher } from '../render/dashboardRender
  *
  * **Validates: Requirements 3.1, 3.2, 3.3, 3.4**
  *
- * Provider choices (deterministic, no network required in the isolated env):
- * - SUCCESS: `static_text` — its `fetch` resolves immediately with the config
- *   text and never touches the network. The widget is made "due" by seeding a
- *   positive `refreshIntervalSeconds` with `lastFetchedAt = null`.
- * - FAILURE: `google_calendar` with an unreachable `.ics` URL — its `fetch`
- *   throws when the HTTP request fails, which is deterministic offline.
+ * Provider choices (deterministic, no network required in the isolated env).
+ * Only `remote` widgets are fetched now (Phase 1): static widgets carry no
+ * refreshable data and computed widgets are derived in memory at render time —
+ * neither emits widget-fetch events (Req 2.2). Both branches therefore use the
+ * `google_calendar` remote provider:
+ * - SUCCESS: `google_calendar` pointed at an inline `data:` ICS URL. Node's
+ *   `fetch` resolves `data:` URLs without any network, so the provider parses
+ *   a valid (empty) calendar and the fetch succeeds deterministically offline.
+ *   The widget is made "due" by seeding a positive `minFetchIntervalSeconds`
+ *   with `lastFetchedAt = null`.
+ * - FAILURE: `google_calendar` with the required `icsUrl` absent — its `fetch`
+ *   throws immediately from its own validation, deterministic and offline.
  *
  * `recordEvent` is fire-and-forget (`setImmediate`), so after `renderNow`
  * resolves we flush the microtask + timer queues before querying the events
@@ -109,7 +115,7 @@ async function seedWidget(
       type: 'static_text',
       config: JSON.stringify({ text: 'hello' }),
       // Positive interval + null lastFetchedAt => widget is "due" (isWidgetDue).
-      refreshIntervalSeconds: 3600,
+      minFetchIntervalSeconds: 3600,
       lastFetchedAt: null,
       ...overrides,
     })
@@ -184,16 +190,22 @@ describe('widget fetch outcome event capture (Property 6)', () => {
       fc.asyncProperty(
         fc.string({ minLength: 1, maxLength: 40 }),
         // A distinctive payload marker: an unguessable token that could only
-        // appear in the description if the fetched payload were embedded.
+        // appear in the description if the fetched payload (or config) were
+        // embedded.
         fc.uuid(),
         async (dashName, payloadMarker) => {
           const dashboardId = await seedDashboard(db, dashName);
-          // Use a *live* widget (datetime): static widgets are never fetched,
-          // so they would produce no fetch-success event. The payload marker is
-          // stashed in config to assert it never leaks into the event description.
+          // Use a *remote* widget (google_calendar): only remote widgets are
+          // fetched, so only they emit widget-fetch events (Req 2.2). Point it
+          // at an inline `data:` ICS URL so the fetch succeeds offline with no
+          // network — the calendar is a valid, empty VCALENDAR. The payload
+          // marker is stashed in config to assert it never leaks into the event
+          // description.
+          const emptyIcs = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nEND:VCALENDAR\r\n';
+          const icsUrl = `data:text/calendar;base64,${Buffer.from(emptyIcs).toString('base64')}`;
           const widgetId = await seedWidget(db, {
-            type: 'datetime',
-            config: JSON.stringify({ marker: payloadMarker }),
+            type: 'google_calendar',
+            config: JSON.stringify({ icsUrl, marker: payloadMarker }),
           });
           await assignWidget(db, dashboardId, widgetId);
           const deviceId = await seedDevice(db);
@@ -241,7 +253,7 @@ describe('widget fetch outcome event capture (Property 6)', () => {
             type: 'google_calendar',
             // No `icsUrl` => googleCalendarProvider.fetch throws immediately.
             config: JSON.stringify({ ...extraConfig }),
-            refreshIntervalSeconds: 60,
+            minFetchIntervalSeconds: 60,
           });
           await assignWidget(db, dashboardId, widgetId);
           const deviceId = await seedDevice(db);

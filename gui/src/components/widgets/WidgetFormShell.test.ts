@@ -14,11 +14,11 @@ import WidgetFormShell from './WidgetFormShell.vue';
  * Migrated controls (Task 11.1):
  *   Grayscale Conversion Method → AppRadioGroup (widget-conversion-mode)
  *       → string enum 'none'|'dither'|'threshold'|'grayscale4'|'dither4'
- *   Refresh interval            → AppSlider (widget-refresh) → number (15..1440, step 15)
+ *   Minimum fetch interval      → AppSlider (widget-refresh) → number (0..1440, step 15)
  *   Threshold (threshold only)  → AppSlider (widget-threshold-value) → number (0..255, step 1)
  *
  * The shell submits via updateWidget(widgetId, { name, type, config:{
- * conversionMode, ...typeConfig, thresholdValue? }, refreshIntervalMinutes? }).
+ * conversionMode, ...typeConfig, thresholdValue? }, minFetchIntervalMinutes? }).
  *
  * `../../api` (updateWidget, ApiError) and vue-router's `useRouter` are mocked
  * so submission is observable without a real backend or router. A minimal
@@ -70,9 +70,10 @@ function mountShell(overrides: Record<string, unknown> = {}) {
       widgetId: 42,
       widgetType: 'static_text',
       initialName: 'My Widget',
-      initialRefreshIntervalMinutes: 60,
+      initialMinFetchIntervalMinutes: 60,
       initialConversionMode: 'dither',
       initialThresholdValue: 128,
+      dataSource: 'static' as const,
       ...overrides,
     },
     slots: {
@@ -141,8 +142,8 @@ describe('WidgetFormShell contract-valid payload (Batch 4c, Property 4)', () => 
     // The merged type config is present.
     expect(config.text).toBe('hello');
 
-    // static_text hides the refresh interval, so it must not be in the payload.
-    expect(payload).not.toHaveProperty('refreshIntervalMinutes');
+    // static_text hides the fetch interval, so it must not be in the payload.
+    expect(payload).not.toHaveProperty('minFetchIntervalMinutes');
   });
 
   it('AppRadioGroup emits the conversion string enum in config.conversionMode (Req 6.5, 7.3)', async () => {
@@ -174,16 +175,84 @@ describe('WidgetFormShell contract-valid payload (Batch 4c, Property 4)', () => 
     expect(config.thresholdValue).toBe(200);
   });
 
-  it('AppSlider refresh interval emits a number in refreshIntervalMinutes for non-static types (Req 7.3)', async () => {
-    // A type that shows the refresh interval (e.g. datetime).
-    const wrapper = mountShell({ widgetType: 'datetime', initialRefreshIntervalMinutes: 60 });
+  it('AppSlider fetch interval emits a number in minFetchIntervalMinutes for remote widgets (Req 7.3, 2.5, 3.6)', async () => {
+    // Only remote widgets show the minimum fetch interval. Computed/static
+    // widgets (e.g. datetime) hide it per Req 2.5.
+    const wrapper = mountShell({
+      widgetType: 'weather',
+      dataSource: 'remote' as const,
+      initialMinFetchIntervalMinutes: 60,
+    });
 
     await setSlider(wrapper, 'widget-refresh', 15);
     await submit(wrapper);
 
     const payload = updateWidgetMock.mock.calls[0]![1];
-    expect(typeof payload.refreshIntervalMinutes).toBe('number');
-    expect(payload.refreshIntervalMinutes).toBe(15);
+    expect(typeof payload.minFetchIntervalMinutes).toBe('number');
+    expect(payload.minFetchIntervalMinutes).toBe(15);
+  });
+
+  it('allows 0 ("No limit") for the minimum fetch interval on remote widgets (Req 3.6)', async () => {
+    const wrapper = mountShell({
+      widgetType: 'weather',
+      dataSource: 'remote' as const,
+      initialMinFetchIntervalMinutes: 60,
+    });
+
+    await setSlider(wrapper, 'widget-refresh', 0);
+    expect(wrapper.get('[data-testid="widget-refresh-value"]').text()).toContain('No limit');
+
+    await submit(wrapper);
+    const payload = updateWidgetMock.mock.calls[0]![1];
+    expect(payload.minFetchIntervalMinutes).toBe(0);
+  });
+
+  it('shows a quota warning only for remote widgets whose dailyQuota is true (Req 3.7)', async () => {
+    // No warning when dailyQuota is false.
+    const noQuota = mountShell({
+      widgetType: 'weather',
+      dataSource: 'remote' as const,
+      dailyQuota: false,
+      initialMinFetchIntervalMinutes: 60,
+    });
+    expect(noQuota.find('[data-testid="widget-quota-warning"]').exists()).toBe(false);
+
+    // Warning present with an approximate calls/day figure when dailyQuota is true.
+    const quota = mountShell({
+      widgetType: 'weather',
+      dataSource: 'remote' as const,
+      dailyQuota: true,
+      initialMinFetchIntervalMinutes: 60,
+    });
+    const warning = quota.get('[data-testid="widget-quota-warning"]');
+    // floor(1440 / 60) = 24 calls/day.
+    expect(warning.text()).toContain('24 calls/day');
+
+    // At 0 the warning states it fetches on every render.
+    await setSlider(quota, 'widget-refresh', 0);
+    expect(quota.get('[data-testid="widget-quota-warning"]').text()).toContain(
+      'fetches on every render',
+    );
+  });
+
+  it('does not show the quota warning for non-remote widgets even if dailyQuota is true (Req 2.5, 3.7)', async () => {
+    const wrapper = mountShell({
+      widgetType: 'datetime',
+      dataSource: 'computed' as const,
+      dailyQuota: true,
+    });
+    expect(wrapper.find('[data-testid="widget-quota-warning"]').exists()).toBe(false);
+  });
+
+  it('hides the fetch interval for computed widgets so no minFetchIntervalMinutes is submitted (Req 2.5)', async () => {
+    const wrapper = mountShell({ widgetType: 'datetime', dataSource: 'computed' as const });
+
+    expect(wrapper.find('[data-testid="widget-refresh"]').exists()).toBe(false);
+
+    await submit(wrapper);
+
+    const payload = updateWidgetMock.mock.calls[0]![1];
+    expect(payload).not.toHaveProperty('minFetchIntervalMinutes');
   });
 
   it('buildFullConfig() reflects the conversion enum and threshold number without submitting', async () => {

@@ -165,20 +165,29 @@ describe('GET /internal/widget-preview/:id — config override', () => {
   });
 
   // ── Requirement 5.3: no override → existing behavior, falls back on failure ──
+  //
+  // The stale-fallback path only applies to REMOTE widgets with no override
+  // (see Req 2.6 / routes.ts: `allowStaleFallback = dataSource === 'remote' &&
+  // !hasOverride`). Classification is driven by the seeded widget's `type` via
+  // the real provider registry, so this case uses a remote type (`weather`) so
+  // the fallback branch is actually exercised. Static/computed widgets never
+  // fall back (asserted separately below).
 
-  it('falls back to cached lastDataJson when no config override is present and fetch fails', async () => {
+  it('falls back to cached lastDataJson for a remote widget when no config override is present and fetch fails', async () => {
     const { app, db, cleanup: c } = setupInternalApp();
     cleanup = c;
 
     const cachedData = { text: 'cached-data-text' };
     const widget = await seedWidget(db, {
-      config: JSON.stringify({ text: 'stored-text', fontSize: 16 }),
+      type: 'weather', // classifies as `remote` → stale fallback is allowed
+      config: JSON.stringify({ provider: 'met', latitude: 0, longitude: 0 }),
       lastDataJson: JSON.stringify(cachedData),
     });
 
-    // Mock the provider to throw on fetch
+    // Mock the provider to throw on fetch. Its `type` matches the seeded widget
+    // so the mock and the real-registry classification agree.
     const failingProvider = {
-      type: 'static_text',
+      type: 'weather',
       fetch: vi.fn().mockRejectedValue(new Error('provider fetch failed')),
       render: vi.fn((_data: unknown, _config: unknown) => {
         const text = (_data as { text?: string })?.text ?? '';
@@ -195,13 +204,55 @@ describe('GET /internal/widget-preview/:id — config override', () => {
     expect(response.statusCode).toBe(200);
     const html = response.body;
 
-    // The cached data text SHOULD appear — fallback is used when no override
+    // The cached data text SHOULD appear — fallback is used for a remote widget
+    // when no override is present.
     expect(html).toContain('cached-data-text');
-    // render() was called with the cached data (fallback) and the stored config
+    // render() was called with the cached data (fallback) and the stored config.
     expect(failingProvider.render).toHaveBeenCalledWith(
       cachedData,
-      expect.objectContaining({ text: 'stored-text' }),
+      expect.objectContaining({ provider: 'met' }),
     );
+  });
+
+  // ── Requirement 2.6: static widget NEVER falls back to stale lastDataJson ──
+  //
+  // Even with no override present and a fetch failure, a static (config-only)
+  // widget must compute fresh and must NOT be masked with persisted data. The
+  // provider is rendered with null data instead.
+
+  it('does NOT fall back to cached lastDataJson for a static widget when fetch fails', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    const widget = await seedWidget(db, {
+      type: 'static_text', // classifies as `static` → no stale fallback
+      config: JSON.stringify({ text: 'stored-text', fontSize: 16 }),
+      lastDataJson: JSON.stringify({ text: 'cached-data-text' }),
+    });
+
+    const failingProvider = {
+      type: 'static_text',
+      fetch: vi.fn().mockRejectedValue(new Error('provider fetch failed')),
+      render: vi.fn((_data: unknown, config: unknown) => {
+        const c = config as { text?: string };
+        const text = (_data as { text?: string })?.text ?? c?.text ?? '';
+        return `<div>${text}</div>`;
+      }),
+    };
+    mockedGetProvider.mockReturnValue(failingProvider as unknown as ReturnType<typeof getProvider>);
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/widget-preview/${widget.id}`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    const html = response.body;
+
+    // The cached data text must NOT appear — static widgets never fall back.
+    expect(html).not.toContain('cached-data-text');
+    // render() was called with null data (fetch failed, no fallback).
+    expect(failingProvider.render).toHaveBeenCalledWith(null, expect.objectContaining({ text: 'stored-text' }));
   });
 
   // ── Requirement 5.3: no override → uses stored config normally ──

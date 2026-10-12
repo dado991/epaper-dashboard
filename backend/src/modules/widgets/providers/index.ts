@@ -1,4 +1,4 @@
-import type { WidgetProvider } from './types.js';
+import type { WidgetProvider, DataPolicy } from './types.js';
 import { staticTextProvider } from './staticText.js';
 import { staticImageProvider } from './staticImage.js';
 import { datetimeProvider } from './datetime.js';
@@ -10,7 +10,7 @@ import { financeProvider } from './finance.js';
 import { immichProvider } from './immich.js';
 import { homeAssistantProvider } from './homeAssistant.js';
 
-export type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
+export type { WidgetProvider, ProviderContext, HtmlFragment, DataPolicy } from './types.js';
 
 /**
  * Central provider registry. To add a new widget type, implement
@@ -55,4 +55,29 @@ export function getProvider(type: string): WidgetProvider | undefined {
  */
 export function getRegisteredTypes(): string[] {
   return Array.from(registry.keys());
+}
+
+/**
+ * Resolves a provider's effective {@link DataPolicy} for a given config.
+ *
+ * A provider sets exactly one of `dataPolicy` (fixed) or `resolveDataPolicy`
+ * (config-dependent). An unknown type (no registered provider) is treated as
+ * `'remote'` — the safe default: it is never silently skipped, and a failed
+ * fetch is surfaced rather than hidden.
+ */
+export function resolveProviderDataPolicy(type: string, config: unknown): DataPolicy {
+  const provider = registry.get(type);
+  if (!provider) return 'remote';
+  if (provider.resolveDataPolicy) return provider.resolveDataPolicy(config);
+  return provider.dataPolicy ?? 'remote';
+}
+
+/**
+ * Returns whether a provider's backing API enforces a daily request quota for
+ * the given config (drives the GUI quota warning). False when the provider is
+ * unknown or declares no quota.
+ */
+export function providerHasDailyQuota(type: string, config: unknown): boolean {
+  const provider = registry.get(type);
+  return provider?.dailyQuota?.(config) ?? false;
 }
