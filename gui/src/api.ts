@@ -639,6 +639,28 @@ export function refreshDashboard(id: number) {
   );
 }
 
+/**
+ * The `device` selector value for the live-preview endpoint: the synthetic
+ * full-color 800×480 "Generic Device", or a real device's id.
+ */
+export type PreviewDevice = 'generic' | number;
+
+/**
+ * Builds the URL for an ephemeral dashboard preview rendered on demand (and
+ * never cached). `device` chooses the render profile: 'generic' uses a
+ * synthetic full-color 800×480 surface; a numeric id renders against that
+ * real device's profile. `cacheBust` forces the browser to refetch.
+ */
+export function dashboardPreviewLiveUrl(
+  id: number,
+  device: PreviewDevice,
+  cacheBust?: string | number,
+): string {
+  const params = new URLSearchParams({ device: String(device) });
+  if (cacheBust !== undefined) params.set('t', String(cacheBust));
+  return `/api/dashboards/${id}/preview-live.png?${params.toString()}`;
+}
+
 export function getDashboardWidgets(dashboardId: number) {
   return request<DashboardWidget[]>('GET', `/api/dashboards/${dashboardId}/widgets`);
 }

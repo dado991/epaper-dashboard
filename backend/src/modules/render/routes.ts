@@ -25,8 +25,19 @@ import {
 } from './templateEngine.js';
 import { getProvider } from '../widgets/providers/index.js';
 
+/**
+ * Query for the internal render target. `device` sizes the document to a real
+ * device's resolution; when absent, `w`/`h` give explicit dimensions for the
+ * ephemeral preview path (no device lookup).
+ */
+interface RenderQuery {
+  device?: string;
+  w?: string;
+  h?: string;
+}
+
 export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
-  app.get<{ Params: { dashboardId: string }; Querystring: { device?: string } }>(
+  app.get<{ Params: { dashboardId: string }; Querystring: RenderQuery }>(
     '/internal/render/:dashboardId',
     async (request, reply) => {
       const dashboardId = Number.parseInt(request.params.dashboardId, 10);
@@ -35,13 +46,43 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
         return reply.status(400).send({ error: 'Invalid dashboard ID' });
       }
 
-      // The render is device-scoped now: resolution comes from the device, not
-      // the dashboard (Req 1.9). A valid device id is therefore required.
+      // Resolution normally comes from the device (Req 1.9). Two sizing modes:
+      //   - `?device=<id>` → look up the device and size to its resolution (the
+      //     real render path used by the scheduler / image endpoint).
+      //   - `?w=&h=`        → explicit dimensions, NO device lookup, used by the
+      //     ephemeral dashboard-preview path (incl. the synthetic "dumb
+      //     device"), so a preview can render even when no device is assigned.
+      // `device` wins when both are present. The HTML only needs resolution +
+      // layout + slots — never the device row beyond resolution.
       const rawDevice = request.query.device;
-      const deviceId = Number.parseInt(rawDevice ?? '', 10);
+      const hasDevice = rawDevice !== undefined && rawDevice !== '';
 
-      if (!Number.isFinite(deviceId) || deviceId <= 0) {
-        return reply.status(400).send({ error: 'Invalid device ID' });
+      let resolutionWidth: number;
+      let resolutionHeight: number;
+
+      if (hasDevice) {
+        const deviceId = Number.parseInt(rawDevice, 10);
+        if (!Number.isFinite(deviceId) || deviceId <= 0) {
+          return reply.status(400).send({ error: 'Invalid device ID' });
+        }
+        const device = await db.query.devices.findFirst({
+          where: eq(schema.devices.id, deviceId),
+        });
+        if (!device) {
+          return reply.status(404).send({ error: 'Device not found' });
+        }
+        resolutionWidth = device.resolutionWidth;
+        resolutionHeight = device.resolutionHeight;
+      } else {
+        // Explicit-dimension (preview) mode. Clamp so a bad query param can't
+        // produce a huge/zero canvas (mirrors the widget-preview handler).
+        const clampDim = (raw: string | undefined, fallback: number): number => {
+          const n = Number.parseInt(raw ?? '', 10);
+          if (!Number.isFinite(n)) return fallback;
+          return Math.min(4000, Math.max(1, n));
+        };
+        resolutionWidth = clampDim(request.query.w, 800);
+        resolutionHeight = clampDim(request.query.h, 480);
       }
 
       // Fetch the dashboard
@@ -51,15 +92,6 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
 
       if (!dashboard) {
         return reply.status(404).send({ error: 'Dashboard not found' });
-      }
-
-      // Fetch the device — its resolution sizes the rendered document.
-      const device = await db.query.devices.findFirst({
-        where: eq(schema.devices.id, deviceId),
-      });
-
-      if (!device) {
-        return reply.status(404).send({ error: 'Device not found' });
       }
 
       // Flexible Layouts: the dashboard references its layout by `layoutId`
@@ -153,8 +185,8 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
         {
           dashboardId,
           layoutTemplate: layout.basePresetKey as LayoutTemplateKey,
-          resolutionWidth: device.resolutionWidth,
-          resolutionHeight: device.resolutionHeight,
+          resolutionWidth,
+          resolutionHeight,
           slots,
           columnSizes: dividers?.columnSizes,
           rowSizes: dividers?.rowSizes,

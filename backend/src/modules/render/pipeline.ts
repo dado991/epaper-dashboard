@@ -63,6 +63,23 @@ export interface DeviceRenderProfile {
 }
 
 /**
+ * The synthetic "Generic Device" used for ad-hoc dashboard previews when no
+ * real device is chosen (or none is assigned). It's a full-color 800×480
+ * landscape surface with NO monochrome conversion (`conversionAlgorithm:
+ * 'none'`), so the preview shows the dashboard's true colors. It never
+ * corresponds to a `devices` row and its renders are never cached.
+ */
+export const GENERIC_PREVIEW_PROFILE: DeviceRenderProfile = {
+  colorModel: 'full-color',
+  conversionAlgorithm: 'none',
+  conversionThreshold: 128,
+  imageFormat: 'png',
+  resolutionWidth: 800,
+  resolutionHeight: 480,
+  orientation: 'landscape',
+};
+
+/**
  * Applies the whole-screen conversion pipeline to a raw PNG screenshot.
  *
  * The entire raster is converted once according to the device's conversion

@@ -21,6 +21,11 @@ import {
 import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
+import {
+  GENERIC_PREVIEW_PROFILE,
+  type ConversionAlgorithm,
+  type DeviceRenderProfile,
+} from '../render/pipeline.js';
 
 
 // Dashboard orientation doubles as the Device_Compatibility filter: 'landscape'
@@ -359,6 +364,83 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
           return reply.code(404).send({ error: error.message });
         }
         throw error;
+      }
+    },
+  );
+
+  // GET /api/dashboards/:id/preview-live.png — render an EPHEMERAL preview on
+  // demand and stream it back, without touching render_cache. Works even when
+  // no device is assigned. The `device` query param selects the render profile:
+  //   - omitted / 'generic' → synthetic full-color 800×480 "dumb device".
+  //   - a numeric device id  → that real device's Device_Profile (resolution +
+  //     color/conversion), so the admin can preview exactly how a given screen
+  //     would show it. The real per-(dashboard,device) cache is NOT written.
+  app.get<{ Params: { id: string }; Querystring: { device?: string } }>(
+    '/api/dashboards/:id/preview-live.png',
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(400).send({ error: 'id must be a positive integer' });
+      }
+
+      const dashboard = await db.query.dashboards.findFirst({
+        where: eq(schema.dashboards.id, id),
+      });
+      if (!dashboard) {
+        return reply.code(404).send({ error: 'Dashboard not found' });
+      }
+      if (dashboard.layoutId === null) {
+        return reply.code(409).send({ error: 'Dashboard has no layout assigned' });
+      }
+
+      if (!options?.renderer) {
+        return reply.code(503).send({ error: 'Render service not available' });
+      }
+
+      // Resolve the render profile from the `device` selector.
+      const rawDevice = request.query.device;
+      let profile: DeviceRenderProfile;
+      if (rawDevice === undefined || rawDevice === '' || rawDevice === 'generic') {
+        profile = GENERIC_PREVIEW_PROFILE;
+      } else {
+        const deviceId = Number(rawDevice);
+        if (!Number.isInteger(deviceId) || deviceId <= 0) {
+          return reply.code(400).send({ error: "device must be 'generic' or a positive integer" });
+        }
+        const device = await db.query.devices.findFirst({
+          where: eq(schema.devices.id, deviceId),
+        });
+        if (!device) {
+          return reply.code(404).send({ error: 'Device not found' });
+        }
+        profile = {
+          colorModel: device.colorModel,
+          conversionAlgorithm: device.conversionAlgorithm as ConversionAlgorithm,
+          conversionThreshold: device.conversionThreshold,
+          // Always encode the PREVIEW as PNG so the browser can display it,
+          // regardless of the device's real wire format (e.g. 'bmp'/'raw').
+          // The color/conversion is still the device's — only the container
+          // format differs, which is what the admin needs to *see*.
+          imageFormat: 'png',
+          resolutionWidth: device.resolutionWidth,
+          resolutionHeight: device.resolutionHeight,
+          orientation: device.orientation,
+        };
+      }
+
+      try {
+        const image = await options.renderer.renderPreview(id, profile);
+        if (!image) {
+          return reply.code(503).send({ error: 'Preview render failed' });
+        }
+        // Ephemeral + per-request: never cache a preview on the client either.
+        return reply
+          .header('Content-Type', 'image/png')
+          .header('Cache-Control', 'no-store')
+          .send(image);
+      } catch (err) {
+        request.log.error(`Dashboard preview render failed: ${err}`);
+        return reply.code(503).send({ error: 'Preview render failed' });
       }
     },
   );

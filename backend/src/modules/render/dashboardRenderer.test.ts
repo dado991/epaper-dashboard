@@ -25,6 +25,7 @@ import {
   isWidgetDue,
   type RenderFetcher,
 } from './dashboardRenderer.js';
+import { GENERIC_PREVIEW_PROFILE, type DeviceRenderProfile } from './pipeline.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -706,6 +707,82 @@ describe('DashboardRenderer', () => {
         800,
         480,
       );
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // renderPreview — ephemeral, device-less, never cached
+  // -----------------------------------------------------------------------
+
+  describe('renderPreview', () => {
+    it('renders a dashboard with NO device assigned and never writes render_cache', async () => {
+      const dashboard = await seedDashboard(db);
+      // Note: no device seeded, and no device_pages — nothing references it.
+      const exactFetcher: RenderFetcher = vi.fn(async () => pngBuf);
+      const renderer = createRenderer(exactFetcher);
+
+      const image = await renderer.renderPreview(dashboard.id, GENERIC_PREVIEW_PROFILE);
+
+      expect(image).toBeInstanceOf(Buffer);
+      // Sized via explicit ?w=&h= (no ?device= lookup) at the generic 800×480.
+      expect(exactFetcher).toHaveBeenCalledWith(
+        `http://localhost:8082/internal/render/${dashboard.id}?w=800&h=480`,
+        800,
+        480,
+      );
+      // The preview must not create any render_cache rows.
+      const anyCache = await db.query.renderCache.findMany();
+      expect(anyCache).toHaveLength(0);
+    });
+
+    it('does not overwrite an existing real (dashboard, device) cache row', async () => {
+      const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
+
+      // Seed a real cached render for (dashboard, device).
+      const sentinel = Buffer.from('REAL-CACHED-IMAGE');
+      await db.insert(schema.renderCache).values({
+        dashboardId: dashboard.id,
+        deviceId: device.id,
+        imageData: sentinel,
+        dataHash: 'sentinel-hash',
+        generatedAt: new Date().toISOString(),
+      });
+
+      // Preview against the SAME device's profile (as the live endpoint does
+      // for a real-device pick) — it must not touch the cached row.
+      const profile: DeviceRenderProfile = {
+        colorModel: device.colorModel,
+        conversionAlgorithm: 'threshold',
+        conversionThreshold: 128,
+        imageFormat: 'png',
+        resolutionWidth: device.resolutionWidth,
+        resolutionHeight: device.resolutionHeight,
+        orientation: device.orientation,
+      };
+      const renderer = createRenderer();
+      const image = await renderer.renderPreview(dashboard.id, profile);
+      expect(image).toBeInstanceOf(Buffer);
+
+      const cache = await findCache(db, dashboard.id, device.id);
+      expect(cache?.imageData.equals(sentinel)).toBe(true);
+      expect(cache?.dataHash).toBe('sentinel-hash');
+    });
+
+    it('returns null when the dashboard does not exist', async () => {
+      const renderer = createRenderer();
+      const image = await renderer.renderPreview(999999, GENERIC_PREVIEW_PROFILE);
+      expect(image).toBeNull();
+    });
+
+    it('returns null when the screenshot fetch fails', async () => {
+      const dashboard = await seedDashboard(db);
+      const failingFetcher: RenderFetcher = vi.fn(async () => {
+        throw new Error('render service unreachable');
+      });
+      const renderer = createRenderer(failingFetcher);
+      const image = await renderer.renderPreview(dashboard.id, GENERIC_PREVIEW_PROFILE);
+      expect(image).toBeNull();
     });
   });
 });

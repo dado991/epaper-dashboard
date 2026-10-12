@@ -9,7 +9,9 @@ import {
   listLayouts,
   getDashboardWidgets,
   listWidgets,
+  listDevices,
   type Dashboard,
+  type Device,
   type Layout,
   type LayoutTemplate,
 } from '../api';
@@ -56,7 +58,7 @@ vi.mock('../api', async (importOriginal) => {
     listLayouts: vi.fn(),
     getDashboardWidgets: vi.fn(),
     listWidgets: vi.fn(),
-    refreshDashboard: vi.fn(),
+    listDevices: vi.fn(),
     assignWidgetToSlot: vi.fn(),
     removeWidgetFromSlot: vi.fn(),
     // useEventLog imports listEvents from this module; keep it inert so
@@ -71,6 +73,7 @@ const getLayoutTemplatesMock = vi.mocked(getLayoutTemplates);
 const listLayoutsMock = vi.mocked(listLayouts);
 const getDashboardWidgetsMock = vi.mocked(getDashboardWidgets);
 const listWidgetsMock = vi.mocked(listWidgets);
+const listDevicesMock = vi.mocked(listDevices);
 
 const DASHBOARD_ID = 7;
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -159,6 +162,26 @@ function makeDashboard(overrides: Partial<Dashboard> = {}): Dashboard {
   };
 }
 
+function makeDevices(): Device[] {
+  return [
+    {
+      id: 5,
+      name: 'Kitchen',
+      resolutionWidth: 800,
+      resolutionHeight: 480,
+      orientation: 'landscape',
+      colorModel: '1bit-mono',
+      conversionAlgorithm: 'dither',
+      conversionThreshold: 128,
+      imageFormat: 'png',
+      screenType: null,
+      renderMode: 'lazy',
+      minRenderIntervalSeconds: 300,
+      createdAt: '2026-01-01T00:00:00Z',
+    },
+  ];
+}
+
 function get(wrapper: VueWrapper, testId: string) {
   return wrapper.get(`[data-testid="${testId}"]`);
 }
@@ -211,6 +234,7 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
     listLayoutsMock.mockResolvedValue(makeLayouts());
     listWidgetsMock.mockResolvedValue([]);
     getDashboardWidgetsMock.mockResolvedValue([]);
+    listDevicesMock.mockResolvedValue([]);
     updateDashboardMock.mockImplementation(async (_id, patch) => ({
       ...makeDashboard(patch),
     }));
@@ -397,6 +421,69 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
     expect(wrapper.find('[role="tooltip"]').exists()).toBe(false);
     await info.trigger('focus');
     expect(wrapper.find('[role="tooltip"]').exists()).toBe(true);
+  });
+
+  it('offers a preview device selector (Generic + enrolled devices), defaulting to Generic', async () => {
+    listDevicesMock.mockResolvedValue(makeDevices());
+    const wrapper = mount(DashboardEdit);
+    await settle();
+
+    const select = get(wrapper, 'dashboard-preview-device');
+    const labels = select.findAll('option').map((o) => o.text().trim());
+    expect(labels[0]).toBe('Generic Device (color 800×480)');
+    expect(labels).toContain('Kitchen — 800×480 — landscape');
+    // Default selection is the synthetic generic device.
+    expect((select.element as HTMLSelectElement).value).toBe('generic');
+  });
+
+  it('renders the live preview for the selected device on demand (no device assignment needed)', async () => {
+    listDevicesMock.mockResolvedValue(makeDevices());
+    // Stub a successful preview fetch (the component prefetches to surface errors).
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(new Blob(), { status: 200 }));
+
+    const wrapper = mount(DashboardEdit);
+    await settle();
+
+    // Pick the real device, then refresh the preview.
+    await get(wrapper, 'dashboard-preview-device').setValue('5');
+    await get(wrapper, 'dashboard-preview-btn').trigger('click');
+    await flushPromises();
+
+    // The <img> points at the live-preview endpoint carrying the chosen device.
+    const img = wrapper.find('[data-testid="dashboard-preview"] img');
+    expect(img.exists()).toBe(true);
+    const src = img.attributes('src') ?? '';
+    expect(src).toContain('/api/dashboards/7/preview-live.png');
+    expect(src).toContain('device=5');
+    // And the prefetch hit the same URL.
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/api/dashboards/7/preview-live.png?device=5'),
+      expect.objectContaining({ credentials: 'include' }),
+    );
+
+    fetchSpy.mockRestore();
+  });
+
+  it('surfaces a backend preview error inline (e.g. no layout) and hides the image', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: 'Dashboard has no layout assigned' }), {
+        status: 409,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const wrapper = mount(DashboardEdit);
+    await settle();
+
+    await get(wrapper, 'dashboard-preview-btn').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('.error-msg').text()).toContain('Dashboard has no layout assigned');
+    expect(wrapper.find('[data-testid="dashboard-preview"] img').exists()).toBe(false);
+
+    fetchSpy.mockRestore();
   });
 
   // Req 12.5: switching to a layout with fewer slots removes the now

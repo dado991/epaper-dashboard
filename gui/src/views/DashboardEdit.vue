@@ -10,9 +10,10 @@ import {
   listWidgets,
   assignWidgetToSlot,
   removeWidgetFromSlot,
-  refreshDashboard,
   cloneDashboard,
   deleteDashboard,
+  listDevices,
+  dashboardPreviewLiveUrl,
   ApiError,
   type Dashboard,
   type DashboardWidget,
@@ -20,6 +21,8 @@ import {
   type Layout,
   type LayoutTemplate,
   type EventQuery,
+  type Device,
+  type PreviewDevice,
 } from '../api';
 import { useEventLog } from '../composables/useEventLog';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
@@ -49,9 +52,18 @@ const saved = ref(false);
 const removedSlots = ref<number[]>([]);
 const loading = ref(true);
 const saving = ref(false);
-const previewUrl = ref(`/api/dashboards/${dashboardId.value}/preview.png?t=${Date.now()}`);
 const previewLoading = ref(false);
 const previewHidden = ref(false);
+
+// Preview Device_Selector — mirrors the layout editor's pattern: a synthetic
+// "Generic Device" (full-color 800×480) default, plus every enrolled device.
+// The preview renders on demand against the chosen profile and is never cached,
+// so a dashboard can be previewed even when no device is assigned.
+const devices = ref<Device[]>([]);
+const previewDevice = ref<PreviewDevice>('generic');
+// Empty until the admin requests the first preview (the preview endpoint
+// renders on demand; there is no passive cached image to show up front).
+const previewUrl = ref('');
 
 // Edit form fields
 const name = ref('');
@@ -110,6 +122,17 @@ const slotOptions = computed<{ value: number | ''; label: string }[]>(() => [
   ...allWidgets.value.map((w) => ({ value: w.id, label: `${w.name} (${w.type})` })),
 ]);
 
+// Preview Device_Selector options: a leading synthetic "Generic Device"
+// (full-color 800×480) plus every enrolled device labeled with its resolution
+// and orientation. The value is 'generic' or the device id.
+const previewDeviceOptions = computed<{ value: PreviewDevice; label: string }[]>(() => [
+  { value: 'generic', label: 'Generic Device (color 800×480)' },
+  ...devices.value.map((d) => ({
+    value: d.id,
+    label: `${d.name} — ${d.resolutionWidth}×${d.resolutionHeight} — ${d.orientation}`,
+  })),
+]);
+
 // Per-slot select model. AppSelect needs a bound value; we keep it on the
 // placeholder sentinel and assign on change, then reset back to the sentinel.
 const slotSelection = ref<Record<number, number | ''>>({});
@@ -134,18 +157,20 @@ const isTransparent = computed<boolean>({
 
 async function loadAll() {
   try {
-    const [dash, tmpls, allLayouts, widgets, dashWidgets] = await Promise.all([
+    const [dash, tmpls, allLayouts, widgets, dashWidgets, deviceList] = await Promise.all([
       getDashboard(dashboardId.value),
       getLayoutTemplates(),
       listLayouts(),
       listWidgets(),
       getDashboardWidgets(dashboardId.value),
+      listDevices().catch(() => [] as Device[]),
     ]);
 
     dashboard.value = dash;
     templates.value = tmpls;
     layouts.value = allLayouts;
     allWidgets.value = widgets;
+    devices.value = deviceList;
 
     name.value = dash.name;
     layoutId.value = dash.layoutId;
@@ -261,17 +286,29 @@ async function handleRemoveWidget(slotIndex: number) {
 async function handlePreview() {
   previewLoading.value = true;
   error.value = '';
+  previewHidden.value = false;
+  // Point the <img> at a fresh ephemeral render for the chosen device. The
+  // endpoint renders on demand (no device assignment required) and is never
+  // cached; the timestamp busts the browser cache so repeated clicks re-render.
+  previewUrl.value = dashboardPreviewLiveUrl(dashboardId.value, previewDevice.value, Date.now());
   try {
-    const result = await refreshDashboard(dashboardId.value);
-    previewUrl.value = `/api/dashboards/${dashboardId.value}/preview.png?t=${encodeURIComponent(result.renderedAt)}`;
-    previewHidden.value = false;
-  } catch (err) {
-    if (err instanceof ApiError) {
-      const body = err.body as { error?: string };
-      error.value = body?.error ?? `Preview failed (${err.status})`;
-    } else {
-      error.value = 'Preview failed';
+    // Prefetch so we can surface a backend error (e.g. 409 no layout) inline
+    // rather than only via the <img> onerror placeholder.
+    const res = await fetch(previewUrl.value, { credentials: 'include' });
+    if (!res.ok) {
+      previewHidden.value = true;
+      let message = `Preview failed (${res.status})`;
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body?.error) message = body.error;
+      } catch {
+        /* non-JSON body — keep the generic message */
+      }
+      error.value = message;
     }
+  } catch {
+    previewHidden.value = true;
+    error.value = 'Preview failed';
   } finally {
     previewLoading.value = false;
   }
@@ -334,8 +371,10 @@ onMounted(loadAll);
 // The router reuses this component when navigating between dashboard edit pages
 // (e.g. after a clone), so reload when the id changes.
 watch(dashboardId, () => {
-  previewUrl.value = `/api/dashboards/${dashboardId.value}/preview.png?t=${Date.now()}`;
+  // Clear any previous preview — the new dashboard renders on demand.
+  previewUrl.value = '';
   previewHidden.value = false;
+  previewDevice.value = 'generic';
   loading.value = true;
   loadAll();
 });
@@ -522,23 +561,44 @@ watch(dashboardId, () => {
 
       <!-- Preview -->
       <div class="preview-section">
-        <button
-          class="btn"
-          @click="handlePreview"
-          :disabled="previewLoading"
-          data-testid="dashboard-preview-btn"
-        >
-          {{ previewLoading ? 'Rendering...' : 'Refresh Preview' }}
-        </button>
+        <div class="preview-controls">
+          <div class="form-group preview-device-group">
+            <label id="preview-device-label">
+              <span class="label-with-info">
+                Preview on
+                <AppInfoTooltip
+                  label="About preview device"
+                  text="Choose which screen to render the preview for. 'Generic Device' is a full-color 800×480 surface for a quick look; picking a real device shows its exact resolution and color/dithering. Previews are rendered on demand and never affect what devices actually fetch."
+                  data-testid="dashboard-preview-device-info"
+                />
+              </span>
+            </label>
+            <AppSelect
+              v-model="previewDevice"
+              :options="previewDeviceOptions"
+              data-testid="dashboard-preview-device"
+            />
+          </div>
+          <button
+            class="btn"
+            @click="handlePreview"
+            :disabled="previewLoading"
+            data-testid="dashboard-preview-btn"
+          >
+            {{ previewLoading ? 'Rendering...' : 'Refresh Preview' }}
+          </button>
+        </div>
         <div class="preview-image" data-testid="dashboard-preview">
           <img
-            v-if="!previewHidden"
+            v-if="previewUrl && !previewHidden"
             :src="previewUrl"
             alt="Dashboard preview"
             class="preview-img"
             @error="onPreviewError"
           />
-          <span v-else class="preview-empty">No preview available</span>
+          <span v-else class="preview-empty">
+            {{ previewHidden ? 'No preview available' : 'Click “Refresh Preview” to render.' }}
+          </span>
         </div>
       </div>
 
@@ -661,6 +721,19 @@ watch(dashboardId, () => {
 
 .preview-section {
   margin-top: var(--space-2);
+}
+
+.preview-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.preview-device-group {
+  margin-bottom: 0;
+  flex: 1 1 20rem;
+  min-width: 0;
 }
 
 /*

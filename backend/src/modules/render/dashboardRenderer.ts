@@ -23,6 +23,8 @@ import { getProvider } from '../widgets/providers/index.js';
 import { classifyDataSource } from '../widgets/dataSource.js';
 import type { ProviderContext } from '../widgets/providers/types.js';
 import {
+  applyConversionPipeline,
+  encodeImage,
   processAndCacheRender,
   type ConversionAlgorithm,
   type DeviceRenderProfile,
@@ -178,6 +180,69 @@ export class DashboardRenderer {
     return promise;
   }
 
+  /**
+   * Renders an ephemeral preview of a dashboard against an explicit render
+   * profile, WITHOUT touching `render_cache`. Used by the admin preview UI so a
+   * dashboard can be previewed even when no device is assigned (via the
+   * synthetic {@link GENERIC_PREVIEW_PROFILE}) or against a chosen real device's
+   * profile — in neither case does it read or overwrite the real per-(dashboard,
+   * device) cache that physical devices fetch.
+   *
+   * The document is sized by explicit `?w=&h=` query params (no device lookup
+   * in the render target), then the screenshot runs through the same
+   * conversion + encode steps as a real render.
+   *
+   * @returns the encoded image bytes, or null if the dashboard is missing/has
+   *   no layout, or the screenshot/conversion fails.
+   */
+  async renderPreview(dashboardId: number, profile: DeviceRenderProfile): Promise<Buffer | null> {
+    const dashboard = await this.db.query.dashboards.findFirst({
+      where: eq(schema.dashboards.id, dashboardId),
+    });
+    if (!dashboard) {
+      this.logger?.error(`Dashboard ${dashboardId} not found during preview render`);
+      return null;
+    }
+    if (dashboard.layoutId === null) {
+      this.logger?.error(`Dashboard ${dashboardId} has no layout; cannot preview`);
+      return null;
+    }
+
+    // Refresh due widget data so the preview reflects current content.
+    await this.refreshDueWidgets(dashboardId);
+
+    // Size the render document via explicit dimensions (no `?device=` lookup).
+    const renderUrl =
+      `${this.internalRenderBaseUrl}/internal/render/${dashboardId}` +
+      `?w=${profile.resolutionWidth}&h=${profile.resolutionHeight}`;
+
+    let screenshot: Buffer;
+    try {
+      screenshot = await this.fetcher(renderUrl, profile.resolutionWidth, profile.resolutionHeight);
+    } catch (err) {
+      this.logger?.error(`Preview screenshot fetch failed for dashboard ${dashboardId}: ${err}`);
+      return null;
+    }
+
+    // Convert + encode directly; the preview is never persisted to render_cache
+    // (avoids the devices.id FK for the synthetic profile and never clobbers a
+    // real device's cached image).
+    try {
+      const converted = await applyConversionPipeline(
+        screenshot,
+        profile.resolutionWidth,
+        profile.resolutionHeight,
+        profile.colorModel,
+        profile.conversionAlgorithm,
+        profile.conversionThreshold,
+      );
+      return await encodeImage(converted, profile.imageFormat);
+    } catch (err) {
+      this.logger?.error(`Preview conversion failed for dashboard ${dashboardId}: ${err}`);
+      return null;
+    }
+  }
+
   /** Composite in-flight key for a (dashboard, device) render. */
   private inFlightKey(dashboardId: number, deviceId: number): string {
     return `${dashboardId}:${deviceId}`;
@@ -260,33 +325,8 @@ export class DashboardRenderer {
       return null;
     }
 
-    // 2. Load assigned widgets (via dashboardWidgets join)
-    const assignments = await this.db.query.dashboardWidgets.findMany({
-      where: eq(schema.dashboardWidgets.dashboardId, dashboardId),
-    });
-
-    const widgetIds = assignments.map((a) => a.widgetId);
-    const widgetRows =
-      widgetIds.length > 0
-        ? await this.db.query.widgets.findMany({
-            where: (widgets, { inArray }) => inArray(widgets.id, widgetIds),
-          })
-        : [];
-
-    // 3. Get provider context (timezone, unitSystem) for fetches
-    const ctx = await this.getProviderContext();
-    const now = new Date();
-
-    // 4. For each widget: apply staleness gate, fetch if due (Req 10.1–10.3)
-    for (const widget of widgetRows) {
-      if (!isWidgetDue(widget, now)) {
-        // Not due — reuse cached lastDataJson (Req 10.3)
-        continue;
-      }
-
-      // Due — fetch provider data
-      await this.fetchWidgetData(widget, ctx, now);
-    }
+    // 2–4. Refresh any due widget data for this dashboard (Req 10.1–10.3).
+    await this.refreshDueWidgets(dashboardId);
 
     // 5. Always perform the screenshot-and-conversion step (Req 11.1, 11.2).
     // The render HTML is sized to the device via the `?device=` query param
@@ -398,6 +438,37 @@ export class DashboardRenderer {
         description: `Widget fetch failed: id ${widget.id} (${widget.name}) [${widget.type}] — ${String(err).slice(0, 200)}`,
         widgetId: widget.id,
       });
+    }
+  }
+
+  /**
+   * Loads a dashboard's assigned widgets and fetches fresh data for the ones
+   * whose staleness gate says they are due (Req 10.1–10.3). Shared by the real
+   * render path and the ephemeral preview path so a preview reflects the same
+   * data a real render would use.
+   */
+  private async refreshDueWidgets(dashboardId: number): Promise<void> {
+    const assignments = await this.db.query.dashboardWidgets.findMany({
+      where: eq(schema.dashboardWidgets.dashboardId, dashboardId),
+    });
+
+    const widgetIds = assignments.map((a) => a.widgetId);
+    const widgetRows =
+      widgetIds.length > 0
+        ? await this.db.query.widgets.findMany({
+            where: (widgets, { inArray }) => inArray(widgets.id, widgetIds),
+          })
+        : [];
+
+    const ctx = await this.getProviderContext();
+    const now = new Date();
+
+    for (const widget of widgetRows) {
+      if (!isWidgetDue(widget, now)) {
+        // Not due — reuse cached lastDataJson (Req 10.3)
+        continue;
+      }
+      await this.fetchWidgetData(widget, ctx, now);
     }
   }
 

@@ -240,7 +240,10 @@ describe('Internal render endpoint: GET /internal/render/:dashboardId', () => {
     expect(response.json()).toEqual({ error: 'Invalid dashboard ID' });
   });
 
-  it('returns 400 when the device query param is missing', async () => {
+  it('renders at the default 800×480 (preview mode) when no device param is given', async () => {
+    // With `?device=` absent the route is in explicit-dimension preview mode:
+    // it does NOT require a device and sizes the document to the default
+    // 800×480 so a dashboard can be previewed with no device assigned.
     const { app, db, cleanup: c } = setupInternalApp();
     cleanup = c;
 
@@ -251,8 +254,26 @@ describe('Internal render endpoint: GET /internal/render/:dashboardId', () => {
       url: `/internal/render/${dashboard.id}`,
     });
 
-    expect(response.statusCode).toBe(400);
-    expect(response.json()).toEqual({ error: 'Invalid device ID' });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toContain('text/html');
+    expect(response.body).toContain('width: 800px');
+    expect(response.body).toContain('height: 480px');
+  });
+
+  it('sizes the document to explicit ?w=&h= in preview mode (no device lookup)', async () => {
+    const { app, db, cleanup: c } = setupInternalApp();
+    cleanup = c;
+
+    const { dashboard } = await seedDashboard(db);
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/internal/render/${dashboard.id}?w=600&h=1024`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain('width: 600px');
+    expect(response.body).toContain('height: 1024px');
   });
 
   it('returns 400 for an invalid device ID', async () => {
