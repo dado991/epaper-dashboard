@@ -36,7 +36,7 @@ describe('settings routes: setup -> login -> protected route flow', () => {
     const response = await created.app.inject({ method: 'GET', url: '/api/setup/status' });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ setupComplete: false });
+    expect(response.json()).toEqual({ setupComplete: false, reason: 'uninitialized' });
 
     await created.app.close();
   });
@@ -60,7 +60,7 @@ describe('settings routes: setup -> login -> protected route flow', () => {
     expect(setupResponse.json()).toEqual({ id: 1, username: 'admin' });
 
     const statusAfterSetup = await app.inject({ method: 'GET', url: '/api/setup/status' });
-    expect(statusAfterSetup.json()).toEqual({ setupComplete: true });
+    expect(statusAfterSetup.json()).toEqual({ setupComplete: true, reason: 'complete' });
 
     // Protected route without a session -> 401 (Requirement 9.4).
     const unauthenticated = await app.inject({ method: 'GET', url: '/api/me' });

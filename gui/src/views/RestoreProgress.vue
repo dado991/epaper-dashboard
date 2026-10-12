@@ -10,7 +10,8 @@ const jobId = computed(() => String(route.params.jobId ?? ''));
 
 const POLL_INTERVAL_MS = 1000;
 // After a successful restore, give the user a moment to read the message before
-// sending them to the login page (credentials now come from the backup).
+// sending them to the credentials page. A backup never carries the admin
+// password, so the operator sets a fresh username/password there.
 const COMPLETE_REDIRECT_MS = 4000;
 
 const job = ref<RestoreJobRecord | null>(null);
@@ -53,7 +54,7 @@ async function poll() {
       stopPolling();
       if (record.status === 'completed' && redirectTimer === null) {
         redirectTimer = setTimeout(() => {
-          void router.replace('/login');
+          void router.replace('/setup/credentials');
         }, COMPLETE_REDIRECT_MS);
       }
     }
@@ -69,12 +70,12 @@ async function poll() {
   }
 }
 
-function goToLogin() {
+function goToCredentials() {
   if (redirectTimer !== null) {
     clearTimeout(redirectTimer);
     redirectTimer = null;
   }
-  void router.replace('/login');
+  void router.replace('/setup/credentials');
 }
 
 function formatTime(iso: string): string {
@@ -133,8 +134,8 @@ onUnmounted(() => {
         >
           <p class="outcome-title">Restore completed.</p>
           <p class="outcome-text">
-            For security, administrator credentials are never stored in a backup. Set up a new
-            administrator account to sign back in.
+            For security, administrator credentials are never stored in a backup. Set an
+            administrator username and password to sign back in.
           </p>
           <p
             v-if="job.strippedSecretFields && job.strippedSecretFields.length > 0"
@@ -145,8 +146,13 @@ onUnmounted(() => {
             or private calendar URLs for {{ job.strippedSecretFields.length }} widget(s) from the
             widgets page.
           </p>
-          <button type="button" class="btn" data-testid="restore-login" @click="goToLogin">
-            Continue
+          <button
+            type="button"
+            class="btn"
+            data-testid="restore-set-credentials"
+            @click="goToCredentials"
+          >
+            Set credentials
           </button>
         </div>
 

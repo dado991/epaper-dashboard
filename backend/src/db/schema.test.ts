@@ -624,9 +624,8 @@ describe('layouts table + dashboards.layout_id migration (0012)', () => {
   });
 
   // _Requirements: 9.1_ — dashboards carries a nullable layout_id FK column
-  // (nullable so the earlier ADD COLUMN was backfill-safe; the non-null
-  // invariant is enforced at the service layer). The former layout_template
-  // column has been dropped (Task 7).
+  // (nullable at the DB level; the non-null invariant is enforced at the
+  // service layer). There is no legacy layout_template column.
   it('has the nullable dashboards.layout_id column and no layout_template column', () => {
     const { sqlite } = open();
 
@@ -636,7 +635,7 @@ describe('layouts table + dashboards.layout_id migration (0012)', () => {
     expect(layoutId).toBeDefined();
     expect(layoutId!.notnull).toBe(0);
 
-    // layout_template was dropped post-backfill (Req 9.3).
+    // No legacy layout_template column exists in the consolidated schema.
     expect(columns.some((c) => c.name === 'layout_template')).toBe(false);
   });
 

@@ -9,7 +9,8 @@ import { getRestoreStatus, type RestoreJobRecord } from '../api';
  * The view polls `getRestoreStatus` every 1000ms, renders the ordered step log,
  * stops polling once the job reaches a terminal state, and — on a `completed`
  * record — redirects to `/login` after a 4000ms grace delay so the user can read
- * the "credentials now come from the backup" message.
+ * the "credentials are never stored in a backup" message. The redirect target
+ * is the post-restore credentials-only page (`/setup/credentials`).
  *
  * `../api` (getRestoreStatus) is mocked to return controlled records, and
  * vue-router's `useRoute`/`useRouter` are mocked to supply `params.jobId` and a
@@ -139,7 +140,7 @@ describe('RestoreProgress (Task 9.3)', () => {
     expect(getRestoreStatusMock.mock.calls.length).toBe(callsAfterTerminal);
   });
 
-  it('redirects to /login after the completion grace delay (Req 11.4)', async () => {
+  it('redirects to /setup/credentials after the completion grace delay (Req 11.4)', async () => {
     getRestoreStatusMock.mockResolvedValue(
       makeRecord({
         phase: 'finalize',
@@ -163,7 +164,7 @@ describe('RestoreProgress (Task 9.3)', () => {
     await vi.advanceTimersByTimeAsync(COMPLETE_REDIRECT_MS);
     await flushPromises();
 
-    expect(replaceMock).toHaveBeenCalledWith('/login');
+    expect(replaceMock).toHaveBeenCalledWith('/setup/credentials');
   });
 
   it('renders the failing phase, live-data state, and safety snapshot path on failure', async () => {
@@ -190,7 +191,7 @@ describe('RestoreProgress (Task 9.3)', () => {
       '/data/snapshots/pre-restore-123.tar',
     );
 
-    // A failed job is terminal: no redirect to /login.
+    // A failed job is terminal: no redirect to the credentials page.
     await vi.advanceTimersByTimeAsync(COMPLETE_REDIRECT_MS);
     await flushPromises();
     expect(replaceMock).not.toHaveBeenCalled();
