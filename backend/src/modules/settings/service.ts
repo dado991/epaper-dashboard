@@ -43,12 +43,38 @@ export interface SettingsUpdate {
 export interface SetupInput {
   username: string;
   password: string;
-  timezone: string;
-  unitSystem: UnitSystem;
+  /**
+   * Timezone for the installation. Required for a fresh install (no settings
+   * row yet); optional post-restore, where the restored row already carries a
+   * timezone and only credentials are being set.
+   */
+  timezone?: string;
+  /** Unit system. Required for a fresh install; optional post-restore. */
+  unitSystem?: UnitSystem;
   /** Widget-content language; defaults to 'en' when omitted. */
   language?: Language;
   /** Widget date/number formatting locale; defaults to 'en' when omitted. */
   locale?: Locale;
+}
+
+/**
+ * Why first-run setup is (in)complete, so the GUI can distinguish a genuine
+ * fresh install from the post-restore state where only admin credentials are
+ * missing:
+ *
+ *  - `complete`             — a settings row exists AND carries admin credentials.
+ *  - `uninitialized`        — no settings row at all (fresh install).
+ *  - `credentials-required` — a settings row exists but has no admin password
+ *                             hash. This is the post-restore state: the restored
+ *                             timezone/units/language are present, but the backup
+ *                             never carried the admin password, so the operator
+ *                             only needs to (re)set credentials.
+ */
+export type SetupStatusReason = 'complete' | 'uninitialized' | 'credentials-required';
+
+export interface SetupStatus {
+  setupComplete: boolean;
+  reason: SetupStatusReason;
 }
 
 /** A partial credentials update; only present keys are written. */
@@ -66,6 +92,19 @@ export class SetupAlreadyCompleteError extends Error {
   constructor() {
     super('Setup has already been completed.');
     this.name = 'SetupAlreadyCompleteError';
+  }
+}
+
+/**
+ * Raised by {@link completeSetup} for a fresh install (no settings row) when
+ * mandatory first-run fields (timezone / unitSystem) are missing. Does not
+ * apply to the post-restore credentials-only path, where those fields are
+ * inherited from the restored row.
+ */
+export class MissingSetupFieldsError extends Error {
+  constructor() {
+    super('timezone and unitSystem are required to complete first-run setup.');
+    this.name = 'MissingSetupFieldsError';
   }
 }
 
@@ -94,6 +133,23 @@ export async function isSetupComplete(db: DbClient): Promise<boolean> {
 }
 
 /**
+ * Reports both whether setup is complete and *why* it is not, so the GUI can
+ * route a fresh install to the full first-run wizard but a post-restore
+ * installation to a credentials-only page (the restored settings are already
+ * present; only the admin password needs to be set). See {@link SetupStatus}.
+ */
+export async function getSetupStatus(db: DbClient): Promise<SetupStatus> {
+  const existing = await db.query.settings.findFirst();
+  if (existing === undefined) {
+    return { setupComplete: false, reason: 'uninitialized' };
+  }
+  if (existing.adminPasswordHash.length === 0) {
+    return { setupComplete: false, reason: 'credentials-required' };
+  }
+  return { setupComplete: true, reason: 'complete' };
+}
+
+/**
  * Runs first-run setup: hashes the password and persists the admin credentials
  * on the single `settings` row. Two cases:
  *
@@ -119,7 +175,9 @@ export async function completeSetup(
   const passwordHash = await hashPassword(input.password);
 
   // Post-restore: a credential-less row exists — set credentials in place,
-  // keeping the restored settings fields.
+  // keeping the restored settings fields. timezone/unitSystem are not required
+  // here because the restored row already carries them; the credentials-only
+  // setup page omits them.
   if (existing !== undefined) {
     const [updated] = await db
       .update(schema.settings)
@@ -130,6 +188,13 @@ export async function completeSetup(
       throw new SetupAlreadyCompleteError();
     }
     return { id: updated.id, username: updated.adminUsername };
+  }
+
+  // Fresh install (no row): timezone and unitSystem are mandatory because there
+  // is nothing to inherit. The route validates presence/shape; guard here too
+  // so a direct service call can't insert a row with an invalid default.
+  if (input.timezone === undefined || input.unitSystem === undefined) {
+    throw new MissingSetupFieldsError();
   }
 
   try {
@@ -220,10 +285,7 @@ export async function getSettings(db: DbClient): Promise<SettingsView | null> {
  * empty update is a no-op read. Assumes the caller (route) has already
  * validated the values (Requirement 3.2, 3.3).
  */
-export async function updateSettings(
-  db: DbClient,
-  update: SettingsUpdate,
-): Promise<SettingsView> {
+export async function updateSettings(db: DbClient, update: SettingsUpdate): Promise<SettingsView> {
   const patch: Partial<typeof schema.settings.$inferInsert> = {};
   if (update.timezone !== undefined) {
     patch.timezone = update.timezone;

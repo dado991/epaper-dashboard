@@ -38,15 +38,27 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 }
 
 // --- Setup ---
+
+/**
+ * Why first-run setup is (in)complete (mirrors the backend `SetupStatusReason`):
+ *  - `complete`             — set up; credentials present.
+ *  - `uninitialized`        — fresh install, no settings row → full wizard.
+ *  - `credentials-required` — post-restore: settings present but admin password
+ *                             missing → credentials-only page.
+ */
+export type SetupStatusReason = 'complete' | 'uninitialized' | 'credentials-required';
+
 export function getSetupStatus() {
-  return request<{ setupComplete: boolean }>('GET', '/api/setup/status');
+  return request<{ setupComplete: boolean; reason: SetupStatusReason }>('GET', '/api/setup/status');
 }
 
 export function postSetup(data: {
   username: string;
   password: string;
-  timezone: string;
-  unitSystem: string;
+  // timezone/unitSystem are omitted on the post-restore credentials-only page;
+  // the backend keeps the restored values in that case.
+  timezone?: string;
+  unitSystem?: string;
   language?: string;
   locale?: string;
 }) {

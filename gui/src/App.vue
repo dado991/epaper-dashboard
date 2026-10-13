@@ -26,9 +26,11 @@ onMounted(async () => {
     // falls back to prefers-color-scheme / light, so it never blocks the app.
     await initFromSettings();
 
-    const { setupComplete } = await getSetupStatus();
+    const { setupComplete, reason } = await getSetupStatus();
     if (!setupComplete) {
-      await router.replace('/setup');
+      // Post-restore (settings present, admin password missing) → the
+      // credentials-only page. A genuine fresh install → the full wizard.
+      await router.replace(reason === 'credentials-required' ? '/setup/credentials' : '/setup');
       loading.value = false;
       return;
     }
@@ -37,10 +39,8 @@ onMounted(async () => {
     try {
       await getMe();
       // Authenticated - if on setup or login, redirect to device list
-      if (
-        router.currentRoute.value.path === '/setup' ||
-        router.currentRoute.value.path === '/login'
-      ) {
+      const path = router.currentRoute.value.path;
+      if (path === '/setup' || path === '/setup/credentials' || path === '/login') {
         await router.replace('/');
       }
     } catch (err) {

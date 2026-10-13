@@ -9,6 +9,13 @@ const router = createRouter({
       component: () => import('./views/SetupWizard.vue'),
     },
     {
+      // Post-restore credentials-only page: settings are already restored, only
+      // the admin username/password need to be set.
+      path: '/setup/credentials',
+      name: 'set-credentials',
+      component: () => import('./views/SetCredentials.vue'),
+    },
+    {
       path: '/login',
       name: 'login',
       component: () => import('./views/LoginView.vue'),

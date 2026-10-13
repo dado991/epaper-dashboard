@@ -39,13 +39,9 @@ export const dashboards = sqliteTable('dashboards', {
   boxBackground: text('box_background').notNull().default('transparent'),
   // seconds; default 3h — governs how often the dashboard scheduler re-renders this dashboard
   refreshIntervalSeconds: integer('refresh_interval_seconds').notNull().default(10800),
-  // Flexible Layouts: FK to the referenced `layouts` row. Modeled nullable so
-  // the earlier ADD COLUMN migration was backfill-safe (SQLite rejects a NOT
-  // NULL column with no default on a populated table). The non-null invariant
-  // (Req 9.1) is established by the seed/backfill before the former
-  // `layoutTemplate` column is dropped (this migration), and enforced
-  // thereafter at the service layer (every create/update sets a validated
-  // `layoutId`). The former `layoutTemplate` text column has now been dropped.
+  // Flexible Layouts: FK to the referenced `layouts` row. Modeled nullable at
+  // the DB level; the non-null invariant (Req 9.1) is enforced at the service
+  // layer (every create/update sets a validated `layoutId`).
   layoutId: integer('layout_id').references(() => layouts.id),
 });
 
@@ -89,15 +85,13 @@ export const devices = sqliteTable('devices', {
   resolutionWidth: integer('resolution_width').notNull(),
   resolutionHeight: integer('resolution_height').notNull(),
   orientation: text('orientation').notNull(),
-  // Device_Profile — screen-specific rendering decisions (replaces the coarse colorMode).
+  // Device_Profile — screen-specific rendering decisions.
   // '1bit-mono' | 'gray-4' | 'gray-16' | '7-color' | 'full-color'
-  // Defaults to the epaper (reTerminal E1001) profile so an ADD COLUMN
-  // migration can backfill existing device rows (SQLite rejects a NOT NULL
-  // column with no default on a populated table).
+  // Defaults to the epaper (reTerminal E1001) profile.
   colorModel: text('color_model').notNull().default('1bit-mono'),
   // Whole-screen conversion algorithm:
   // 'none' | 'threshold' | 'dither' | 'grayscale4' | 'dither4' | 'palette7'
-  // Defaults to the epaper profile's 'dither' for the same backfill reason.
+  // Defaults to the epaper profile's 'dither'.
   conversionAlgorithm: text('conversion_algorithm').notNull().default('dither'),
   // Cutoff for 'threshold' mode (previously per-widget).
   conversionThreshold: integer('conversion_threshold').notNull().default(128),
@@ -113,13 +107,11 @@ export const devices = sqliteTable('devices', {
   //                 render fresh past it).
   //   'scheduled' → the periodic dashboard scheduler pre-warms the cache for
   //                 this device's currently-active dashboards.
-  // Defaults to 'lazy' so an ADD COLUMN migration can backfill existing device
-  // rows (SQLite rejects a NOT NULL column with no default on a populated table).
+  // Defaults to 'lazy'.
   renderMode: text('render_mode').notNull().default('lazy'),
   // Per-device render floor: the minimum seconds between renders for a lazy
   // device. Within this window a cache hit is served without re-rendering; past
   // it, a fresh render occurs. Default 300s (5 min) per design.md Phase 3.
-  // Has a default for the same backfill-safety reason as renderMode.
   minRenderIntervalSeconds: integer('min_render_interval_seconds').notNull().default(300),
   // NOTE: the former `activeDashboardId` was removed in Phase 2 — the per-device
   // default dashboard now lives on page 0 (`device_pages.defaultDashboardId`).
