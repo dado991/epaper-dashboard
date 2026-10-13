@@ -34,8 +34,16 @@ import type { SecretMode, StrippedSecretField } from './secrets.js';
  * `layoutTemplate` string with a `layoutId` reference. The 1 -> 2 transform
  * (see transform.ts) synthesizes the built-in layouts and remaps each legacy
  * dashboard's `layoutTemplate` to the matching built-in `layoutId`.
+ *
+ * v3 (minimum fetch interval + fetch resilience): the `widgets` row drops the
+ * old `refreshIntervalSeconds` field in favour of `minFetchIntervalSeconds`
+ * (the fetch "floor") and gains three fetch-bookkeeping columns —
+ * `lastSuccessAt`, `nextRetryAt`, `fetchErrorCount`. The 2 -> 3 transform (see
+ * transform.ts) maps each legacy widget's `refreshIntervalSeconds` straight
+ * across into `minFetchIntervalSeconds` (preserving the user's configured
+ * seconds) and defaults the three new columns (null / null / 0).
  */
-export const CURRENT_BACKUP_FORMAT_VERSION = 2;
+export const CURRENT_BACKUP_FORMAT_VERSION = 3;
 
 /**
  * FK-safe insertion order (parents before children). Deletion on restore uses
@@ -108,6 +116,22 @@ export type LegacyDashboardRowV1 = Omit<DashboardRow, 'layoutId'> & {
 };
 
 /**
+ * The pre-v3 (minimum fetch interval) widget row shape, as serialized in a v2
+ * Backup_Archive. A v2 widget carried a single `refreshIntervalSeconds` field
+ * and none of the Phase-2 fetch-bookkeeping columns. The 2 -> 3 transform maps
+ * `refreshIntervalSeconds` to `minFetchIntervalSeconds` (preserving the stored
+ * seconds) and defaults `lastSuccessAt`/`nextRetryAt`/`fetchErrorCount`. We
+ * model the legacy row as the current row minus the four Phase-2 columns, plus
+ * the old `refreshIntervalSeconds`.
+ */
+export type LegacyWidgetRowV2 = Omit<
+  WidgetRow,
+  'minFetchIntervalSeconds' | 'lastSuccessAt' | 'nextRetryAt' | 'fetchErrorCount'
+> & {
+  refreshIntervalSeconds: number;
+};
+
+/**
  * The logical backup payload — one array of rows per in-scope table. The
  * exporter, validator, transform chain, and importer all share this shape.
  */
@@ -139,7 +163,7 @@ export interface LogicalData {
  *   - `include` → secrets are present in clear text in the data files.
  */
 export interface BackupManifest {
-  /** Integer, independent of the schema; v1 now. */
+  /** Integer, independent of the schema; see CURRENT_BACKUP_FORMAT_VERSION. */
   backupFormatVersion: number;
   /** Backend package.json version. */
   appVersion: string;

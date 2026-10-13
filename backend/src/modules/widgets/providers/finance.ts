@@ -59,10 +59,6 @@ export interface FinanceConfig {
   apiKey: string;
   /** Ordered list of holdings to display. */
   holdings: HoldingConfig[];
-  /** Shared e-paper conversion mode (consumed by the preview pipeline). */
-  conversionMode?: string;
-  /** Shared e-paper threshold value (consumed by the preview pipeline). */
-  thresholdValue?: number;
 }
 
 // ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { createDb, type DbClient } from './client.js';
-import { seedBuiltinLayouts } from './seed.js';
+import { normalizeWidgetConfigs, seedBuiltinLayouts } from './seed.js';
 import Database from 'better-sqlite3';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -33,6 +33,12 @@ function applyMigrationsWithSeed(db: DbClient, sqlite: Database.Database): void 
   // Seed the read-only built-in layouts (Req 2.1-2.3). Idempotent: a re-run
   // inserts nothing because every `builtin_key` already exists.
   seedBuiltinLayouts(sqlite);
+
+  // Strip the obsolete per-widget conversion keys (`conversionMode`,
+  // `thresholdValue`) from every stored widget config (Req 9.2). Idempotent:
+  // removing an absent key is a no-op, so this is safe on every startup and
+  // also cleans configs that arrive via a restored backup archive.
+  normalizeWidgetConfigs(sqlite);
 }
 
 /**

@@ -1,6 +1,5 @@
 import path from 'node:path';
 import type { DbClient } from '../../../db/client.js';
-import type { ConversionMode } from '../../render/conversion.js';
 import { downloadAndStoreImage } from '../imageDownload.js';
 import type { WidgetProvider, ProviderContext, HtmlFragment } from './types.js';
 
@@ -14,8 +13,6 @@ export interface StaticImageConfig {
   alt?: string;
   objectFit?: 'contain' | 'cover' | 'fill' | 'none';
   objectPosition?: string;
-  conversionMode?: ConversionMode;
-  thresholdValue?: number;
 }
 
 export interface StaticImageData {

@@ -419,12 +419,19 @@ export function refreshWidgetData(id: number) {
   return request<Widget>('POST', `/api/widgets/${id}/refresh`);
 }
 
-export async function generateWidgetPreview(id: number, config: unknown): Promise<Blob> {
+/** Size of a generated widget preview (Req 9.4). Persisted previews are always Small. */
+export type PreviewSize = 'small' | 'large';
+
+export async function generateWidgetPreview(
+  id: number,
+  config: unknown,
+  previewSize: PreviewSize = 'small',
+): Promise<Blob> {
   const res = await fetch(`/api/widgets/${id}/generate-preview`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
-    body: JSON.stringify({ config }),
+    body: JSON.stringify({ config, previewSize }),
   });
   if (!res.ok) {
     const text = await res.text();

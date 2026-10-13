@@ -57,8 +57,6 @@ function mountShell(overrides: Record<string, unknown> = {}) {
       widgetType: 'weather',
       initialName: 'W',
       initialMinFetchIntervalMinutes: 60,
-      initialConversionMode: 'dither',
-      initialThresholdValue: 128,
       dataSource: 'remote' as const,
       dailyQuota: true,
       ...overrides,

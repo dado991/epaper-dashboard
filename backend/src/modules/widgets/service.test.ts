@@ -3,7 +3,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import * as schema from '../../db/schema.js';
 import { createTestDb } from '../../db/testHelpers.js';
 import { createDashboard, assignWidgetToSlot } from '../dashboards/service.js';
-import { createWidget, deleteWidget, WidgetInUseError, WidgetNotFoundError } from './service.js';
+import {
+  createWidget,
+  deleteWidget,
+  updateWidget,
+  WidgetInUseError,
+  WidgetNotFoundError,
+} from './service.js';
+import { normalizeWidgetConfigs } from '../../db/seed.js';
 
 describe('deleteWidget', () => {
   let cleanup: (() => void) | undefined;
@@ -99,5 +106,96 @@ describe('deleteWidget', () => {
     cleanup = c;
 
     await expect(deleteWidget(db, 9999)).rejects.toBeInstanceOf(WidgetNotFoundError);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// No conversion keys after save or normalisation (Req 9.1, 9.2).
+//
+// Phase 4 removed the per-widget conversion settings: the GUI no longer sends
+// `conversionMode` / `thresholdValue`, so a normal create/update stores a
+// config free of them. The widgets service persists `input.config` verbatim
+// (it does not itself strip keys), so the belt-and-braces cleanup for any
+// legacy keys that *do* slip in (an old GUI build, or a config carried in from
+// a restored backup) is the idempotent startup step `normalizeWidgetConfigs`.
+// These tests pin both halves of that contract end to end against a real DB.
+// ---------------------------------------------------------------------------
+
+describe('widget config has no conversion keys after save / normalisation (Req 9.1, 9.2)', () => {
+  let cleanup: (() => void) | undefined;
+
+  afterEach(() => {
+    cleanup?.();
+    cleanup = undefined;
+  });
+
+  /** Reads the raw stored config JSON object for a widget id. */
+  async function storedConfig(
+    db: ReturnType<typeof createTestDb>['db'],
+    id: number,
+  ): Promise<Record<string, unknown>> {
+    const row = await db.query.widgets.findFirst({ where: eq(schema.widgets.id, id) });
+    expect(row, `missing widget ${id}`).toBeDefined();
+    return JSON.parse(row!.config) as Record<string, unknown>;
+  }
+
+  it('a widget created with a clean config stores no conversionMode / thresholdValue', async () => {
+    const { db, cleanup: c } = createTestDb();
+    cleanup = c;
+
+    const widget = await createWidget(db, {
+      name: 'Clean',
+      type: 'static_text',
+      config: { text: 'hello', fontSize: 24 },
+    });
+
+    const config = await storedConfig(db, widget.id);
+    expect(config).toEqual({ text: 'hello', fontSize: 24 });
+    expect(config).not.toHaveProperty('conversionMode');
+    expect(config).not.toHaveProperty('thresholdValue');
+  });
+
+  it('updating a widget with a clean config keeps the stored config free of conversion keys', async () => {
+    const { db, cleanup: c } = createTestDb();
+    cleanup = c;
+
+    const widget = await createWidget(db, {
+      name: 'Updatable',
+      type: 'static_text',
+      config: { text: 'before' },
+    });
+
+    await updateWidget(db, widget.id, { config: { text: 'after', fontSize: 18 } });
+
+    const config = await storedConfig(db, widget.id);
+    expect(config).toEqual({ text: 'after', fontSize: 18 });
+    expect(config).not.toHaveProperty('conversionMode');
+    expect(config).not.toHaveProperty('thresholdValue');
+  });
+
+  it('normalizeWidgetConfigs strips conversion keys that a legacy caller managed to store', async () => {
+    const { db, sqlite, cleanup: c } = createTestDb();
+    cleanup = c;
+
+    // Simulate a widget stored by an old GUI build that still wrote the two
+    // rendering-pipeline keys into the config. The service persists config
+    // verbatim, so they land in the row...
+    const widget = await createWidget(db, {
+      name: 'Legacy',
+      type: 'static_text',
+      config: { text: 'legacy', conversionMode: 'dither', thresholdValue: 200, fontSize: 12 },
+    });
+    const before = await storedConfig(db, widget.id);
+    expect(before).toHaveProperty('conversionMode', 'dither');
+    expect(before).toHaveProperty('thresholdValue', 200);
+
+    // ...and the idempotent startup normaliser removes exactly those two keys,
+    // preserving everything else (Req 9.2).
+    normalizeWidgetConfigs(sqlite);
+
+    const after = await storedConfig(db, widget.id);
+    expect(after).toEqual({ text: 'legacy', fontSize: 12 });
+    expect(after).not.toHaveProperty('conversionMode');
+    expect(after).not.toHaveProperty('thresholdValue');
   });
 });

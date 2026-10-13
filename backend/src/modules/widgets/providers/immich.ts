@@ -98,10 +98,6 @@ export interface ImmichConfig {
 
   /** Which overlay parts to render. */
   overlayContent?: OverlayContentToggles;
-
-  /** Shared e-paper conversion fields (consumed by the preview pipeline). */
-  conversionMode?: string;
-  thresholdValue?: number;
 }
 
 export interface ImmichImage {

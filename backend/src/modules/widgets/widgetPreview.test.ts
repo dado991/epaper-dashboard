@@ -23,11 +23,9 @@ import {
   _clearRegenerateInFlight,
   _clearGeneratePreviewInFlight,
   _getRegenerateInFlight,
-  getWidgetPreviewSize,
-  DEFAULT_PREVIEW_SIZE,
-  LARGE_PREVIEW_SIZE,
   type WidgetPreviewRendererOptions,
 } from './service.js';
+import { PREVIEW_DEVICE_SMALL, PREVIEW_DEVICE_LARGE } from '../render/pipeline.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -577,54 +575,100 @@ describe('Widget preview pipeline', () => {
   });
 
   // -----------------------------------------------------------------------
-  // Preview size depends on layout (weather detailed-panel → larger)
+  // Preview size: persisted = Small; generate-preview honours previewSize.
+  // No per-widget-type size override (Req 9.4).
   // -----------------------------------------------------------------------
 
   describe('preview size selection', () => {
-    it('uses the default size for non-weather widgets', () => {
-      expect(getWidgetPreviewSize('static_text', {})).toEqual(DEFAULT_PREVIEW_SIZE);
-      expect(getWidgetPreviewSize('immich', { layoutStyle: 'detailed-panel' })).toEqual(
-        DEFAULT_PREVIEW_SIZE,
-      );
+    it('regenerateWidgetPreview always renders the persisted preview at Small (400×300)', async () => {
+      const widget = await seedWidget(db);
+      const fetcher: RenderFetcher = vi.fn(async () => FAKE_PNG);
+      const options = makeOptions(fetcher);
+
+      regenerateWidgetPreview(db, widget.id, 'static_text', { text: 'hello' }, options);
+      await new Promise((r) => setTimeout(r, 50));
+
+      const [url, w, h] = (fetcher as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      expect(w).toBe(PREVIEW_DEVICE_SMALL.resolutionWidth);
+      expect(h).toBe(PREVIEW_DEVICE_SMALL.resolutionHeight);
+      const parsed = new URL(url as string);
+      expect(parsed.searchParams.get('w')).toBe(String(PREVIEW_DEVICE_SMALL.resolutionWidth));
+      expect(parsed.searchParams.get('h')).toBe(String(PREVIEW_DEVICE_SMALL.resolutionHeight));
     });
 
-    it('uses the default size for a weather widget in the standard layout', () => {
-      expect(getWidgetPreviewSize('weather', {})).toEqual(DEFAULT_PREVIEW_SIZE);
-      expect(getWidgetPreviewSize('weather', { layoutStyle: 'standard' })).toEqual(
-        DEFAULT_PREVIEW_SIZE,
+    it('regenerateWidgetPreview ignores the widget type/config for sizing (weather detailed-panel still Small)', async () => {
+      const widget = await seedWidget(db);
+      const fetcher: RenderFetcher = vi.fn(async () => FAKE_PNG);
+      const options = makeOptions(fetcher);
+
+      regenerateWidgetPreview(
+        db,
+        widget.id,
+        'weather',
+        { provider: 'metno', lat: 0, lon: 0, layoutStyle: 'detailed-panel' },
+        options,
       );
+      await new Promise((r) => setTimeout(r, 50));
+
+      const [, w, h] = (fetcher as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      expect(w).toBe(PREVIEW_DEVICE_SMALL.resolutionWidth);
+      expect(h).toBe(PREVIEW_DEVICE_SMALL.resolutionHeight);
     });
 
-    it('uses the large size for a weather widget in the detailed-panel layout', () => {
-      expect(getWidgetPreviewSize('weather', { layoutStyle: 'detailed-panel' })).toEqual(
-        LARGE_PREVIEW_SIZE,
-      );
-    });
-
-    it('generateWidgetPreview renders a detailed-panel weather widget at the large size', async () => {
+    it('generateWidgetPreview defaults to the Small preview device', async () => {
       const widget = await seedWidget(db);
       const fetcher: RenderFetcher = vi.fn(async () => FAKE_PNG);
       const options = makeOptions(fetcher);
       const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
-      const overrideConfig = { provider: 'metno', lat: 0, lon: 0, layoutStyle: 'detailed-panel' };
 
-      await generateWidgetPreview(widget.id, 'weather', overrideConfig, ctx, options);
+      await generateWidgetPreview(widget.id, 'static_text', { text: 'x' }, ctx, options);
 
       const [url, w, h] = (fetcher as ReturnType<typeof vi.fn>).mock.calls[0]!;
-      expect(w).toBe(LARGE_PREVIEW_SIZE.width);
-      expect(h).toBe(LARGE_PREVIEW_SIZE.height);
+      expect(w).toBe(PREVIEW_DEVICE_SMALL.resolutionWidth);
+      expect(h).toBe(PREVIEW_DEVICE_SMALL.resolutionHeight);
       const parsed = new URL(url as string);
-      expect(parsed.searchParams.get('w')).toBe(String(LARGE_PREVIEW_SIZE.width));
-      expect(parsed.searchParams.get('h')).toBe(String(LARGE_PREVIEW_SIZE.height));
+      expect(parsed.searchParams.get('w')).toBe(String(PREVIEW_DEVICE_SMALL.resolutionWidth));
+      expect(parsed.searchParams.get('h')).toBe(String(PREVIEW_DEVICE_SMALL.resolutionHeight));
+    });
+
+    it("generateWidgetPreview renders at the Large preview device when previewSize is 'large'", async () => {
+      const widget = await seedWidget(db);
+      const fetcher: RenderFetcher = vi.fn(async () => FAKE_PNG);
+      const options = makeOptions(fetcher);
+      const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
+
+      await generateWidgetPreview(widget.id, 'static_text', { text: 'x' }, ctx, options, 'large');
+
+      const [url, w, h] = (fetcher as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      expect(w).toBe(PREVIEW_DEVICE_LARGE.resolutionWidth);
+      expect(h).toBe(PREVIEW_DEVICE_LARGE.resolutionHeight);
+      const parsed = new URL(url as string);
+      expect(parsed.searchParams.get('w')).toBe(String(PREVIEW_DEVICE_LARGE.resolutionWidth));
+      expect(parsed.searchParams.get('h')).toBe(String(PREVIEW_DEVICE_LARGE.resolutionHeight));
+    });
+
+    it("generateWidgetPreview renders at the Small preview device when previewSize is 'small'", async () => {
+      const widget = await seedWidget(db);
+      const fetcher: RenderFetcher = vi.fn(async () => FAKE_PNG);
+      const options = makeOptions(fetcher);
+      const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
+
+      await generateWidgetPreview(widget.id, 'static_text', { text: 'x' }, ctx, options, 'small');
+
+      const [, w, h] = (fetcher as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      expect(w).toBe(PREVIEW_DEVICE_SMALL.resolutionWidth);
+      expect(h).toBe(PREVIEW_DEVICE_SMALL.resolutionHeight);
     });
   });
 
   // -----------------------------------------------------------------------
-  // Preview reflects the selected conversion mode
+  // Previews are full-colour: both the persisted (Small) and generated
+  // previews run through the Device_Pipeline on a full-colour preview device
+  // with no conversion, so the screenshot bytes pass through unchanged (Req 9.4).
   // -----------------------------------------------------------------------
 
-  describe('conversion mode is applied to previews', () => {
-    /** A real 16x16 grayscale-gradient PNG the conversion step can decode. */
+  describe('previews are full-colour (no per-widget conversion)', () => {
+    /** A real 16x16 grayscale-gradient PNG the pipeline can decode. */
     async function gradientPng(): Promise<Buffer> {
       const w = 16;
       const h = 16;
@@ -642,16 +686,11 @@ describe('Widget preview pipeline', () => {
       return sharp(raw, { raw: { width: w, height: h, channels } }).png().toBuffer();
     }
 
-    async function grayValues(png: Buffer): Promise<number[]> {
-      const { data } = await sharp(png).grayscale().raw().toBuffer({ resolveWithObject: true });
-      return Array.from(data);
-    }
-
-    it('regenerateWidgetPreview quantizes the persisted preview per config (dither4)', async () => {
+    it('regenerateWidgetPreview stores the screenshot unconverted (full-colour)', async () => {
       const png = await gradientPng();
       const widget = await seedWidget(db, {
         type: 'static_image',
-        config: JSON.stringify({ imageSourceMode: 'upload', src: '/x.png', conversionMode: 'dither4' }),
+        config: JSON.stringify({ imageSourceMode: 'upload', src: '/x.png' }),
       });
       const fetcher: RenderFetcher = vi.fn(async () => png);
       const options = makeOptions(fetcher);
@@ -660,7 +699,7 @@ describe('Widget preview pipeline', () => {
         db,
         widget.id,
         'static_image',
-        { imageSourceMode: 'upload', src: '/x.png', conversionMode: 'dither4' },
+        { imageSourceMode: 'upload', src: '/x.png' },
         options,
       );
       await new Promise((r) => setTimeout(r, 50));
@@ -669,40 +708,11 @@ describe('Widget preview pipeline', () => {
         where: eq(schema.widgetPreviews.widgetId, widget.id),
       });
       expect(preview).toBeTruthy();
-      // Persisted image differs from the raw screenshot (it was converted)
-      expect(preview!.imageData).not.toEqual(png);
-      // Every pixel is one of the four 4-level grayscale palette values
-      const values = await grayValues(Buffer.from(preview!.imageData));
-      for (const v of values) {
-        expect([0, 85, 170, 255]).toContain(v);
-      }
+      // Small is full-colour with no conversion → bytes unchanged.
+      expect(Buffer.from(preview!.imageData)).toEqual(png);
     });
 
-    it("regenerateWidgetPreview leaves the preview unquantized when conversionMode is 'none'", async () => {
-      const png = await gradientPng();
-      const widget = await seedWidget(db, {
-        type: 'static_image',
-        config: JSON.stringify({ imageSourceMode: 'upload', src: '/x.png', conversionMode: 'none' }),
-      });
-      const fetcher: RenderFetcher = vi.fn(async () => png);
-      const options = makeOptions(fetcher);
-
-      regenerateWidgetPreview(
-        db,
-        widget.id,
-        'static_image',
-        { imageSourceMode: 'upload', src: '/x.png', conversionMode: 'none' },
-        options,
-      );
-      await new Promise((r) => setTimeout(r, 50));
-
-      const preview = await db.query.widgetPreviews.findFirst({
-        where: eq(schema.widgetPreviews.widgetId, widget.id),
-      });
-      expect(preview!.imageData).toEqual(png);
-    });
-
-    it('generateWidgetPreview quantizes the returned bytes per override config (grayscale4)', async () => {
+    it('generateWidgetPreview returns the screenshot unconverted (full-colour)', async () => {
       const png = await gradientPng();
       const widget = await seedWidget(db, { type: 'static_image' });
       const fetcher: RenderFetcher = vi.fn(async () => png);
@@ -712,19 +722,15 @@ describe('Widget preview pipeline', () => {
       const result = await generateWidgetPreview(
         widget.id,
         'static_image',
-        { imageSourceMode: 'upload', src: '/x.png', conversionMode: 'grayscale4' },
+        { imageSourceMode: 'upload', src: '/x.png' },
         ctx,
         options,
       );
 
-      expect(result).not.toEqual(png);
-      const values = await grayValues(result);
-      for (const v of values) {
-        expect([0, 85, 170, 255]).toContain(v);
-      }
+      expect(result).toEqual(png);
     });
 
-    it("generateWidgetPreview returns the raw screenshot when conversionMode is 'none'", async () => {
+    it('generateWidgetPreview returns full-colour output at the Large preview device too', async () => {
       const png = await gradientPng();
       const widget = await seedWidget(db, { type: 'static_image' });
       const fetcher: RenderFetcher = vi.fn(async () => png);
@@ -734,9 +740,10 @@ describe('Widget preview pipeline', () => {
       const result = await generateWidgetPreview(
         widget.id,
         'static_image',
-        { imageSourceMode: 'upload', src: '/x.png', conversionMode: 'none' },
+        { imageSourceMode: 'upload', src: '/x.png' },
         ctx,
         options,
+        'large',
       );
 
       expect(result).toEqual(png);

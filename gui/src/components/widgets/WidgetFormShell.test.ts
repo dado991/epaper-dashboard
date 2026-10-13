@@ -4,28 +4,27 @@ import { defineComponent, h } from 'vue';
 import WidgetFormShell from './WidgetFormShell.vue';
 
 /**
- * Contract-valid payload tests for Batch 4c — WidgetFormShell (Task 11.2).
+ * WidgetFormShell submit-payload tests.
  *
- * Property 4 (Control value contract round-trips — Validates: Requirements
- * 6.5, 7.3): each migrated shell control emits its correct value TYPE/enum and
- * the `updateWidget(widgetId, payload)` payload preserves the value-type/enum
- * contract the backend accepts — NOT byte-for-byte identical.
+ * Conversion (the former Grayscale Conversion section with its
+ * conversionMode/thresholdValue config keys) was removed in Phase 4: rendering
+ * conversion is applied per device profile at render time, never a per-widget
+ * setting (Req 9.1). The shell must NOT write `conversionMode` /
+ * `thresholdValue` into the saved or preview config.
  *
- * Migrated controls (Task 11.1):
- *   Grayscale Conversion Method → AppRadioGroup (widget-conversion-mode)
- *       → string enum 'none'|'dither'|'threshold'|'grayscale4'|'dither4'
- *   Minimum fetch interval      → AppSlider (widget-refresh) → number (0..1440, step 15)
- *   Threshold (threshold only)  → AppSlider (widget-threshold-value) → number (0..255, step 1)
+ * Remaining shell controls:
+ *   Name                   → text input (widget-name) → string
+ *   Minimum fetch interval → AppSlider (widget-refresh) → number (0..1440, step 15, remote only)
  *
  * The shell submits via updateWidget(widgetId, { name, type, config:{
- * conversionMode, ...typeConfig, thresholdValue? }, minFetchIntervalMinutes? }).
+ * ...typeConfig }, minFetchIntervalMinutes? }).
  *
  * `../../api` (updateWidget, ApiError) and vue-router's `useRouter` are mocked
  * so submission is observable without a real backend or router. A minimal
  * type-form is provided through the scoped slot / setTypeFormRef so the shell
  * merges a realistic typeConfig.
  *
- * Requirements: 7.3, 9.1, 9.3.
+ * Requirements: 9.1, 2.5, 3.6, 3.7.
  */
 
 const updateWidgetMock = vi.fn();
@@ -71,8 +70,6 @@ function mountShell(overrides: Record<string, unknown> = {}) {
       widgetType: 'static_text',
       initialName: 'My Widget',
       initialMinFetchIntervalMinutes: 60,
-      initialConversionMode: 'dither',
-      initialThresholdValue: 128,
       dataSource: 'static' as const,
       ...overrides,
     },
@@ -91,16 +88,6 @@ function mountShell(overrides: Record<string, unknown> = {}) {
   });
 }
 
-/** Click the AppRadioGroup option whose data-testid encodes the given value. */
-async function selectConversion(wrapper: VueWrapper, value: string): Promise<void> {
-  const group = wrapper.get('[data-testid="widget-conversion-mode"]');
-  const option = group
-    .findAll('[role="radio"]')
-    .find((o) => o.attributes('data-testid') === `radio-option-${value}`);
-  if (!option) throw new Error(`No conversion option "${value}"`);
-  await option.trigger('click');
-}
-
 /** Drive an AppSlider (by its outer testid) via the bound native number input. */
 async function setSlider(wrapper: VueWrapper, testId: string, value: number): Promise<void> {
   const slider = wrapper.get(`[data-testid="${testId}"]`);
@@ -114,13 +101,13 @@ async function submit(wrapper: VueWrapper): Promise<void> {
   await flushPromises();
 }
 
-describe('WidgetFormShell contract-valid payload (Batch 4c, Property 4)', () => {
+describe('WidgetFormShell submit payload', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     updateWidgetMock.mockResolvedValue(undefined);
   });
 
-  it('submits a contract-valid payload with default controls (Req 9.3)', async () => {
+  it('submits a payload with name, type and the merged type config (no conversion keys)', async () => {
     const wrapper = mountShell();
     await submit(wrapper);
 
@@ -133,49 +120,26 @@ describe('WidgetFormShell contract-valid payload (Batch 4c, Property 4)', () => 
     expect(payload.type).toBe('static_text');
 
     const config = payload.config as Record<string, unknown>;
-    expect(typeof config.conversionMode).toBe('string');
-    expect(['none', 'dither', 'threshold', 'grayscale4', 'dither4']).toContain(
-      config.conversionMode,
-    );
-    // Default (dither) does not add a threshold value.
-    expect(config).not.toHaveProperty('thresholdValue');
     // The merged type config is present.
     expect(config.text).toBe('hello');
+
+    // Conversion keys were removed in Phase 4 (Req 9.1): the GUI must not write
+    // conversionMode / thresholdValue into the saved config.
+    expect(config).not.toHaveProperty('conversionMode');
+    expect(config).not.toHaveProperty('thresholdValue');
 
     // static_text hides the fetch interval, so it must not be in the payload.
     expect(payload).not.toHaveProperty('minFetchIntervalMinutes');
   });
 
-  it('AppRadioGroup emits the conversion string enum in config.conversionMode (Req 6.5, 7.3)', async () => {
-    const wrapper = mountShell({ initialConversionMode: 'dither' });
-
-    await selectConversion(wrapper, 'grayscale4');
-    await submit(wrapper);
-
-    const config = updateWidgetMock.mock.calls[0]![1].config as Record<string, unknown>;
-    expect(typeof config.conversionMode).toBe('string');
-    expect(config.conversionMode).toBe('grayscale4');
-  });
-
-  it('selecting threshold reveals the threshold slider and emits a numeric thresholdValue (Req 7.3)', async () => {
-    const wrapper = mountShell({ initialConversionMode: 'dither' });
-
-    // The threshold slider is hidden until 'threshold' is selected.
+  it('does not render the Grayscale Conversion section or its controls (Req 9.1)', () => {
+    const wrapper = mountShell();
+    expect(wrapper.find('[data-testid="widget-conversion-collapsible"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="widget-conversion-mode"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="widget-threshold-value"]').exists()).toBe(false);
-
-    await selectConversion(wrapper, 'threshold');
-    expect(wrapper.find('[data-testid="widget-threshold-value"]').exists()).toBe(true);
-
-    await setSlider(wrapper, 'widget-threshold-value', 200);
-    await submit(wrapper);
-
-    const config = updateWidgetMock.mock.calls[0]![1].config as Record<string, unknown>;
-    expect(config.conversionMode).toBe('threshold');
-    expect(typeof config.thresholdValue).toBe('number');
-    expect(config.thresholdValue).toBe(200);
   });
 
-  it('AppSlider fetch interval emits a number in minFetchIntervalMinutes for remote widgets (Req 7.3, 2.5, 3.6)', async () => {
+  it('AppSlider fetch interval emits a number in minFetchIntervalMinutes for remote widgets (Req 2.5, 3.6)', async () => {
     // Only remote widgets show the minimum fetch interval. Computed/static
     // widgets (e.g. datetime) hide it per Req 2.5.
     const wrapper = mountShell({
@@ -255,44 +219,16 @@ describe('WidgetFormShell contract-valid payload (Batch 4c, Property 4)', () => 
     expect(payload).not.toHaveProperty('minFetchIntervalMinutes');
   });
 
-  it('buildFullConfig() reflects the conversion enum and threshold number without submitting', async () => {
-    const wrapper = mountShell({ initialConversionMode: 'dither' });
-
-    await selectConversion(wrapper, 'threshold');
-    await setSlider(wrapper, 'widget-threshold-value', 90);
+  it('buildFullConfig() returns the merged type config without conversion keys (Req 9.1)', () => {
+    const wrapper = mountShell();
 
     const build = (wrapper.vm as unknown as { buildFullConfig: () => Record<string, unknown> })
       .buildFullConfig;
     const config = build();
-    expect(config.conversionMode).toBe('threshold');
-    expect(typeof config.thresholdValue).toBe('number');
-    expect(config.thresholdValue).toBe(90);
     // Merged type config is preserved.
     expect(config.text).toBe('hello');
-  });
-
-  it('Property 4: any chosen conversion enum round-trips as the correct string enum', async () => {
-    const modes = ['none', 'dither', 'threshold', 'grayscale4', 'dither4'] as const;
-
-    for (const mode of modes) {
-      updateWidgetMock.mockClear();
-      updateWidgetMock.mockResolvedValue(undefined);
-      // Seed a different starting mode so every selection is a real change.
-      const start = mode === 'dither' ? 'none' : 'dither';
-      const wrapper = mountShell({ initialConversionMode: start });
-
-      await selectConversion(wrapper, mode);
-      await submit(wrapper);
-
-      const config = updateWidgetMock.mock.calls[0]![1].config as Record<string, unknown>;
-      expect(typeof config.conversionMode).toBe('string');
-      expect(config.conversionMode).toBe(mode);
-      if (mode === 'threshold') {
-        expect(typeof config.thresholdValue).toBe('number');
-      } else {
-        expect(config).not.toHaveProperty('thresholdValue');
-      }
-      wrapper.unmount();
-    }
+    // No rendering-pipeline keys.
+    expect(config).not.toHaveProperty('conversionMode');
+    expect(config).not.toHaveProperty('thresholdValue');
   });
 });

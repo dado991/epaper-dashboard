@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
-import { defineComponent, h } from 'vue';
 import fc from 'fast-check';
 
 import AppSegmented from './components/controls/AppSegmented.vue';
@@ -329,7 +328,6 @@ vi.mock('./api', async (importOriginal) => {
 import SettingsView from './views/SettingsView.vue';
 import DeviceCreate from './views/DeviceCreate.vue';
 import DashboardCreate from './views/DashboardCreate.vue';
-import WidgetFormShell from './components/widgets/WidgetFormShell.vue';
 import ImmichForm from './components/widgets/ImmichForm.vue';
 import {
   getSettings,
@@ -458,24 +456,7 @@ const FORM_CONTRACTS: FormContract[] = [
     kind: 'string-enum',
     enum: ['landscape', 'portrait', 'both'],
   },
-  {
-    form: 'WidgetFormShell',
-    control: 'AppRadioGroup',
-    testId: 'widget-conversion-mode',
-    payloadField: 'conversionMode',
-    kind: 'string-enum',
-    enum: ['none', 'dither', 'threshold', 'grayscale4', 'dither4'],
-  },
 ];
-
-// A minimal type-form for WidgetFormShell's scoped slot (mirrors StaticTextForm).
-const StubTypeForm = defineComponent({
-  name: 'StubTypeForm',
-  setup(_, { expose }) {
-    expose({ buildConfig: () => ({ text: 'hello' }) });
-    return () => h('div', { 'data-testid': 'stub-type-form' });
-  },
-});
 
 describe('Cross-form control-mapping matrix — migrated forms preserve their submit-payload contract (Property 4, Req 6.5/7.3/9.3)', () => {
   beforeEach(() => {
@@ -530,7 +511,6 @@ describe('Cross-form control-mapping matrix — migrated forms preserve their su
       'SettingsView',
       'DeviceCreate',
       'DashboardCreate',
-      'WidgetFormShell',
     ]);
     for (const c of FORM_CONTRACTS) {
       expect(c.kind).toBe('string-enum');
@@ -601,53 +581,6 @@ describe('Cross-form control-mapping matrix — migrated forms preserve their su
       expect(
         payload.boxBackground === 'transparent' || HEX_RE.test(payload.boxBackground ?? ''),
       ).toBe(true);
-      wrapper.unmount();
-    }
-  });
-
-  it('WidgetFormShell: AppRadioGroup conversionMode round-trips every enum as a string in config', async () => {
-    const modes = ['none', 'dither', 'threshold', 'grayscale4', 'dither4'] as const;
-    for (const mode of modes) {
-      widgetUpdate.mockClear();
-      widgetUpdate.mockResolvedValue(undefined);
-      const wrapper = mount(WidgetFormShell, {
-        props: {
-          widgetId: 7,
-          widgetType: 'static_text',
-          initialName: 'W',
-          initialMinFetchIntervalMinutes: 60,
-          initialConversionMode: mode === 'dither' ? 'none' : 'dither',
-          initialThresholdValue: 128,
-          dataSource: 'static' as const,
-        },
-        slots: {
-          default: `
-            <template #default="{ setTypeFormRef }">
-              <StubTypeForm :ref="setTypeFormRef" />
-            </template>
-          `,
-        },
-        global: { components: { StubTypeForm } },
-      });
-
-      const option = get(wrapper, 'widget-conversion-mode')
-        .findAll('[role="radio"]')
-        .find((o) => o.attributes('data-testid') === `radio-option-${mode}`);
-      await option!.trigger('click');
-      await wrapper.get('form').trigger('submit.prevent');
-      await flushPromises();
-
-      const config = widgetUpdate.mock.calls[0]![1].config as Record<string, unknown>;
-      expect(typeof config.conversionMode).toBe('string');
-      expect(['none', 'dither', 'threshold', 'grayscale4', 'dither4']).toContain(
-        config.conversionMode,
-      );
-      expect(config.conversionMode).toBe(mode);
-      if (mode === 'threshold') {
-        expect(typeof config.thresholdValue).toBe('number');
-      } else {
-        expect(config).not.toHaveProperty('thresholdValue');
-      }
       wrapper.unmount();
     }
   });

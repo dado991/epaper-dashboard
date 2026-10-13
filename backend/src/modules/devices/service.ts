@@ -8,17 +8,15 @@ import { generateDeviceToken, hashDeviceToken, compareDeviceTokenHash } from './
 
 export type Orientation = 'landscape' | 'portrait';
 
+// Device_Profile Color_Model and Conversion_Algorithm value sets have a single
+// source of truth in the render pipeline (Req 9.6); import them here rather than
+// re-declaring, so the device CRUD/validation layer can never drift from the
+// conversion pipeline. `render/pipeline.ts` is a leaf conversion module and does
+// not import the devices module, so this import introduces no cycle.
+export type { ColorModel, ConversionAlgorithm } from '../render/pipeline.js';
+import type { ColorModel, ConversionAlgorithm } from '../render/pipeline.js';
+
 /** Device_Profile: how the server converts and encodes the whole-screen render for this device. */
-export type ColorModel = '1bit-mono' | 'gray-4' | 'gray-16' | '7-color' | 'full-color';
-export type ConversionAlgorithm =
-  | 'none'
-  | 'threshold'
-  | 'dither'
-  | 'grayscale4'
-  | 'dither4'
-  | 'grayscale16'
-  | 'dither16'
-  | 'palette7';
 export type ImageFormat = 'png' | 'bmp' | 'jpeg' | 'raw';
 export type ScreenType = 'epaper' | 'eink' | 'oled' | 'lcd';
 /** Render cadence (Phase 3, Req 3.1): 'lazy' renders on fetch past a floor; 'scheduled' is pre-warmed by the scheduler. */

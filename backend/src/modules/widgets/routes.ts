@@ -13,6 +13,7 @@ import {
   WidgetNotFoundError,
   WidgetNotRefreshableError,
   WidgetTypeNotFoundError,
+  type PreviewSize,
   type WidgetPreviewRendererOptions,
 } from './service.js';
 import { fetchWidgetNow } from './fetchService.js';
@@ -633,8 +634,11 @@ export function registerWidgetRoutes(
     }
   });
 
-  // POST /api/widgets/:id/generate-preview — live-render a widget using unsaved config (Req 3.1, 3.3, 3.4, 3.5)
-  app.post<{ Params: IdParams; Body: { config?: unknown } }>(
+  // POST /api/widgets/:id/generate-preview — live-render a widget using unsaved
+  // config (Req 3.1, 3.3, 3.4, 3.5, 9.4). An optional `previewSize`
+  // ('small' | 'large', default 'small') selects the Small (400×300) or Large
+  // (800×480) Generic_Preview_Device.
+  app.post<{ Params: IdParams; Body: { config?: unknown; previewSize?: unknown } }>(
     '/api/widgets/:id/generate-preview',
     async (request, reply) => {
       const id = Number(request.params.id);
@@ -642,9 +646,20 @@ export function registerWidgetRoutes(
         return reply.code(400).send({ error: 'Invalid widget ID' });
       }
 
-      const { config } = request.body ?? {};
+      const { config, previewSize } = request.body ?? {};
       if (config === undefined || config === null) {
         return reply.code(400).send({ error: 'config is required' });
+      }
+
+      // Validate the optional size toggle; default to the Small preview device.
+      let size: PreviewSize = 'small';
+      if (previewSize !== undefined) {
+        if (previewSize !== 'small' && previewSize !== 'large') {
+          return reply
+            .code(400)
+            .send({ error: "previewSize must be 'small' or 'large'" });
+        }
+        size = previewSize;
       }
 
       if (!previewRendererOptions) {
@@ -668,6 +683,7 @@ export function registerWidgetRoutes(
           config,
           ctx,
           previewRendererOptions,
+          size,
         );
         return reply.header('Content-Type', 'image/png').send(png);
       } catch (err) {

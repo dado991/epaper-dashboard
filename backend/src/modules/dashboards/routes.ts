@@ -22,7 +22,7 @@ import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
 import {
-  GENERIC_PREVIEW_PROFILE,
+  PREVIEW_DEVICE_LARGE,
   type ConversionAlgorithm,
   type DeviceRenderProfile,
 } from '../render/pipeline.js';
@@ -401,7 +401,7 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
       const rawDevice = request.query.device;
       let profile: DeviceRenderProfile;
       if (rawDevice === undefined || rawDevice === '' || rawDevice === 'generic') {
-        profile = GENERIC_PREVIEW_PROFILE;
+        profile = PREVIEW_DEVICE_LARGE;
       } else {
         const deviceId = Number(rawDevice);
         if (!Number.isInteger(deviceId) || deviceId <= 0) {

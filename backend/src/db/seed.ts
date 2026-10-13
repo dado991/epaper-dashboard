@@ -64,3 +64,44 @@ export function seedBuiltinLayouts(sqlite: Database.Database): void {
 
   seedAll(LAYOUT_TEMPLATE_KEYS);
 }
+
+/**
+ * Strips the obsolete per-widget conversion keys (`conversionMode`,
+ * `thresholdValue`) from every stored widget `config` JSON blob.
+ *
+ * The single conversion pipeline now derives all conversion settings from the
+ * device profile, so these two keys no longer belong on a widget's config
+ * (Req 9.2). This is a *data* step (not a schema change): it rewrites the JSON
+ * text in `widgets.config`, so — like `seedBuiltinLayouts` — it lives here in
+ * TypeScript and the steering rule "never hand-write migration SQL" is honored.
+ *
+ * Idempotent: a second run is a no-op because `json_remove` of an absent key
+ * leaves the config unchanged, and the `WHERE` guard only matches rows that
+ * still carry at least one of the two keys. It is therefore safe to run on
+ * every backend startup (and it also cleans configs that arrive via a restored
+ * backup archive).
+ *
+ * Robustness: only rows whose config is valid JSON *and* actually contain one
+ * of the keys are touched. The `json_valid(config)` guard means a malformed
+ * (non-JSON) config is left untouched rather than erroring the SQLite JSON
+ * functions.
+ *
+ * Requirements: 9.2
+ */
+export function normalizeWidgetConfigs(sqlite: Database.Database): void {
+  const updateStmt = sqlite.prepare(
+    `UPDATE widgets
+        SET config = json_remove(config, '$.conversionMode', '$.thresholdValue')
+      WHERE json_valid(config)
+        AND (
+          json_extract(config, '$.conversionMode') IS NOT NULL
+          OR json_extract(config, '$.thresholdValue') IS NOT NULL
+        )`,
+  );
+
+  const normalizeAll = sqlite.transaction(() => {
+    updateStmt.run();
+  });
+
+  normalizeAll();
+}

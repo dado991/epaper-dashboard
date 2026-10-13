@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
 import WidgetEdit from './WidgetEdit.vue';
-import { getWidget, type Widget, type WidgetDataSource } from '../api';
+import { getWidget, generateWidgetPreview, type Widget, type WidgetDataSource } from '../api';
 
 /**
  * Widget edit manual-fetch action visibility (Req 1.4, 2.5 — Phase 1 task 1.9).
@@ -72,6 +72,7 @@ vi.mock('../components/widgets/index', () => {
 });
 
 const getWidgetMock = vi.mocked(getWidget);
+const generatePreviewMock = vi.mocked(generateWidgetPreview);
 
 function makeWidget(type: string, dataSource: WidgetDataSource): Widget {
   return {
@@ -137,5 +138,55 @@ describe('WidgetEdit manual-fetch action visibility (Req 1.4, 2.5)', () => {
     const wrapper = await mountEdit();
 
     expect(wrapper.find('[data-testid="widget-fetch-section"]').exists()).toBe(false);
+  });
+});
+
+/**
+ * Small/Large preview-size toggle (Req 9.4 — Phase 4 task 4.5).
+ *
+ * The widget edit page offers a Small/Large toggle for GENERATED previews. It
+ * defaults to Small, and the chosen size is forwarded to
+ * `generateWidgetPreview(id, config, previewSize)` when Generate Preview is
+ * clicked. (The persisted preview stays Small; that is a backend concern.)
+ */
+describe('WidgetEdit preview-size toggle (Req 9.4)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('renders the Small/Large toggle, defaulting to Small', async () => {
+    getWidgetMock.mockResolvedValue(makeWidget('static_text', 'static'));
+    const wrapper = await mountEdit();
+
+    const toggle = wrapper.get('[data-testid="widget-preview-size"]');
+    const small = toggle.get('[data-value="small"]');
+    const large = toggle.get('[data-value="large"]');
+    expect(small.attributes('aria-checked')).toBe('true');
+    expect(large.attributes('aria-checked')).toBe('false');
+  });
+
+  it('passes previewSize "small" to the API by default', async () => {
+    getWidgetMock.mockResolvedValue(makeWidget('static_text', 'static'));
+    generatePreviewMock.mockResolvedValue(new Blob(['x'], { type: 'image/png' }));
+    const wrapper = await mountEdit();
+
+    await wrapper.get('[data-testid="widget-preview-btn"]').trigger('click');
+    await flushPromises();
+
+    expect(generatePreviewMock).toHaveBeenCalledTimes(1);
+    expect(generatePreviewMock.mock.calls[0]![2]).toBe('small');
+  });
+
+  it('passes previewSize "large" after selecting Large', async () => {
+    getWidgetMock.mockResolvedValue(makeWidget('static_text', 'static'));
+    generatePreviewMock.mockResolvedValue(new Blob(['x'], { type: 'image/png' }));
+    const wrapper = await mountEdit();
+
+    await wrapper.get('[data-testid="widget-preview-size"] [data-value="large"]').trigger('click');
+    await wrapper.get('[data-testid="widget-preview-btn"]').trigger('click');
+    await flushPromises();
+
+    expect(generatePreviewMock).toHaveBeenCalledTimes(1);
+    expect(generatePreviewMock.mock.calls[0]![2]).toBe('large');
   });
 });

@@ -7,7 +7,6 @@
 
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import sharp from 'sharp';
 import {
   applyThreshold,
   applyFloydSteinbergDither,
@@ -18,9 +17,6 @@ import {
   GRAYSCALE4_LEVELS,
   GRAYSCALE16_LEVELS,
   ACEP_PALETTE,
-  normalizeConversionMode,
-  applyConversionToPng,
-  CONVERSION_MODES,
 } from './conversion.js';
 
 describe('applyThreshold', () => {
@@ -330,113 +326,6 @@ describe('applyFloydSteinbergDither (4-level)', () => {
     applyFloydSteinbergDither(pixels, 3, 3, 4);
 
     expect(pixels).toEqual(copy);
-  });
-});
-
-describe('normalizeConversionMode', () => {
-  it('returns known modes unchanged', () => {
-    for (const mode of CONVERSION_MODES) {
-      expect(normalizeConversionMode(mode)).toBe(mode);
-    }
-  });
-
-  it('falls back to dither for unknown/missing values', () => {
-    expect(normalizeConversionMode(undefined)).toBe('dither');
-    expect(normalizeConversionMode(null)).toBe('dither');
-    expect(normalizeConversionMode('bogus')).toBe('dither');
-    expect(normalizeConversionMode(42)).toBe('dither');
-  });
-
-  it('honors a custom fallback', () => {
-    expect(normalizeConversionMode('bogus', 'none')).toBe('none');
-    expect(normalizeConversionMode(undefined, 'threshold')).toBe('threshold');
-  });
-
-  it('includes none as a valid mode', () => {
-    expect(CONVERSION_MODES).toContain('none');
-    expect(normalizeConversionMode('none')).toBe('none');
-  });
-});
-
-describe('applyConversionToPng', () => {
-  /** Builds a small RGB gradient PNG for use as a conversion input. */
-  async function gradientPng(width = 16, height = 16): Promise<Buffer> {
-    const channels = 3;
-    const raw = Buffer.alloc(width * height * channels);
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const v = Math.round((x / (width - 1)) * 255);
-        const idx = (y * width + x) * channels;
-        raw[idx] = v;
-        raw[idx + 1] = v;
-        raw[idx + 2] = v;
-      }
-    }
-    return sharp(raw, { raw: { width, height, channels } }).png().toBuffer();
-  }
-
-  /** Decodes a PNG to a single-channel grayscale raw pixel buffer. */
-  async function toGrayValues(png: Buffer): Promise<number[]> {
-    const { data } = await sharp(png).grayscale().raw().toBuffer({ resolveWithObject: true });
-    return Array.from(data);
-  }
-
-  it("'none' returns the original PNG buffer unchanged", async () => {
-    const png = await gradientPng();
-    const result = await applyConversionToPng(png, 'none');
-    expect(result).toBe(png);
-  });
-
-  it("'threshold' produces only 0 or 255 values", async () => {
-    const png = await gradientPng();
-    const result = await applyConversionToPng(png, 'threshold', 128);
-    const values = await toGrayValues(result);
-    for (const v of values) {
-      expect(v === 0 || v === 255).toBe(true);
-    }
-  });
-
-  it("'dither' produces only 0 or 255 values", async () => {
-    const png = await gradientPng();
-    const result = await applyConversionToPng(png, 'dither');
-    const values = await toGrayValues(result);
-    for (const v of values) {
-      expect(v === 0 || v === 255).toBe(true);
-    }
-  });
-
-  it("'grayscale4' produces only the four palette values", async () => {
-    const png = await gradientPng();
-    const result = await applyConversionToPng(png, 'grayscale4');
-    const values = await toGrayValues(result);
-    for (const v of values) {
-      expect(GRAYSCALE4_LEVELS).toContain(v);
-    }
-  });
-
-  it("'dither4' produces only the four palette values", async () => {
-    const png = await gradientPng();
-    const result = await applyConversionToPng(png, 'dither4');
-    const values = await toGrayValues(result);
-    for (const v of values) {
-      expect(GRAYSCALE4_LEVELS).toContain(v);
-    }
-  });
-
-  it('preserves image dimensions when quantizing', async () => {
-    const png = await gradientPng(20, 12);
-    const result = await applyConversionToPng(png, 'dither4');
-    const meta = await sharp(result).metadata();
-    expect(meta.width).toBe(20);
-    expect(meta.height).toBe(12);
-  });
-
-  it("quantizing modes reduce the distinct-value count vs 'none'", async () => {
-    const png = await gradientPng();
-    const original = new Set(await toGrayValues(png)).size;
-    const quantized = new Set(await toGrayValues(await applyConversionToPng(png, 'grayscale4'))).size;
-    expect(quantized).toBeLessThanOrEqual(4);
-    expect(quantized).toBeLessThan(original);
   });
 });
 

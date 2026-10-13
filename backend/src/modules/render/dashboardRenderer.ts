@@ -23,8 +23,7 @@ import { refreshDueWidgets } from '../widgets/fetchService.js';
 import type { ProviderContext } from '../widgets/providers/types.js';
 import { computeRenderFingerprint } from './fingerprint.js';
 import {
-  applyConversionPipeline,
-  encodeImage,
+  convertForProfile,
   processAndCacheRender,
   type ConversionAlgorithm,
   type DeviceRenderProfile,
@@ -136,7 +135,7 @@ export class DashboardRenderer {
    * Renders an ephemeral preview of a dashboard against an explicit render
    * profile, WITHOUT touching `render_cache`. Used by the admin preview UI so a
    * dashboard can be previewed even when no device is assigned (via the
-   * synthetic {@link GENERIC_PREVIEW_PROFILE}) or against a chosen real device's
+   * synthetic {@link PREVIEW_DEVICE_LARGE}) or against a chosen real device's
    * profile — in neither case does it read or overwrite the real per-(dashboard,
    * device) cache that physical devices fetch.
    *
@@ -195,15 +194,7 @@ export class DashboardRenderer {
     // (avoids the devices.id FK for the synthetic profile and never clobbers a
     // real device's cached image).
     try {
-      const converted = await applyConversionPipeline(
-        screenshot,
-        profile.resolutionWidth,
-        profile.resolutionHeight,
-        profile.colorModel,
-        profile.conversionAlgorithm,
-        profile.conversionThreshold,
-      );
-      return await encodeImage(converted, profile.imageFormat);
+      return await convertForProfile(screenshot, profile);
     } catch (err) {
       this.logger?.error(`Preview conversion failed for dashboard ${dashboardId}: ${err}`);
       return null;

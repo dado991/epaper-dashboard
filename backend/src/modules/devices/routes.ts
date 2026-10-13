@@ -25,6 +25,10 @@ import type {
   RenderMode,
   ScreenType,
 } from './service.js';
+// Color_Model and Conversion_Algorithm value sets have a single source of truth
+// in the render pipeline (Req 9.6); build the route validators from those
+// authoritative arrays rather than re-listing the members here.
+import { COLOR_MODELS as COLOR_MODEL_VALUES, CONVERSION_ALGORITHMS as CONVERSION_ALGORITHM_VALUES } from '../render/pipeline.js';
 import {
   assertOrientationMatch,
   createScheduleEntry,
@@ -38,18 +42,10 @@ import {
 } from '../scheduler/scheduleResolution.js';
 
 const ORIENTATIONS = new Set(['landscape', 'portrait']);
-// Device_Profile enum sets (see design "Data Models"). Replaces the old colorMode.
-const COLOR_MODELS = new Set(['1bit-mono', 'gray-4', 'gray-16', '7-color', 'full-color']);
-const CONVERSION_ALGORITHMS = new Set([
-  'none',
-  'threshold',
-  'dither',
-  'grayscale4',
-  'dither4',
-  'grayscale16',
-  'dither16',
-  'palette7',
-]);
+// Device_Profile enum sets. Color_Model and Conversion_Algorithm are derived
+// from the pipeline's authoritative value arrays so they can never drift.
+const COLOR_MODELS = new Set<string>(COLOR_MODEL_VALUES);
+const CONVERSION_ALGORITHMS = new Set<string>(CONVERSION_ALGORITHM_VALUES);
 const IMAGE_FORMATS = new Set(['png', 'bmp', 'jpeg', 'raw']);
 const SCREEN_TYPES = new Set(['epaper', 'eink', 'oled', 'lcd']);
 // Render cadence (Phase 3, Req 3.1 / 3.2.1).

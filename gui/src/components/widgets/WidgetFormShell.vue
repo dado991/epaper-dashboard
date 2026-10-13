@@ -2,8 +2,7 @@
 import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { updateWidget, ApiError, type WidgetDataSource } from '../../api';
-import { AppRadioGroup, AppSlider, AppCollapsible } from '../controls';
-import type { RadioOption } from '../controls/AppRadioGroup.vue';
+import { AppSlider } from '../controls';
 
 export interface TypeFormExposed {
   buildConfig(): Record<string, unknown>;
@@ -14,8 +13,6 @@ const props = defineProps<{
   widgetType: string;
   initialName: string;
   initialMinFetchIntervalMinutes: number;
-  initialConversionMode: string;
-  initialThresholdValue: number;
   /**
    * Backend classification (the single source of truth). Only `'remote'`
    * widgets fetch data on a schedule, so the minimum-fetch-interval field is
@@ -38,43 +35,9 @@ const router = useRouter();
 
 const name = ref(props.initialName);
 const minFetchIntervalMinutes = ref(props.initialMinFetchIntervalMinutes);
-const conversionMode = ref(props.initialConversionMode);
-const thresholdValue = ref(props.initialThresholdValue);
 const error = ref('');
 const saved = ref(false);
 const submitting = ref(false);
-
-// Grayscale Conversion Method → AppRadioGroup radio cards (design §4). The
-// value contract is preserved exactly: each option still reports the same
-// string enum (`none`/`dither`/`threshold`/`grayscale4`/`dither4`). The long
-// per-option descriptions stay visible as the radio-card descriptions.
-const conversionOptions: RadioOption<string>[] = [
-  {
-    value: 'none',
-    label: 'None',
-    description: 'No quantization, keep the original grayscale/color.',
-  },
-  {
-    value: 'dither',
-    label: 'Dither',
-    description: 'Simulates shades of gray using a dot pattern (Floyd-Steinberg).',
-  },
-  {
-    value: 'threshold',
-    label: 'Threshold',
-    description: 'Pixels above a brightness cutoff become white, the rest become black.',
-  },
-  {
-    value: 'grayscale4',
-    label: '4-level grayscale',
-    description: 'Snaps each pixel to one of 4 gray shades (sharper, may band).',
-  },
-  {
-    value: 'dither4',
-    label: '4-level dither',
-    description: 'Floyd-Steinberg across 4 gray shades (best for photos/gradients).',
-  },
-];
 
 // Ref to the type-specific form component, set by the parent via scoped slot
 const typeFormRef = ref<TypeFormExposed | null>(null);
@@ -110,13 +73,6 @@ const quotaWarningText = computed(() => {
   return `This API enforces a daily request quota. ≈ ${callsPerDay} calls/day at this interval.`;
 });
 
-// Label of the currently selected conversion mode, shown in the collapsed
-// section's summary so users see the choice without expanding.
-const conversionLabel = computed(
-  () =>
-    conversionOptions.find((o) => o.value === conversionMode.value)?.label ?? conversionMode.value,
-);
-
 function onUpdateShowRefreshInterval(show: boolean) {
   childShowFetchInterval.value = show;
 }
@@ -130,14 +86,13 @@ async function handleSubmit() {
   saved.value = false;
   submitting.value = true;
   try {
-    const typeConfig = typeFormRef.value?.buildConfig() ?? {};
+    // Rendering-pipeline settings (conversionMode / thresholdValue) are no
+    // longer part of a widget's config — conversion is applied per device
+    // profile at render time (Req 9.1). The config sent here carries only the
+    // type-specific keys.
     const config: Record<string, unknown> = {
-      conversionMode: conversionMode.value,
-      ...typeConfig,
+      ...(typeFormRef.value?.buildConfig() ?? {}),
     };
-    if (conversionMode.value === 'threshold') {
-      config.thresholdValue = thresholdValue.value;
-    }
 
     const payload: Record<string, unknown> = {
       name: name.value.trim(),
@@ -164,15 +119,9 @@ async function handleSubmit() {
 }
 
 function buildFullConfig(): Record<string, unknown> {
-  const typeConfig = typeFormRef.value?.buildConfig() ?? {};
-  const config: Record<string, unknown> = {
-    conversionMode: conversionMode.value,
-    ...typeConfig,
-  };
-  if (conversionMode.value === 'threshold') {
-    config.thresholdValue = thresholdValue.value;
-  }
-  return config;
+  // No conversion keys — the preview is converted per device profile at render
+  // time, not from per-widget settings (Req 9.1, 9.4).
+  return { ...(typeFormRef.value?.buildConfig() ?? {}) };
 }
 
 defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
@@ -215,36 +164,6 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
       </p>
     </div>
 
-    <AppCollapsible
-      title="Grayscale Conversion"
-      :hint="conversionLabel"
-      data-testid="widget-conversion-collapsible"
-    >
-      <p class="help-text">Choose how colors and grays are converted for the display.</p>
-      <AppRadioGroup
-        v-model="conversionMode"
-        :options="conversionOptions"
-        columns
-        aria-label="Grayscale Conversion Method"
-        data-testid="widget-conversion-mode"
-      />
-
-      <div v-if="conversionMode === 'threshold'" class="form-group threshold-group">
-        <label for="widget-threshold">Brightness Cutoff (0–255)</label>
-        <p class="help-text">
-          Pixels brighter than this value turn white; darker ones turn black. Default 128 is a
-          balanced midpoint.
-        </p>
-        <AppSlider
-          v-model="thresholdValue"
-          :min="0"
-          :max="255"
-          :step="1"
-          aria-label="Brightness cutoff"
-          data-testid="widget-threshold-value"
-        />
-      </div>
-    </AppCollapsible>
     <!-- Type-specific form slot -->
     <slot
       :set-type-form-ref="setTypeFormRef"
@@ -309,10 +228,6 @@ defineExpose({ typeFormRef, setTypeFormRef, buildFullConfig });
 
 .form-actions {
   margin-top: var(--space-4);
-}
-
-.threshold-group {
-  margin-top: var(--space-3);
 }
 
 .success-msg {

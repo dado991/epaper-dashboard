@@ -22,7 +22,7 @@ import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { DashboardRenderer, type RenderFetcher } from './dashboardRenderer.js';
 import { getProvider } from '../widgets/providers/index.js';
-import { GENERIC_PREVIEW_PROFILE, type DeviceRenderProfile } from './pipeline.js';
+import { PREVIEW_DEVICE_LARGE, type DeviceRenderProfile } from './pipeline.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -819,7 +819,7 @@ describe('DashboardRenderer', () => {
       const exactFetcher: RenderFetcher = vi.fn(async () => pngBuf);
       const renderer = createRenderer(exactFetcher);
 
-      const image = await renderer.renderPreview(dashboard.id, GENERIC_PREVIEW_PROFILE);
+      const image = await renderer.renderPreview(dashboard.id, PREVIEW_DEVICE_LARGE);
 
       expect(image).toBeInstanceOf(Buffer);
       // The preview renders from a device-less snapshot token (Req 2.3), sized
@@ -874,7 +874,7 @@ describe('DashboardRenderer', () => {
 
     it('returns null when the dashboard does not exist', async () => {
       const renderer = createRenderer();
-      const image = await renderer.renderPreview(999999, GENERIC_PREVIEW_PROFILE);
+      const image = await renderer.renderPreview(999999, PREVIEW_DEVICE_LARGE);
       expect(image).toBeNull();
     });
 
@@ -884,7 +884,7 @@ describe('DashboardRenderer', () => {
         throw new Error('render service unreachable');
       });
       const renderer = createRenderer(failingFetcher);
-      const image = await renderer.renderPreview(dashboard.id, GENERIC_PREVIEW_PROFILE);
+      const image = await renderer.renderPreview(dashboard.id, PREVIEW_DEVICE_LARGE);
       expect(image).toBeNull();
     });
   });

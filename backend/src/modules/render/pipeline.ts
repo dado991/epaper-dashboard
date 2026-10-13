@@ -29,18 +29,44 @@ import {
 } from './conversion.js';
 
 /**
- * Whole-screen conversion algorithm applied to a device's screenshot. Sourced
- * from `devices.conversionAlgorithm`.
+ * The single source of truth for the backend's whole-screen color models.
+ *
+ * This runtime array (and the {@link ColorModel} union derived from it) is the
+ * authoritative definition of the device Color_Model value set. The devices
+ * module imports these instead of re-declaring them, so the enum can never
+ * drift between the conversion pipeline and the device CRUD/validation layer
+ * (Req 9.6). `pipeline.ts` is a leaf conversion module — it imports no feature
+ * module — so this import direction (devices → pipeline) introduces no cycle.
  */
-export type ConversionAlgorithm =
-  | 'none'
-  | 'threshold'
-  | 'dither'
-  | 'grayscale4'
-  | 'dither4'
-  | 'grayscale16'
-  | 'dither16'
-  | 'palette7';
+export const COLOR_MODELS = ['1bit-mono', 'gray-4', 'gray-16', '7-color', 'full-color'] as const;
+
+/** Device Color_Model, derived from {@link COLOR_MODELS}. Sourced from `devices.colorModel`. */
+export type ColorModel = (typeof COLOR_MODELS)[number];
+
+/**
+ * The single source of truth for the backend's whole-screen conversion
+ * algorithms. The {@link ConversionAlgorithm} union is derived from this
+ * runtime array, and the devices module imports both instead of re-declaring
+ * them (Req 9.6). Covers the full set devices use, including the grayscale-16
+ * variants (`grayscale16` / `dither16`) and the 7-color palette (`palette7`),
+ * each of which {@link applyConversionPipeline} implements below.
+ */
+export const CONVERSION_ALGORITHMS = [
+  'none',
+  'threshold',
+  'dither',
+  'grayscale4',
+  'dither4',
+  'grayscale16',
+  'dither16',
+  'palette7',
+] as const;
+
+/**
+ * Whole-screen conversion algorithm applied to a device's screenshot. Sourced
+ * from `devices.conversionAlgorithm`. Derived from {@link CONVERSION_ALGORITHMS}.
+ */
+export type ConversionAlgorithm = (typeof CONVERSION_ALGORITHMS)[number];
 
 /** Output encoding for the converted raster. Sourced from `devices.imageFormat`. */
 export type ImageFormat = 'png' | 'jpeg' | 'bmp' | 'raw';
@@ -63,13 +89,27 @@ export interface DeviceRenderProfile {
 }
 
 /**
- * The synthetic "Generic Device" used for ad-hoc dashboard previews when no
- * real device is chosen (or none is assigned). It's a full-color 800×480
- * landscape surface with NO monochrome conversion (`conversionAlgorithm:
- * 'none'`), so the preview shows the dashboard's true colors. It never
- * corresponds to a `devices` row and its renders are never cached.
+ * Generic_Preview_Devices: the two synthetic profiles used for ad-hoc previews
+ * that don't belong to a real `devices` row (dashboard previews with no device
+ * chosen, and widget previews). Both are full-color surfaces with NO monochrome
+ * conversion (`conversionAlgorithm: 'none'`) encoded as PNG, so a preview shows
+ * the true colors. Their renders are never cached (Req 9.3).
+ *
+ * - {@link PREVIEW_DEVICE_SMALL}: 400×300, the persisted widget-preview size.
+ * - {@link PREVIEW_DEVICE_LARGE}: 800×480, the default dashboard-preview surface
+ *   (replaces the former `GENERIC_PREVIEW_PROFILE`, Req 9.5).
  */
-export const GENERIC_PREVIEW_PROFILE: DeviceRenderProfile = {
+export const PREVIEW_DEVICE_SMALL: DeviceRenderProfile = {
+  colorModel: 'full-color',
+  conversionAlgorithm: 'none',
+  conversionThreshold: 128,
+  imageFormat: 'png',
+  resolutionWidth: 400,
+  resolutionHeight: 300,
+  orientation: 'landscape',
+};
+
+export const PREVIEW_DEVICE_LARGE: DeviceRenderProfile = {
   colorModel: 'full-color',
   conversionAlgorithm: 'none',
   conversionThreshold: 128,
@@ -268,6 +308,35 @@ function encodeBmp(rgb: Buffer, width: number, height: number): Buffer {
 }
 
 /**
+ * Converts a raw full-color screenshot for a given render profile and encodes
+ * it to the profile's image format in one step. This is the single
+ * convert-and-encode helper shared by device renders ({@link
+ * processAndCacheRender}), dashboard previews ({@link
+ * DashboardRenderer.renderPreview}) and widget previews — it is exactly
+ * `applyConversionPipeline(...)` followed by `encodeImage(...)`, so every caller
+ * applies the identical conversion sequence (Req 9.4, 9.5).
+ *
+ * @param screenshot - The raw full-color PNG from the render container.
+ * @param profile - The render profile driving resolution, color model,
+ *   conversion algorithm/threshold and output format.
+ * @returns The final encoded image bytes in the profile's `imageFormat`.
+ */
+export async function convertForProfile(
+  screenshot: Buffer,
+  profile: DeviceRenderProfile,
+): Promise<Buffer> {
+  const converted = await applyConversionPipeline(
+    screenshot,
+    profile.resolutionWidth,
+    profile.resolutionHeight,
+    profile.colorModel,
+    profile.conversionAlgorithm,
+    profile.conversionThreshold,
+  );
+  return encodeImage(converted, profile.imageFormat);
+}
+
+/**
  * Computes a stable, deterministic hash of the given data for use as the
  * render cache's `dataHash`. Uses SHA-256 hex digest.
  */
@@ -369,20 +438,11 @@ export async function processAndCacheRender(
   logger?: { error: (msg: string, err?: unknown) => void },
 ): Promise<Buffer | null> {
   try {
-    // 1. Convert the whole raster once according to the device's algorithm.
-    const converted = await applyConversionPipeline(
-      screenshotPng,
-      deviceProfile.resolutionWidth,
-      deviceProfile.resolutionHeight,
-      deviceProfile.colorModel,
-      deviceProfile.conversionAlgorithm,
-      deviceProfile.conversionThreshold,
-    );
+    // 1. Convert the whole raster once and encode to the device's image format
+    //    via the shared convert-and-encode helper.
+    const encoded = await convertForProfile(screenshotPng, deviceProfile);
 
-    // 2. Encode to the device's image format.
-    const encoded = await encodeImage(converted, deviceProfile.imageFormat);
-
-    // 3. Hash the encoded bytes and persist per (dashboardId, deviceId).
+    // 2. Hash the encoded bytes and persist per (dashboardId, deviceId).
     const dataHash = computeDataHash(encoded);
     const persisted = await persistRenderCache(
       db,

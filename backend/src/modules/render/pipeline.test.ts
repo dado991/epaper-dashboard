@@ -23,9 +23,14 @@ import type { DbClient } from '../../db/client.js';
 import {
   applyConversionPipeline,
   computeDataHash,
+  convertForProfile,
   encodeImage,
   persistRenderCache,
   processAndCacheRender,
+  COLOR_MODELS,
+  CONVERSION_ALGORITHMS,
+  PREVIEW_DEVICE_LARGE,
+  PREVIEW_DEVICE_SMALL,
   type DeviceRenderProfile,
 } from './pipeline.js';
 
@@ -233,6 +238,161 @@ describe('encodeImage', () => {
     const raster = await makeRaster();
     const encoded = await encodeImage(raster, 'raw');
     expect(encoded.length).toBe(W * H * 3);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Preview devices (Req 9.3, 9.5)
+// ---------------------------------------------------------------------------
+
+describe('PREVIEW_DEVICE_SMALL / PREVIEW_DEVICE_LARGE', () => {
+  it('PREVIEW_DEVICE_SMALL is a 400×300 full-color / none / png landscape profile', () => {
+    expect(PREVIEW_DEVICE_SMALL).toEqual({
+      colorModel: 'full-color',
+      conversionAlgorithm: 'none',
+      conversionThreshold: 128,
+      imageFormat: 'png',
+      resolutionWidth: 400,
+      resolutionHeight: 300,
+      orientation: 'landscape',
+    });
+  });
+
+  it('PREVIEW_DEVICE_LARGE is an 800×480 full-color / none / png landscape profile', () => {
+    expect(PREVIEW_DEVICE_LARGE).toEqual({
+      colorModel: 'full-color',
+      conversionAlgorithm: 'none',
+      conversionThreshold: 128,
+      imageFormat: 'png',
+      resolutionWidth: 800,
+      resolutionHeight: 480,
+      orientation: 'landscape',
+    });
+  });
+
+  it('both preview devices apply no conversion (full-color pass-through)', () => {
+    for (const profile of [PREVIEW_DEVICE_SMALL, PREVIEW_DEVICE_LARGE]) {
+      expect(profile.colorModel).toBe('full-color');
+      expect(profile.conversionAlgorithm).toBe('none');
+      expect(profile.imageFormat).toBe('png');
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Unified conversion-algorithm / color-model value sets (Req 9.6)
+// ---------------------------------------------------------------------------
+
+describe('conversion-algorithm and color-model value sets', () => {
+  it('COLOR_MODELS covers the full device color-model set', () => {
+    expect([...COLOR_MODELS]).toEqual([
+      '1bit-mono',
+      'gray-4',
+      'gray-16',
+      '7-color',
+      'full-color',
+    ]);
+  });
+
+  it('CONVERSION_ALGORITHMS covers the full device algorithm set', () => {
+    expect([...CONVERSION_ALGORITHMS]).toEqual([
+      'none',
+      'threshold',
+      'dither',
+      'grayscale4',
+      'dither4',
+      'grayscale16',
+      'dither16',
+      'palette7',
+    ]);
+  });
+
+  it('applyConversionPipeline handles every algorithm in the authoritative set', async () => {
+    const W = 24;
+    const H = 16;
+    const screenshot = await createGradientPng(W, H);
+    for (const algo of CONVERSION_ALGORITHMS) {
+      const result = await applyConversionPipeline(screenshot, W, H, 'full-color', algo);
+      expect(result.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// convertForProfile (Req 9.4, 9.5) — single convert-and-encode helper
+// ---------------------------------------------------------------------------
+
+describe('convertForProfile', () => {
+  it('matches applyConversionPipeline + encodeImage for a mono/png profile', async () => {
+    const screenshot = await createGradientPng(100, 60);
+    const profile = monoProfile();
+
+    const viaHelper = await convertForProfile(screenshot, profile);
+    const converted = await applyConversionPipeline(
+      screenshot,
+      profile.resolutionWidth,
+      profile.resolutionHeight,
+      profile.colorModel,
+      profile.conversionAlgorithm,
+      profile.conversionThreshold,
+    );
+    const viaManual = await encodeImage(converted, profile.imageFormat);
+
+    expect(viaHelper).toEqual(viaManual);
+  });
+
+  it('passes a full-color screenshot through unchanged for a preview profile', async () => {
+    // PREVIEW_DEVICE_SMALL is full-color / none / png, so the screenshot is
+    // returned unchanged (no quantization, no re-encode).
+    const screenshot = await createSolidPng(
+      PREVIEW_DEVICE_SMALL.resolutionWidth,
+      PREVIEW_DEVICE_SMALL.resolutionHeight,
+      128,
+    );
+    const result = await convertForProfile(screenshot, PREVIEW_DEVICE_SMALL);
+    expect(result).toEqual(screenshot);
+  });
+
+  it('returns the screenshot byte-identical for BOTH preview devices on a real colour raster (Req 9.3, 9.4)', async () => {
+    // A genuine multi-colour RGB PNG (not just a solid grey) proves the preview
+    // path applies NO monochrome/palette quantization: because both preview
+    // devices are full-colour / 'none' / png, convertForProfile is a pure
+    // pass-through and the persisted preview bytes equal the screenshot bytes.
+    async function colourGradientPng(width: number, height: number): Promise<Buffer> {
+      const channels = 3;
+      const raw = Buffer.alloc(width * height * channels);
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const idx = (y * width + x) * channels;
+          raw[idx] = Math.round((x / (width - 1)) * 255); // R ramps across
+          raw[idx + 1] = Math.round((y / (height - 1)) * 255); // G ramps down
+          raw[idx + 2] = 128; // constant B
+        }
+      }
+      return sharp(raw, { raw: { width, height, channels } })
+        .png()
+        .toBuffer();
+    }
+
+    for (const profile of [PREVIEW_DEVICE_SMALL, PREVIEW_DEVICE_LARGE]) {
+      // Build the screenshot at a smaller size than the device so we also prove
+      // 'none' does not even resize (true pass-through).
+      const screenshot = await colourGradientPng(32, 24);
+      const result = await convertForProfile(screenshot, profile);
+      expect(result).toEqual(screenshot);
+
+      // The bytes still decode as a colour (3-channel) PNG — no grayscale step.
+      const meta = await sharp(result).metadata();
+      expect(meta.channels).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('encodes to the profile image format (jpeg)', async () => {
+    const screenshot = await createGradientPng(40, 20);
+    const result = await convertForProfile(screenshot, monoProfile({ imageFormat: 'jpeg' }));
+    // JPEG SOI marker.
+    expect(result[0]).toBe(0xff);
+    expect(result[1]).toBe(0xd8);
   });
 });
 

@@ -12,73 +12,24 @@ import { markStaleForWidget } from '../render/cacheInvalidation.js';
 import { recordEvent } from '../events/recorder.js';
 import type { Logger } from '../../logger.js';
 import type { RenderFetcher } from '../render/dashboardRenderer.js';
-import { applyConversionToPng, normalizeConversionMode } from '../render/conversion.js';
-
-/** Widget preview canvas size in device pixels. */
-export interface PreviewSize {
-  width: number;
-  height: number;
-}
-
-/** The default (small) widget preview size used for most widget types. */
-export const DEFAULT_PREVIEW_SIZE: PreviewSize = { width: 400, height: 300 };
+import {
+  PREVIEW_DEVICE_SMALL,
+  PREVIEW_DEVICE_LARGE,
+  convertForProfile,
+  type DeviceRenderProfile,
+} from '../render/pipeline.js';
 
 /**
- * A larger landscape preview used for widgets whose layout is designed to fill
- * a big slot. Matches the reTerminal E1001's 800×480 panel so the preview shows
- * the layout at its intended proportions instead of squeezing it into 400×300.
+ * The size toggle offered by the widget edit page for the ephemeral "Generate
+ * Preview" action: `small` → the 400×300 Generic_Preview_Device, `large` → the
+ * 800×480 one. The persisted preview is always Small, so it has no toggle
+ * (Req 9.4). No per-widget-type size override exists.
  */
-export const LARGE_PREVIEW_SIZE: PreviewSize = { width: 800, height: 480 };
+export type PreviewSize = 'small' | 'large';
 
-/**
- * Chooses the preview canvas size for a widget from its type and config. The
- * weather widget's `detailed-panel` layout is meant for large slots, so it
- * previews at {@link LARGE_PREVIEW_SIZE}; everything else uses the default.
- */
-export function getWidgetPreviewSize(widgetType: string, config: unknown): PreviewSize {
-  if (widgetType === 'weather') {
-    const cfg = (config ?? {}) as Record<string, unknown>;
-    if (cfg.layoutStyle === 'detailed-panel') {
-      return LARGE_PREVIEW_SIZE;
-    }
-  }
-  return DEFAULT_PREVIEW_SIZE;
-}
-
-/**
- * Extracts the conversion mode and threshold value from a widget config object
- * so a preview screenshot can be quantized the same way the widget will appear
- * on the e-paper panel. Unknown/missing modes default to 'dither'.
- */
-function getConversionSettings(config: unknown): {
-  mode: ReturnType<typeof normalizeConversionMode>;
-  thresholdValue: number;
-} {
-  const cfg = (config ?? {}) as Record<string, unknown>;
-  return {
-    mode: normalizeConversionMode(cfg.conversionMode),
-    thresholdValue: typeof cfg.thresholdValue === 'number' ? cfg.thresholdValue : 128,
-  };
-}
-
-/**
- * Applies the widget's configured conversion to a preview screenshot so the
- * preview matches the e-paper appearance. Falls back to the original bytes if
- * the screenshot can't be decoded/converted (e.g. an unexpected non-image
- * response), so preview generation never fails solely due to conversion.
- */
-async function convertPreviewSafely(screenshot: Buffer, config: unknown): Promise<Buffer> {
-  const { mode, thresholdValue } = getConversionSettings(config);
-  if (mode === 'none') return screenshot;
-  try {
-    return await applyConversionToPng(screenshot, mode, thresholdValue);
-  } catch (err) {
-    imageDownloadLogger?.warn?.(
-      { err, mode },
-      'Widget preview conversion failed; using unconverted screenshot',
-    );
-    return screenshot;
-  }
+/** Maps a {@link PreviewSize} to its Generic_Preview_Device render profile. */
+function previewProfile(size: PreviewSize): DeviceRenderProfile {
+  return size === 'large' ? PREVIEW_DEVICE_LARGE : PREVIEW_DEVICE_SMALL;
 }
 
 /** Module-level logger for image download operations. Set via setImageDownloadLogger(). */
@@ -297,18 +248,22 @@ async function doRegenerateWidgetPreview(
       }
     }
 
-    // Step 2: Render the preview via the render service. Size can depend on the
-    // config (e.g. the weather 'detailed-panel' layout previews larger); pass
-    // it to the render-target so its HTML canvas matches the screenshot.
-    const { width, height } = getWidgetPreviewSize(widgetType, config);
+    // Step 2: Render the preview via the render service. The persisted preview
+    // is always rendered on the Small Generic_Preview_Device (400×300, Req 9.4).
+    // Pass the chosen device's size to the render-target so its HTML canvas
+    // matches the screenshot.
+    const profile = PREVIEW_DEVICE_SMALL;
+    const { resolutionWidth: width, resolutionHeight: height } = profile;
     const previewUrl =
       `${options.internalRenderBaseUrl}/internal/widget-preview/${widgetId}?w=${width}&h=${height}`;
     const screenshot = await options.fetcher(previewUrl, width, height);
 
-    // Step 2b: Apply the widget's configured conversion so the persisted
-    // preview matches the e-paper appearance (Requirement: preview reflects
-    // the selected quantization). 'none' passes the image through unchanged.
-    const converted = await convertPreviewSafely(screenshot, config);
+    // Step 2b: Run the screenshot through the device pipeline for the Small
+    // Generic_Preview_Device. Small is full-colour with no conversion, so the
+    // result is the full-colour PNG (Req 9.4) — the single conversion
+    // orchestrator (`convertForProfile`) replaces the removed per-widget
+    // conversion path.
+    const converted = await convertForProfile(screenshot, profile);
 
     // Step 3: Upsert the preview into the database
     await db
@@ -358,8 +313,15 @@ export function _clearGeneratePreviewInFlight(): void {
 
 /**
  * Renders a widget using an override (possibly unsaved) config, live-fetching
- * provider data, and returns the resulting 400×300 PNG screenshot bytes.
+ * provider data, and returns the resulting PNG screenshot bytes.
  *
+ * - Renders on a Generic_Preview_Device chosen by `previewSize`: `small` →
+ *   400×300, `large` → 800×480 (Req 9.4, defaults to `small`). The widget edit
+ *   page drives this via a Small/Large toggle; there is no per-widget-type size
+ *   override.
+ * - Converts the screenshot through the device pipeline (`convertForProfile`).
+ *   Both preview devices are full-colour with no conversion, so the result is
+ *   the full-colour PNG.
  * - Always live-fetches via `/internal/widget-preview/:id?config=<encoded>`.
  * - NEVER writes to `widget_previews` (Requirement 3.5).
  * - Uses its own in-flight guard keyed by widgetId so that concurrent calls
@@ -372,15 +334,17 @@ export function generateWidgetPreview(
   overrideConfig: unknown,
   _ctx: ProviderContext,
   options: WidgetPreviewRendererOptions,
+  previewSize: PreviewSize = 'small',
 ): Promise<Buffer> {
   const existing = generatePreviewInFlight.get(widgetId);
   if (existing) return existing;
 
   const work = (async (): Promise<Buffer> => {
-    // The preview size can depend on the (possibly unsaved) config — e.g. the
-    // weather widget's 'detailed-panel' layout previews larger. The size is
-    // passed to the render-target so its HTML canvas matches the screenshot.
-    const { width, height } = getWidgetPreviewSize(_widgetType, overrideConfig);
+    // Render on the chosen Generic_Preview_Device (Small 400×300 or Large
+    // 800×480). The size is passed to the render-target so its HTML canvas
+    // matches the screenshot.
+    const profile = previewProfile(previewSize);
+    const { resolutionWidth: width, resolutionHeight: height } = profile;
 
     // Build the internal preview URL with the config override as a query param
     const configJson = JSON.stringify(overrideConfig);
@@ -390,10 +354,10 @@ export function generateWidgetPreview(
 
     const screenshot = await options.fetcher(previewUrl, width, height);
 
-    // Apply the conversion selected in the (possibly unsaved) override config
-    // so the live preview reflects the e-paper appearance. 'none' passes the
-    // image through unchanged.
-    return convertPreviewSafely(screenshot, overrideConfig);
+    // Run the screenshot through the device pipeline for the chosen preview
+    // device. Both preview devices are full-colour with no conversion, so this
+    // returns the full-colour PNG.
+    return convertForProfile(screenshot, profile);
   })();
 
   // Store and clean up in-flight guard on completion (success or failure)

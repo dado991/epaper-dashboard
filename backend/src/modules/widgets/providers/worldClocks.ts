@@ -70,10 +70,6 @@ export interface WorldClocksConfig {
   showSeconds?: boolean;
   /** Digital: AM/PM vs 24h; default derived from locale. */
   hour12?: boolean;
-  /** Shared e-paper conversion mode (consumed by the preview pipeline). */
-  conversionMode?: string;
-  /** Shared e-paper threshold value (consumed by the preview pipeline). */
-  thresholdValue?: number;
 }
 
 // ---------------------------------------------------------------------------

@@ -2,7 +2,9 @@ import {
   CURRENT_BACKUP_FORMAT_VERSION,
   type LayoutRow,
   type LegacyDashboardRowV1,
+  type LegacyWidgetRowV2,
   type LogicalData,
+  type WidgetRow,
 } from './format.js';
 import {
   LAYOUT_TEMPLATE_KEYS,
@@ -227,6 +229,65 @@ const transformV1ToV2: TransformFn = (data) => {
 };
 
 /**
+ * Fallback minimum-fetch floor (seconds) applied by the v2 -> v3 transform when
+ * a legacy widget's `refreshIntervalSeconds` is missing or not a valid
+ * non-negative number. Matches the live schema default for remote widgets
+ * (`min_fetch_interval_seconds` default 900 / 15 min).
+ */
+const DEFAULT_MIN_FETCH_INTERVAL_SECONDS = 900;
+
+/**
+ * v2 -> v3 (minimum fetch interval + fetch resilience). A v2 widget row carried
+ * a single `refreshIntervalSeconds` field and none of the Phase-2
+ * fetch-bookkeeping columns. This transform rewrites each widget row:
+ *   - drop `refreshIntervalSeconds`,
+ *   - set `minFetchIntervalSeconds` to the preserved legacy value (the user's
+ *     configured interval is kept verbatim — the former reset step is gone);
+ *     a missing/invalid legacy value falls back to
+ *     {@link DEFAULT_MIN_FETCH_INTERVAL_SECONDS},
+ *   - default the three new columns: `lastSuccessAt = null`,
+ *     `nextRetryAt = null`, `fetchErrorCount = 0`.
+ *
+ * Only the `widgets` entity changes shape; every other entity is carried
+ * forward untouched. No rows are ever skipped (every v2 widget maps cleanly).
+ *
+ * The downstream startup step `normalizeWidgetConfigs` (run from migrate.ts on
+ * every boot) strips any `conversionMode`/`thresholdValue` keys left in a
+ * widget's `config` JSON, so this transform does not need to touch `config`.
+ *
+ * Pure: derives a fresh LogicalData; never mutates the input (Req 7.3).
+ */
+const transformV2ToV3: TransformFn = (data) => {
+  const legacyWidgets = data.widgets as unknown as LegacyWidgetRowV2[];
+
+  const widgets: WidgetRow[] = legacyWidgets.map((w) => {
+    const { refreshIntervalSeconds, ...rest } = w;
+    const minFetchIntervalSeconds =
+      typeof refreshIntervalSeconds === 'number' &&
+      Number.isFinite(refreshIntervalSeconds) &&
+      refreshIntervalSeconds >= 0
+        ? refreshIntervalSeconds
+        : DEFAULT_MIN_FETCH_INTERVAL_SECONDS;
+
+    return {
+      ...rest,
+      minFetchIntervalSeconds,
+      lastSuccessAt: null,
+      nextRetryAt: null,
+      fetchErrorCount: 0,
+    };
+  });
+
+  return {
+    data: {
+      ...data,
+      widgets,
+    },
+    skipped: [],
+  };
+};
+
+/**
  * Registry of Format_Transforms keyed by the source version: `TRANSFORMS[n]`
  * brings data from version `n` to version `n + 1`.
  *
@@ -236,6 +297,7 @@ const transformV1ToV2: TransformFn = (data) => {
  */
 const TRANSFORMS: Record<number, TransformFn> = {
   1: transformV1ToV2,
+  2: transformV2ToV3,
 };
 
 /**

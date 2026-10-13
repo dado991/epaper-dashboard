@@ -8,6 +8,7 @@ import { createTestDb } from '../../db/testHelpers.js';
 import * as schema from '../../db/schema.js';
 import type { DbClient } from '../../db/client.js';
 import { applyRestore } from './importService.js';
+import { transformToCurrent } from './transform.js';
 import {
   WIDGET_IMAGES_ASSET_DIR,
   type LogicalData,
@@ -18,6 +19,7 @@ import {
   type DeviceRow,
   type DevicePageRow,
   type EventRow,
+  type LegacyWidgetRowV2,
   type ScheduleRow,
   type SettingsRow,
   type WidgetRow,
@@ -688,6 +690,155 @@ describe('applyRestore — property: full replace preserves ids; any failure lea
         expect(snapshot(propSqlite)).toEqual(before);
       }),
       { numRuns: 60 },
+    );
+  }, 30000);
+});
+
+// ---------------------------------------------------------------------------
+// Backup v2 -> v3 end-to-end at the IMPORTER level (Req 11.2, 11.3).
+//
+// transform.test.ts already proves the pure v2 -> v3 transform in isolation.
+// This suite closes the remaining gap: it drives a v2 LogicalData payload
+// (legacy widget rows carrying `refreshIntervalSeconds`, with none of the
+// Phase-2 columns) through the REAL `transformToCurrent` AND the REAL
+// `applyRestore` insert path, then reads the widget rows back out of SQLite.
+//
+// This is the guard for the importer-insert fix from task 4.6: `insertAll`
+// binds `min_fetch_interval_seconds`, `last_success_at`, `next_retry_at` and
+// `fetch_error_count`, so a regression that dropped one of those bindings (or
+// mis-mapped the legacy interval) would be caught here — the pure-transform
+// test alone would not notice, because it never touches the database.
+// ---------------------------------------------------------------------------
+
+/** Builds a legacy (v2) widget row carrying `refreshIntervalSeconds`. */
+function legacyWidgetV2(
+  id: number,
+  refreshIntervalSeconds: number,
+  overrides: Partial<LegacyWidgetRowV2> = {},
+): LegacyWidgetRowV2 {
+  return {
+    id,
+    name: `Legacy Widget ${id}`,
+    type: 'weather',
+    config: JSON.stringify({ provider: 'metno', lat: 0, lon: 0 }),
+    lastFetchedAt: null,
+    lastDataJson: null,
+    lastFetchStatus: null,
+    refreshIntervalSeconds,
+    ...overrides,
+  };
+}
+
+/** A v2 LogicalData payload whose widgets are legacy (refreshIntervalSeconds) rows. */
+function v2DataWithWidgets(legacyWidgets: LegacyWidgetRowV2[]): LogicalData {
+  return {
+    settings: [],
+    appConfig: [],
+    layouts: [],
+    dashboards: [],
+    widgets: legacyWidgets as unknown as LogicalData['widgets'],
+    devices: [],
+    devicePages: [],
+    dashboardWidgets: [],
+    schedules: [],
+    events: [],
+  };
+}
+
+describe('backup v2 -> v3: transform + applyRestore writes the new widget columns (Req 11.2, 11.3)', () => {
+  let db: DbClient;
+  let sqlite: Database.Database;
+  let cleanupDb: () => void;
+  let imageDir: string;
+
+  beforeEach(() => {
+    const t = createTestDb();
+    db = t.db;
+    sqlite = t.sqlite;
+    cleanupDb = t.cleanup;
+    imageDir = mkdtempSync(path.join(tmpdir(), 'epaper-restore-v2v3-'));
+  });
+
+  afterEach(() => {
+    cleanupDb();
+    rmSync(imageDir, { recursive: true, force: true });
+  });
+
+  it('maps refreshIntervalSeconds -> min_fetch_interval_seconds and defaults the new columns on import', async () => {
+    // A v2 archive with two legacy widgets: a 3h interval and a "no limit" (0).
+    const v2 = v2DataWithWidgets([
+      legacyWidgetV2(1, 10800, { name: 'Three Hours' }),
+      legacyWidgetV2(2, 0, { name: 'No Limit' }),
+    ]);
+
+    // Upgrade v2 -> v3 (CURRENT) through the real transform chain, then import.
+    const { data, skipped } = transformToCurrent(v2, 2);
+    expect(skipped).toEqual([]);
+
+    await applyRestore(sqlite, db, data, new Map(), { widgetImageDir: imageDir });
+
+    const rows = db
+      .select()
+      .from(schema.widgets)
+      .all()
+      .sort((a, b) => a.id - b.id);
+    expect(rows.map((w) => w.id)).toEqual([1, 2]);
+
+    // The legacy interval is preserved verbatim into the floor column...
+    expect(rows[0]!.minFetchIntervalSeconds).toBe(10800);
+    expect(rows[1]!.minFetchIntervalSeconds).toBe(0);
+
+    // ...and the three Phase-2 bookkeeping columns are defaulted on every row.
+    for (const w of rows) {
+      expect(w.lastSuccessAt).toBeNull();
+      expect(w.nextRetryAt).toBeNull();
+      expect(w.fetchErrorCount).toBe(0);
+    }
+  });
+
+  it('preserves the non-interval widget columns across the v2 -> v3 import', async () => {
+    const v2 = v2DataWithWidgets([
+      legacyWidgetV2(7, 1200, {
+        name: 'Keep Me',
+        type: 'weather',
+        config: '{"provider":"metno","lat":1,"lon":2}',
+        lastFetchedAt: '2024-02-03T04:05:06.000Z',
+        lastDataJson: '{"temp":21}',
+        lastFetchStatus: 'ok',
+      }),
+    ]);
+
+    const { data } = transformToCurrent(v2, 2);
+    await applyRestore(sqlite, db, data, new Map(), { widgetImageDir: imageDir });
+
+    const row = db.select().from(schema.widgets).all()[0]!;
+    expect(row.id).toBe(7);
+    expect(row.name).toBe('Keep Me');
+    expect(row.type).toBe('weather');
+    expect(row.config).toBe('{"provider":"metno","lat":1,"lon":2}');
+    expect(row.lastFetchedAt).toBe('2024-02-03T04:05:06.000Z');
+    expect(row.lastDataJson).toBe('{"temp":21}');
+    expect(row.lastFetchStatus).toBe('ok');
+    expect(row.minFetchIntervalSeconds).toBe(1200);
+  });
+
+  it('property: any valid legacy interval lands verbatim in min_fetch_interval_seconds after import', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ min: 0, max: 86_400 }), async (seconds) => {
+        // Reset the single reused DB each run (migrating per run is too slow).
+        resetDb(sqlite);
+
+        const v2 = v2DataWithWidgets([legacyWidgetV2(1, seconds)]);
+        const { data } = transformToCurrent(v2, 2);
+        await applyRestore(sqlite, db, data, new Map(), { widgetImageDir: imageDir });
+
+        const row = db.select().from(schema.widgets).all()[0]!;
+        expect(row.minFetchIntervalSeconds).toBe(seconds);
+        expect(row.lastSuccessAt).toBeNull();
+        expect(row.nextRetryAt).toBeNull();
+        expect(row.fetchErrorCount).toBe(0);
+      }),
+      { numRuns: 40 },
     );
   }, 30000);
 });

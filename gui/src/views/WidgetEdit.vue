@@ -10,9 +10,11 @@ import {
   ApiError,
   type EventQuery,
   type WidgetDataSource,
+  type PreviewSize,
 } from '../api';
 import { WIDGET_TYPE_REGISTRY } from '../components/widgets/index';
 import WidgetFormShell from '../components/widgets/WidgetFormShell.vue';
+import { AppSegmented, type SegmentedOption } from '../components/controls';
 import { useEventLog } from '../composables/useEventLog';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import EventLog from '../components/EventLog.vue';
@@ -64,6 +66,17 @@ function formatFetchStatus(status: string | null): string {
 const previewImageUrl = ref('');
 /** Track blob URLs so we can revoke them on cleanup */
 let currentBlobUrl: string | null = null;
+
+/**
+ * Size for a *generated* preview (Req 9.4). The persisted preview is always
+ * Small (set by the backend); this toggle only affects the on-demand "Generate
+ * Preview" action. Defaults to Small.
+ */
+const previewSize = ref<PreviewSize>('small');
+const previewSizeOptions: SegmentedOption<PreviewSize>[] = [
+  { value: 'small', label: 'Small' },
+  { value: 'large', label: 'Large' },
+];
 
 const shellRef = ref<InstanceType<typeof WidgetFormShell> | null>(null);
 
@@ -137,7 +150,7 @@ async function handleGeneratePreview() {
   error.value = '';
   try {
     const config = shellRef.value.buildFullConfig();
-    const blob = await generateWidgetPreview(widgetId.value, config);
+    const blob = await generateWidgetPreview(widgetId.value, config, previewSize.value);
 
     // Revoke the previous blob URL if any
     if (currentBlobUrl) {
@@ -244,8 +257,6 @@ async function handleDelete() {
         :initial-min-fetch-interval-minutes="widget.minFetchIntervalMinutes"
         :data-source="widget.dataSource"
         :daily-quota="widget.dailyQuota"
-        :initial-conversion-mode="(parsedConfig.conversionMode as string) || 'dither'"
-        :initial-threshold-value="(parsedConfig.thresholdValue as number) || 128"
         @clone="handleClone"
         @delete="handleDelete"
       >
@@ -261,8 +272,8 @@ async function handleDelete() {
         </fieldset>
 
         <p v-if="showMonochromeAdvisory" class="advisory-text" data-testid="monochrome-advisory">
-          &#x2139;&#xFE0F; Dashboards render in monochrome. Text color will be converted to black or
-          white based on the conversion mode above.
+          &#x2139;&#xFE0F; On monochrome devices, dashboards render in black and white. Colors are
+          converted automatically per the device's display profile at render time.
         </p>
       </WidgetFormShell>
 
@@ -301,15 +312,23 @@ async function handleDelete() {
       <div class="preview-section">
         <div class="preview-header">
           <span class="preview-title">Preview</span>
-          <button
-            type="button"
-            class="btn btn-secondary"
-            :disabled="previewing"
-            data-testid="widget-preview-btn"
-            @click="handleGeneratePreview"
-          >
-            {{ previewing ? 'Generating...' : 'Generate Preview' }}
-          </button>
+          <div class="preview-controls">
+            <AppSegmented
+              v-model="previewSize"
+              :options="previewSizeOptions"
+              aria-label="Preview size"
+              data-testid="widget-preview-size"
+            />
+            <button
+              type="button"
+              class="btn btn-secondary"
+              :disabled="previewing"
+              data-testid="widget-preview-btn"
+              @click="handleGeneratePreview"
+            >
+              {{ previewing ? 'Generating...' : 'Generate Preview' }}
+            </button>
+          </div>
         </div>
         <div class="preview-box">
           <img
@@ -443,6 +462,13 @@ async function handleDelete() {
 
 .preview-title {
   font-weight: 600;
+}
+
+.preview-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
 }
 
 .preview-box {

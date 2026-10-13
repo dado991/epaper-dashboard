@@ -58,10 +58,6 @@ export interface HomeAssistantConfig {
   token: string;
   /** Ordered list of entities to display. */
   entities: HAEntityConfig[];
-  /** Shared e-paper conversion mode (consumed by the preview pipeline). */
-  conversionMode?: string;
-  /** Shared e-paper threshold value (consumed by the preview pipeline). */
-  thresholdValue?: number;
 }
 
 /**

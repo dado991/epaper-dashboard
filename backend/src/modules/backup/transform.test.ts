@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CURRENT_BACKUP_FORMAT_VERSION,
   type LegacyDashboardRowV1,
+  type LegacyWidgetRowV2,
   type LogicalData,
 } from './format.js';
 import {
@@ -311,5 +312,137 @@ describe('v1 -> v2 transform (Flexible Layouts)', () => {
     const before = JSON.parse(JSON.stringify(data)) as LogicalData;
     transformToCurrent(data, 1);
     expect(data).toEqual(before);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// v2 -> v3 transform (minimum fetch interval + fetch resilience).
+//
+// A v2 widget row carried a single `refreshIntervalSeconds` field and none of
+// the Phase-2 fetch-bookkeeping columns. The transform maps that interval
+// straight across into `minFetchIntervalSeconds` (preserving the user's
+// configured value — the former reset step is gone) and defaults the three new
+// columns (lastSuccessAt=null, nextRetryAt=null, fetchErrorCount=0). Only the
+// `widgets` entity changes shape; every other entity passes through untouched,
+// and no rows are ever skipped.
+// ---------------------------------------------------------------------------
+
+/** Builds a legacy (v2) widget row carrying `refreshIntervalSeconds`. */
+function legacyWidget(
+  id: number,
+  refreshIntervalSeconds: number,
+  name = `Widget ${id}`,
+): LegacyWidgetRowV2 {
+  return {
+    id,
+    name,
+    type: 'static_text',
+    config: '{"text":"hi"}',
+    lastFetchedAt: null,
+    lastDataJson: null,
+    lastFetchStatus: null,
+    refreshIntervalSeconds,
+  };
+}
+
+/** A v2 LogicalData payload whose widgets are legacy (refreshIntervalSeconds) rows. */
+function v2Data(legacyWidgets: LegacyWidgetRowV2[]): LogicalData {
+  return {
+    ...emptyData(),
+    widgets: legacyWidgets as unknown as LogicalData['widgets'],
+  };
+}
+
+describe('v2 -> v3 transform (minimum fetch interval)', () => {
+  it('maps the legacy refreshIntervalSeconds to minFetchIntervalSeconds verbatim', () => {
+    const result = transformToCurrent(v2Data([legacyWidget(1, 10800), legacyWidget(2, 60)]), 2);
+
+    expect(result.skipped).toEqual([]);
+    const byId = new Map(result.data.widgets.map((w) => [w.id, w]));
+    expect(byId.get(1)!.minFetchIntervalSeconds).toBe(10800);
+    expect(byId.get(2)!.minFetchIntervalSeconds).toBe(60);
+    // The legacy field is gone from the upgraded rows.
+    for (const w of result.data.widgets) {
+      expect('refreshIntervalSeconds' in w).toBe(false);
+    }
+  });
+
+  it('defaults the three new fetch-bookkeeping columns', () => {
+    const result = transformToCurrent(v2Data([legacyWidget(1, 900)]), 2);
+
+    const w = result.data.widgets[0]!;
+    expect(w.lastSuccessAt).toBeNull();
+    expect(w.nextRetryAt).toBeNull();
+    expect(w.fetchErrorCount).toBe(0);
+  });
+
+  it('preserves all other widget columns', () => {
+    const result = transformToCurrent(
+      v2Data([
+        {
+          ...legacyWidget(7, 1200, 'Keep me'),
+          config: '{"text":"preserved"}',
+          lastFetchedAt: '2024-01-02T03:04:05.000Z',
+          lastDataJson: '{"cached":true}',
+          lastFetchStatus: 'ok',
+        },
+      ]),
+      2,
+    );
+
+    const w = result.data.widgets[0]!;
+    expect(w.id).toBe(7);
+    expect(w.name).toBe('Keep me');
+    expect(w.type).toBe('static_text');
+    expect(w.config).toBe('{"text":"preserved"}');
+    expect(w.lastFetchedAt).toBe('2024-01-02T03:04:05.000Z');
+    expect(w.lastDataJson).toBe('{"cached":true}');
+    expect(w.lastFetchStatus).toBe('ok');
+  });
+
+  it('falls back to the 900s default for a missing or invalid legacy interval', () => {
+    const badRows = [
+      { ...legacyWidget(1, 0), refreshIntervalSeconds: undefined as unknown as number },
+      { ...legacyWidget(2, 0), refreshIntervalSeconds: -5 },
+      { ...legacyWidget(3, 0), refreshIntervalSeconds: Number.NaN },
+    ];
+    const result = transformToCurrent(v2Data(badRows), 2);
+
+    for (const w of result.data.widgets) {
+      expect(w.minFetchIntervalSeconds).toBe(900);
+    }
+    // A legitimate 0 ("no limit") is preserved, not replaced by the default.
+    const zero = transformToCurrent(v2Data([legacyWidget(9, 0)]), 2);
+    expect(zero.data.widgets[0]!.minFetchIntervalSeconds).toBe(0);
+  });
+
+  it('leaves all other entities untouched', () => {
+    const data: LogicalData = {
+      ...v2Data([legacyWidget(1, 300)]),
+      appConfig: [{ key: 'k', value: 'v' } as LogicalData['appConfig'][number]],
+      devices: [{ id: 42 } as unknown as LogicalData['devices'][number]],
+    };
+
+    const result = transformToCurrent(data, 2);
+
+    expect(result.data.appConfig).toEqual([{ key: 'k', value: 'v' }]);
+    expect(result.data.devices).toEqual([{ id: 42 }]);
+  });
+
+  it('does not mutate the input payload', () => {
+    const data = v2Data([legacyWidget(1, 10800)]);
+    const before = JSON.parse(JSON.stringify(data)) as LogicalData;
+    transformToCurrent(data, 2);
+    expect(data).toEqual(before);
+  });
+
+  it('property: minFetchIntervalSeconds equals a valid non-negative legacy interval', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: 86_400 }), (seconds) => {
+        const result = transformToCurrent(v2Data([legacyWidget(1, seconds)]), 2);
+        expect(result.data.widgets[0]!.minFetchIntervalSeconds).toBe(seconds);
+        expect(result.skipped).toEqual([]);
+      }),
+    );
   });
 });
