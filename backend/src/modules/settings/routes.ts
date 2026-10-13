@@ -98,20 +98,32 @@ export function registerSettingsRoutes(app: FastifyInstance, db: DbClient): void
     } else {
       // Credentials-only: if the client nonetheless sends these, they must still
       // be well-formed; but completeSetup ignores them for an existing row.
-      if (timezone !== undefined && (typeof timezone !== 'string' || timezone.trim().length === 0)) {
+      if (
+        timezone !== undefined &&
+        (typeof timezone !== 'string' || timezone.trim().length === 0)
+      ) {
         return reply.code(400).send({ error: 'timezone is required' });
       }
-      if (unitSystem !== undefined && (typeof unitSystem !== 'string' || !UNIT_SYSTEMS.has(unitSystem))) {
+      if (
+        unitSystem !== undefined &&
+        (typeof unitSystem !== 'string' || !UNIT_SYSTEMS.has(unitSystem))
+      ) {
         return reply.code(400).send({ error: "unitSystem must be 'metric' or 'imperial'" });
       }
     }
 
     // language/locale are optional at setup; when present they must be supported.
     // They apply to widget/rendered output only, not the admin UI.
-    if (language !== undefined && (typeof language !== 'string' || !SUPPORTED_LANGUAGES.has(language as Language))) {
+    if (
+      language !== undefined &&
+      (typeof language !== 'string' || !SUPPORTED_LANGUAGES.has(language as Language))
+    ) {
       return reply.code(400).send({ error: "language must be 'en' or 'it'" });
     }
-    if (locale !== undefined && (typeof locale !== 'string' || !SUPPORTED_LOCALES.has(locale as Locale))) {
+    if (
+      locale !== undefined &&
+      (typeof locale !== 'string' || !SUPPORTED_LOCALES.has(locale as Locale))
+    ) {
       return reply.code(400).send({ error: "locale must be 'en' or 'it'" });
     }
 
@@ -120,7 +132,9 @@ export function registerSettingsRoutes(app: FastifyInstance, db: DbClient): void
         username,
         password,
         ...(typeof timezone === 'string' ? { timezone } : {}),
-        ...(typeof unitSystem === 'string' ? { unitSystem: unitSystem as 'metric' | 'imperial' } : {}),
+        ...(typeof unitSystem === 'string'
+          ? { unitSystem: unitSystem as 'metric' | 'imperial' }
+          : {}),
         ...(language !== undefined ? { language: language as Language } : {}),
         ...(locale !== undefined ? { locale: locale as Locale } : {}),
       });
@@ -163,7 +177,10 @@ export function registerSettingsRoutes(app: FastifyInstance, db: DbClient): void
       patch.unitSystem = body.unitSystem as UnitSystem;
     }
     if ('language' in body && body.language !== undefined) {
-      if (typeof body.language !== 'string' || !SUPPORTED_LANGUAGES.has(body.language as Language)) {
+      if (
+        typeof body.language !== 'string' ||
+        !SUPPORTED_LANGUAGES.has(body.language as Language)
+      ) {
         return reply.code(400).send({ error: "language must be 'en' or 'it'" });
       }
       patch.language = body.language as Language;
@@ -181,10 +198,15 @@ export function registerSettingsRoutes(app: FastifyInstance, db: DbClient): void
       patch.theme = body.theme as Theme;
     }
     if ('eventRetentionHours' in body && body.eventRetentionHours !== undefined) {
-      if (typeof body.eventRetentionHours !== 'number' || !isValidRetention(body.eventRetentionHours)) {
+      if (
+        typeof body.eventRetentionHours !== 'number' ||
+        !isValidRetention(body.eventRetentionHours)
+      ) {
         return reply
           .code(400)
-          .send({ error: 'eventRetentionHours must be one of the allowed values (12, 24, 72, 168)' });
+          .send({
+            error: 'eventRetentionHours must be one of the allowed values (12, 24, 72, 168)',
+          });
       }
       patch.eventRetentionHours = body.eventRetentionHours;
     }

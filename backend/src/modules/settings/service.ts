@@ -285,10 +285,7 @@ export async function getSettings(db: DbClient): Promise<SettingsView | null> {
  * empty update is a no-op read. Assumes the caller (route) has already
  * validated the values (Requirement 3.2, 3.3).
  */
-export async function updateSettings(
-  db: DbClient,
-  update: SettingsUpdate,
-): Promise<SettingsView> {
+export async function updateSettings(db: DbClient, update: SettingsUpdate): Promise<SettingsView> {
   const patch: Partial<typeof schema.settings.$inferInsert> = {};
   if (update.timezone !== undefined) {
     patch.timezone = update.timezone;

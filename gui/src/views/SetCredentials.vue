@@ -86,8 +86,8 @@ async function handleSubmit() {
         <img src="/favicon.svg" alt="ePaper Dashboard" class="setup-logo" />
         <h1 class="setup-title">Set administrator credentials</h1>
         <p class="setup-subtitle">
-          Your backup has been restored. For security, administrator credentials are never stored
-          in a backup — choose a username and password to sign in.
+          Your backup has been restored. For security, administrator credentials are never stored in
+          a backup — choose a username and password to sign in.
         </p>
       </div>
 

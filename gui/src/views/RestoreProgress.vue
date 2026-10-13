@@ -192,9 +192,8 @@ onUnmounted(() => {
           <p class="outcome-title">Older backup — awaiting confirmation.</p>
           <p class="outcome-text">
             This backup is an older format and
-            <strong>{{ job.skipped?.length ?? 0 }}</strong> item(s) cannot be migrated. No live
-            data has been changed. Return to the restore screen to choose a partial restore or
-            abort.
+            <strong>{{ job.skipped?.length ?? 0 }}</strong> item(s) cannot be migrated. No live data
+            has been changed. Return to the restore screen to choose a partial restore or abort.
           </p>
           <ul v-if="job.skipped?.length" class="skip-list" data-testid="restore-skipped">
             <li v-for="(item, i) in job.skipped" :key="i">{{ item.label }} — {{ item.reason }}</li>
