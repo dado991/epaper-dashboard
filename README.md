@@ -2,17 +2,21 @@
 
 A self-hosted, dockerized system that generates and serves dashboard images for e-paper (and, in the future, color) IoT displays. Built with the [Seeed reTerminal E1001](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1001/) (800x480 monochrome, ESP32-S3, flashed with [ESPHome](https://esphome.io/)) as the primary target device.
 
-Design dashboards from a grid of reusable widgets (static text/images, date/time, countdowns, Google Calendar, [Immich](https://immich.app/) photos, weather) through a web GUI, assign a dashboard to a device, and let the device fetch a single ready-to-display image over the LAN. All data fetching, rendering, and monochrome conversion happen server-side — the device does no rendering itself.
+Design dashboards from a grid of reusable widgets (static text/images, date/time, countdowns, Google Calendar, [Immich](https://immich.app/) photos, weather) through a web GUI, assign a dashboard to a device, and let the device fetch a single ready-to-display image over the LAN. All data fetching, rendering, and image conversion (monochrome, grayscale, or color per the device profile) happen server-side — the device does no rendering itself.
 
 ## Features
 
-- Web GUI to enroll devices, build widgets, and compose dashboards from fixed grid layout templates (single, 2x1, 1x3, 2x2, 1 large + 2 small)
+- Web GUI to enroll devices, build widgets, and compose dashboards from flexible, reusable grid layouts
+- **Flexible Layouts**: reusable named grids built on seven base presets (single, 2x1, 1x3, 2x2, 1 large + 2 small, and more) with adjustable divider percentages. Dashboards reference a layout by id, so editing a layout updates every dashboard that uses it. Seven read-only built-ins are seeded; you can also create custom layouts.
 - Widget types: static text, static image, date/time, countdown, Google Calendar (via private `.ics` URL, no OAuth), Immich (memories/albums), weather (OpenWeatherMap or MET Norway)
 - Per-widget data refresh scheduling, independent of device polling interval
 - Server-side HTML rendering via an isolated, internet-less Puppeteer render service
-- Per-widget monochrome conversion (simple threshold or Floyd-Steinberg dithering)
+- Per-device **profiles** (color model + conversion algorithm) and conversion modes: `none`, threshold, Floyd-Steinberg `dither`, 4-level grayscale, and 7-color palette
+- **Multi-page devices**: each device owns one or more ordered pages, with per-page time-of-day schedules and a default-dashboard fallback
+- Per-device **render modes**: `lazy` (render on wake, bounded by a min-interval floor) or `scheduled` (scheduler pre-warms the cache)
 - Device authentication via per-device token on a LAN-only image endpoint
-- Full relational data model supporting multiple devices, dashboards, and time-of-day schedules (v1 GUI keeps it simple; v2 unlocks multi-schedule with no schema migration)
+- **Backup & restore**: export/import the whole install as a single versioned ZIP, with optional secret stripping or passphrase encryption
+- **Event tracing**: high-level audit/troubleshooting events with a configurable retention window
 - Single `docker compose up` deployment
 
 ## Architecture
@@ -46,11 +50,11 @@ Two Docker networks enforce isolation:
 
 ## Tech Stack
 
-- **Backend**: Node.js, TypeScript, Fastify, Drizzle ORM + SQLite, sharp, node-cron
-- **Render service**: Node.js, TypeScript, Puppeteer (lazy-launched, single-worker queue)
-- **GUI**: Vue 3 + Vite
+- **Backend**: Node.js (≥24), TypeScript, Fastify 5, Drizzle ORM + better-sqlite3, sharp, node-cron, argon2
+- **Render service**: Node.js, TypeScript, Fastify 5 + Puppeteer (lazy-launched, single-worker queue)
+- **GUI**: Vue 3 + Vite + vue-router (TypeScript)
 - **Image processing**: sharp + custom Floyd-Steinberg dithering
-- **Deployment**: Docker Compose
+- **Deployment**: Docker Compose (multi-arch amd64 + arm64 images on GHCR)
 
 ## Quick Start
 
@@ -63,7 +67,7 @@ Two Docker networks enforce isolation:
 
 ```bash
 git clone <this-repo>
-cd home-dashboard
+cd epaper-dashboard
 docker compose up -d
 ```
 
@@ -91,14 +95,15 @@ Open `http://<your-server-ip>:8080` in a browser. You'll be prompted to create a
 ### 3. Enroll a device
 
 1. Go to **Devices** and click **Add Device**
-2. Enter a name, resolution (e.g. 800x480), orientation (landscape), and color mode (monochrome)
+2. Enter a name, resolution (e.g. 800x480), orientation (landscape), and a device profile (color model + conversion algorithm — the monochrome e-paper preset is the default)
 3. The system will show you the generated **device token exactly once** — copy it immediately. You'll need it for the device's ESPHome config (as part of `reterminal_e1001__image_url`).
 
 ### 4. Create widgets and a dashboard
 
 1. Go to **Widgets** and create widgets (static text, calendar, weather, etc.)
-2. Go to **Dashboards**, create a new dashboard matching your device's resolution/orientation/color mode, pick a layout template, and assign widgets to slots
-3. Back in **Devices**, assign the dashboard to your device
+2. (Optional) Go to **Layouts** to tweak a built-in grid's dividers or create a custom layout
+3. Go to **Dashboards**, create a new dashboard matching your device's resolution/orientation, pick a layout, and assign widgets to its slots
+4. Back in **Devices**, assign the dashboard to a device page (page 0 is the primary page)
 
 ### 5. Point the device at the image endpoint
 
@@ -291,15 +296,16 @@ cd gui && npm run test:e2e
 ### Project structure
 
 ```
-home-dashboard/
+epaper-dashboard/
 ├── backend/              Node.js/Fastify backend (admin API + image endpoint)
 ├── render/               Puppeteer screenshot service (no internet access)
 ├── gui/                  Vue 3 + Vite admin GUI
+├── esphome/              Ready-to-flash ESPHome firmware for reTerminal E1001
 ├── tests/
 │   └── integration/      Integration test suite
 ├── docker-compose.yml      Production (pulls GHCR images)
 ├── docker-compose.dev.yml  Development (builds locally, auth disabled)
-└── .kiro/specs/          Requirements, design, and task docs
+└── .kiro/                Steering + specs (requirements, design, tasks)
 ```
 
 ## Manual Verification Checklist
@@ -324,7 +330,7 @@ After deploying a fresh stack (`docker compose up` on empty volumes), walk throu
 - [ ] After login, admin routes work normally
 
 ### 4. Device enrollment
-- [ ] Create a device (e.g. "Living Room", 800x480, landscape, monochrome)
+- [ ] Create a device (e.g. "Living Room", 800x480, landscape, monochrome e-paper profile)
 - [ ] The device token is displayed exactly once — copy it
 - [ ] Refresh the device list — the token is no longer shown
 - [ ] Test the image endpoint: `curl "http://localhost:8081/image?device_token=<TOKEN>"` returns 200 (or triggers a render if no dashboard is assigned yet)
@@ -337,8 +343,8 @@ After deploying a fresh stack (`docker compose up` on empty volumes), walk throu
 - [ ] (Optional) Create a weather widget with valid provider credentials
 
 ### 6. Dashboard composition
-- [ ] Create a dashboard matching the device's resolution/orientation/color mode
-- [ ] Pick a layout template (e.g. 2x1)
+- [ ] Create a dashboard matching the device's resolution/orientation
+- [ ] Pick a layout (e.g. the built-in 2x1)
 - [ ] Assign widgets to slots
 - [ ] Click preview — you should see a rendered PNG of the dashboard
 
