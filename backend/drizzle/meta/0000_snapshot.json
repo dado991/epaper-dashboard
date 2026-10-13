@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "5b0a6c7b-cac5-4969-878a-a3aa0682af4b",
+  "id": "edfe6853-43b6-4d58-9eac-a8c76af22f2e",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "app_config": {
@@ -866,13 +866,13 @@
           "notNull": true,
           "autoincrement": false
         },
-        "refresh_interval_seconds": {
-          "name": "refresh_interval_seconds",
+        "min_fetch_interval_seconds": {
+          "name": "min_fetch_interval_seconds",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
-          "default": 10800
+          "default": 900
         },
         "last_fetched_at": {
           "name": "last_fetched_at",
@@ -894,6 +894,28 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "last_success_at": {
+          "name": "last_success_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "next_retry_at": {
+          "name": "next_retry_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "fetch_error_count": {
+          "name": "fetch_error_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
         }
       },
       "indexes": {},

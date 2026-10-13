@@ -126,8 +126,11 @@ CREATE TABLE `widgets` (
 	`name` text NOT NULL,
 	`type` text NOT NULL,
 	`config` text NOT NULL,
-	`refresh_interval_seconds` integer DEFAULT 10800 NOT NULL,
+	`min_fetch_interval_seconds` integer DEFAULT 900 NOT NULL,
 	`last_fetched_at` text,
 	`last_data_json` text,
-	`last_fetch_status` text
+	`last_fetch_status` text,
+	`last_success_at` text,
+	`next_retry_at` text,
+	`fetch_error_count` integer DEFAULT 0 NOT NULL
 );

@@ -1,1 +1,0 @@
-ALTER TABLE `widgets` RENAME COLUMN "refresh_interval_seconds" TO "min_fetch_interval_seconds";
