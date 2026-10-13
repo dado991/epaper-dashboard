@@ -15,6 +15,17 @@ import {
   type LayoutTemplateKey,
   type SlotGeometry,
 } from '../dashboards/layoutTemplates.js';
+
+/**
+ * Version tag for the HTML/CSS output of this template engine.
+ *
+ * It is folded into the Render_Fingerprint (see `fingerprint.ts`) so that a
+ * deployment which changes the rendered output — even with identical dashboard
+ * data — produces a different fingerprint and invalidates every cached render
+ * (Req 6.2). Bump this whenever the generated HTML/CSS changes in a way that
+ * alters the screenshot (new markup, layout CSS, font handling, etc.).
+ */
+export const RENDER_VERSION = '1';
 import { isAxisValid, isEqualShareAxis } from '../layouts/dividers.js';
 import { getProvider } from '../widgets/providers/index.js';
 import { FONT_FAMILIES } from '../widgets/providers/typography.js';

@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
+import { markAllStale } from '../render/cacheInvalidation.js';
 import { hashPassword, verifyPassword } from './passwordHash.js';
 
 /** Minimum password length, shared with first-run setup. */
@@ -286,6 +287,10 @@ export async function getSettings(db: DbClient): Promise<SettingsView | null> {
  * validated the values (Requirement 3.2, 3.3).
  */
 export async function updateSettings(db: DbClient, update: SettingsUpdate): Promise<SettingsView> {
+  // Snapshot the pre-update row so we can detect whether a rendering-relevant
+  // setting actually changed (cache invalidation, Req 5.2).
+  const before = await db.query.settings.findFirst();
+
   const patch: Partial<typeof schema.settings.$inferInsert> = {};
   if (update.timezone !== undefined) {
     patch.timezone = update.timezone;
@@ -314,6 +319,21 @@ export async function updateSettings(db: DbClient, update: SettingsUpdate): Prom
   if (!row) {
     throw new Error('Settings row not found while updating settings.');
   }
+
+  // Timezone, language, locale and unit system all change how widgets render,
+  // so a change to any of them invalidates every cached device image (Req 5.2).
+  // Theme (admin UI only) and the event-retention window never affect a device
+  // render, so changing only those marks nothing (Req 5.4).
+  const renderRelevantChanged =
+    before !== undefined &&
+    (row.timezone !== before.timezone ||
+      row.language !== before.language ||
+      row.locale !== before.locale ||
+      row.unitSystem !== before.unitSystem);
+  if (renderRelevantChanged) {
+    await markAllStale(db);
+  }
+
   return toSettingsView(row);
 }
 

@@ -16,6 +16,7 @@ import {
   type WidgetPreviewRendererOptions,
 } from './service.js';
 import { fetchWidgetNow } from './fetchService.js';
+import { markStaleForWidget } from '../render/cacheInvalidation.js';
 import { getRegisteredTypes } from './providers/index.js';
 import { classifyDataSource } from './dataSource.js';
 import type { ProviderContext } from './providers/types.js';
@@ -733,6 +734,12 @@ export function registerWidgetRoutes(
         lastFetchedAt: new Date().toISOString(),
       })
       .where(eq(schema.widgets.id, id));
+
+    // The uploaded image is new content, so the rendered image changes for
+    // every dashboard containing this widget (Req 5.2). The upload write has no
+    // service wrapper — it is performed inline here — so the invalidation is
+    // triggered at this write site rather than from a service method.
+    await markStaleForWidget(db, id);
 
     return reply.code(200).send({ src: newPath });
   });

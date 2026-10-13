@@ -6,8 +6,11 @@
  * stays in `layoutTemplates.ts`; a `layouts` row owns only the per-axis track
  * sizing (`Divider_Percentages`) plus a name and the built-in/custom marker.
  * Dashboards reference a layout by `layoutId`, so editing a layout's
- * percentages affects every referencing dashboard on its *next* render — no
- * re-render and no cache invalidation happen here (Req 10.2, 10.3).
+ * percentages affects every referencing dashboard on its *next* render. No
+ * re-render happens here, but a divider change DOES mark the referencing
+ * dashboards' cached device images stale so the edit reaches devices on their
+ * next render opportunity (Render & Refresh Consistency Req 5.2). A name-only
+ * edit marks nothing (Req 5.4).
  *
  * All functions take `db: DbClient` first, mirroring Dashboards_Service. Each
  * create/update validates in the order base preset -> name -> dividers and
@@ -21,6 +24,7 @@
 import { asc, eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
+import { markStaleForLayout } from '../render/cacheInvalidation.js';
 import { isValidLayoutTemplate, type LayoutTemplateKey } from '../dashboards/layoutTemplates.js';
 import {
   parseDividerPercentages,
@@ -277,6 +281,18 @@ export async function updateLayout(
     .set(updates)
     .where(eq(schema.layouts.id, id))
     .returning();
+
+  // Invalidate cached device images for every dashboard using this layout when
+  // the divider percentages actually changed (Req 5.2). The base preset is
+  // immutable (rejected above), so dividers are the only rendering-relevant
+  // field; a name-only edit leaves `dividerPercentages` out of `updates` and
+  // marks nothing (Req 5.4).
+  if (
+    updates.dividerPercentages !== undefined &&
+    updates.dividerPercentages !== row.dividerPercentages
+  ) {
+    await markStaleForLayout(db, id);
+  }
 
   return formatLayout(updated!);
 }

@@ -1,26 +1,30 @@
 /**
- * Dashboard render scheduler (Requirements 3.3, 9.4, 9.5).
+ * Dashboard render scheduler (Requirements 8.1, 8.3; 3.3).
  *
  * Phase 3: the periodic tick is DEVICE-DRIVEN and pre-warms only
  * SCHEDULED-mode devices. Lazy-mode devices are served on demand by the image
  * endpoint and are NEVER rendered by this loop (Req 3.3.2). For each scheduled
  * device the tick walks that device's pages, resolves each page's
- * CURRENTLY-ACTIVE dashboard via `resolveDashboardForPage`, and renders only
- * those (dashboard, device) targets. A dashboard that is not reachable through
- * a scheduled device's active page is never rendered — this is the "no more
- * rendering orphaned dashboards" cleanup (Req 3.3.1).
+ * CURRENTLY-ACTIVE dashboard via `resolveDashboardForPage`, and runs a
+ * Render_Check for only those (dashboard, device) targets. A dashboard that is
+ * not reachable through a scheduled device's active page is never rendered —
+ * this is the "no more rendering orphaned dashboards" cleanup (Req 3.3.1).
  *
- * Dueness combines two intervals against the per-target `render_cache.generatedAt`:
- * the dashboard's `refreshIntervalSeconds` (freshness target — how often the
- * dashboard wants to be re-rendered) and the device's `minRenderIntervalSeconds`
- * (per-device floor — the shortest cadence at which a scheduled device may be
- * re-warmed). A scheduled target is due when its cache row is missing OR its age
- * is at least `max(refreshIntervalSeconds, minRenderIntervalSeconds)`: the floor
- * guarantees we never pre-warm more often than the device permits, while a
- * larger dashboard refresh interval still governs when it genuinely wants a
- * fresh render (design.md Phase 3 §3.3 — "Dueness combines the dashboard's
- * refreshIntervalSeconds (freshness target) with the device's
- * minRenderIntervalSeconds (floor)").
+ * Dueness (Req 8.1) runs a Render_Check for a scheduled target WHEN:
+ * - there is no `render_cache` row (never rendered), OR
+ * - the row is stale (an edit marked it — fires even within the cadence floor;
+ *   Req 5.1–5.3), OR
+ * - `now − checkedAt ≥ max(Dashboard_Interval, Device_Floor)` — the age of the
+ *   last Render_Check against the effective cadence.
+ *
+ * `Dashboard_Interval` is the dashboard's `refreshIntervalSeconds` (freshness
+ * target — how often the dashboard wants to be re-rendered); `Device_Floor` is
+ * the device's `minRenderIntervalSeconds` (the shortest cadence at which a
+ * scheduled device may be re-warmed). The effective cadence is the larger of
+ * the two: the floor guarantees we never pre-warm more often than the device
+ * permits, while a longer dashboard refresh interval still governs when it
+ * exceeds the floor. The age uses `checked_at`, falling back to `generated_at`
+ * when `checked_at` is null (Req 6.6).
  *
  * Rendering goes through `renderer.renderNow(dashboardId, deviceId)`, whose
  * in-flight guard coalesces duplicate concurrent renders of the same target
@@ -44,39 +48,70 @@ import { resolveDashboardForPage } from './scheduleResolution.js';
 // ---------------------------------------------------------------------------
 
 /**
- * Determines whether a target is due for a periodic render.
+ * Age-based due predicate for a periodic Render_Check.
  *
- * A target is due when:
- * - It has never been rendered (`lastGeneratedAt` is null/undefined), OR
- * - The elapsed time since `lastGeneratedAt` >= `intervalSeconds`.
+ * A target is due by age when:
+ * - It has never been checked/rendered (`lastCheckedAt` is null/undefined), OR
+ * - `lastCheckedAt` is an unparseable timestamp (treated as never checked), OR
+ * - The elapsed time since `lastCheckedAt` >= `intervalSeconds`.
  *
- * The caller chooses `intervalSeconds`. In Phase 3 the scheduler passes the
- * effective cadence `max(dashboard.refreshIntervalSeconds, device.minRenderIntervalSeconds)`
- * so the per-device floor is respected while the dashboard's own refresh target
- * still governs when it is longer than the floor.
+ * The caller chooses `intervalSeconds`. The scheduler passes the effective
+ * cadence `max(Dashboard_Interval, Device_Floor)` so the per-device floor is
+ * respected while the dashboard's own refresh target still governs when it is
+ * longer than the floor.
  *
- * Requirement 9.4: `render_cache.generatedAt` is the sole timestamp used.
- * Requirement 9.5: no additional "last checked" column introduced.
+ * `lastCheckedAt` is `render_cache.checkedAt` with a fallback to `generatedAt`
+ * when `checkedAt` is null (Req 6.6). The stale flag is handled by the caller
+ * (`isTargetDue`), not here: a stale row is due regardless of age (Req 8.1).
  */
 export function isDashboardDue(
-  lastGeneratedAt: string | null,
+  lastCheckedAt: string | null,
   intervalSeconds: number,
   now: Date = new Date(),
 ): boolean {
-  if (!lastGeneratedAt) {
-    // Never rendered — immediately due
+  if (!lastCheckedAt) {
+    // Never checked — immediately due
     return true;
   }
 
-  const generatedTime = new Date(lastGeneratedAt).getTime();
-  if (isNaN(generatedTime)) {
-    // Invalid date — treat as never rendered
+  const checkedTime = new Date(lastCheckedAt).getTime();
+  if (isNaN(checkedTime)) {
+    // Invalid date — treat as never checked
     return true;
   }
 
-  const elapsedMs = now.getTime() - generatedTime;
+  const elapsedMs = now.getTime() - checkedTime;
   const intervalMs = intervalSeconds * 1000;
   return elapsedMs >= intervalMs;
+}
+
+/**
+ * The scheduled-target Render_Check predicate (Req 8.1).
+ *
+ * A scheduled (dashboard, device) target is due when:
+ * - there is no cache row (`cacheRow` is null/undefined — never rendered), OR
+ * - the row is stale (an edit marked it — fires even within the cadence floor;
+ *   Req 5.1–5.3), OR
+ * - its age is due: `now − (checkedAt ?? generatedAt) ≥ intervalSeconds`
+ *   (Req 6.6 fallback), where `intervalSeconds = max(Dashboard_Interval,
+ *   Device_Floor)`.
+ *
+ * This mirrors the lazy image endpoint's `cacheIsStale()` predicate, differing
+ * only in the cadence passed in (the scheduler uses `max(D, F)`; lazy uses the
+ * floor alone).
+ */
+export function isTargetDue(
+  cacheRow: Pick<typeof schema.renderCache.$inferSelect, 'stale' | 'checkedAt' | 'generatedAt'> | null | undefined,
+  intervalSeconds: number,
+  now: Date = new Date(),
+): boolean {
+  if (!cacheRow) {
+    return true;
+  }
+  if (cacheRow.stale) {
+    return true;
+  }
+  return isDashboardDue(cacheRow.checkedAt ?? cacheRow.generatedAt, intervalSeconds, now);
 }
 
 // ---------------------------------------------------------------------------
@@ -152,10 +187,11 @@ export class DashboardScheduler {
    *    (a page resolves to exactly one active dashboard at `now`). Only that
    *    active dashboard is a render target — non-active and orphaned dashboards
    *    are never pre-rendered (Req 3.3.1).
-   * 3. A target is due when its `render_cache` row (keyed by (dashboardId,
-   *    deviceId)) is missing OR its age >= `max(refreshIntervalSeconds,
+   * 3. A target is due (Req 8.1) when its `render_cache` row (keyed by
+   *    (dashboardId, deviceId)) is missing OR the row is stale OR its age
+   *    (`checkedAt ?? generatedAt`) >= `max(refreshIntervalSeconds,
    *    minRenderIntervalSeconds)` — the dashboard's freshness target floored by
-   *    the device's minimum render interval (design.md Phase 3 §3.3).
+   *    the device's minimum render interval.
    * 4. Due targets are rendered via `renderer.renderNow(dashboardId, deviceId)`,
    *    whose in-flight guard coalesces duplicate concurrent renders.
    * 5. Each render is wrapped in its own try/catch so one target's failure does
@@ -245,20 +281,21 @@ export class DashboardScheduler {
             continue;
           }
 
-          // Step 3: dueness combines the dashboard's refresh target with the
-          // device's minimum-render-interval floor. The effective cadence is
-          // the larger of the two: never pre-warm faster than the device floor,
+          // Step 3: run a Render_Check when the target is due (Req 8.1). Due =
+          // no cache row OR stale OR age(checkedAt ?? generatedAt) >= the
+          // effective cadence. The effective cadence combines the dashboard's
+          // refresh target with the device's minimum-render-interval floor: the
+          // larger of the two — never pre-warm faster than the device floor,
           // but honor a longer dashboard refresh interval when it exceeds the
-          // floor (design.md Phase 3 §3.3).
+          // floor.
           const effectiveIntervalSeconds = Math.max(
             dashboard.refreshIntervalSeconds,
             device.minRenderIntervalSeconds,
           );
 
           const cacheRow = cacheByTarget.get(`${dashboardId}:${device.id}`);
-          const lastGeneratedAt = cacheRow?.generatedAt ?? null;
 
-          if (!isDashboardDue(lastGeneratedAt, effectiveIntervalSeconds, now)) {
+          if (!isTargetDue(cacheRow, effectiveIntervalSeconds, now)) {
             continue;
           }
 

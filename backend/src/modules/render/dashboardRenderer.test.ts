@@ -282,12 +282,27 @@ describe('DashboardRenderer', () => {
     it('after the first render resolves, a new call starts a fresh render', async () => {
       const dashboard = await seedDashboard(db);
       const device = await seedDevice(db);
+      // Assign a widget so we can change an input between renders; otherwise the
+      // unchanged second render would take the fingerprint skip path (covered
+      // separately) and never re-invoke the fetcher.
+      const widget = await seedWidget(db, {
+        type: 'static_text',
+        config: JSON.stringify({ text: 'before' }),
+      });
+      await assignWidget(db, dashboard.id, widget.id);
       const renderer = createRenderer();
 
       await renderer.renderNow(dashboard.id, device.id);
       expect(mockFetcher).toHaveBeenCalledTimes(1);
 
-      // A second call after completion should start a new render
+      // Change an input so the fingerprint differs → the second call is not
+      // coalesced into the first's (now-cleared) in-flight promise AND does not
+      // skip; it starts a fresh render.
+      await db
+        .update(schema.widgets)
+        .set({ config: JSON.stringify({ text: 'after' }) })
+        .where(eq(schema.widgets.id, widget.id));
+
       await renderer.renderNow(dashboard.id, device.id);
       expect(mockFetcher).toHaveBeenCalledTimes(2);
     });
@@ -540,26 +555,119 @@ describe('DashboardRenderer', () => {
       expect(result).not.toBeNull();
     });
 
-    it('persists to render_cache after every successful render', async () => {
+    it('persists image, fingerprint, checked_at and clears stale on the first render', async () => {
       const dashboard = await seedDashboard(db);
       const device = await seedDevice(db);
       const renderer = createRenderer();
 
-      // First render
       await renderer.renderNow(dashboard.id, device.id);
-      const cached1 = await findCache(db, dashboard.id, device.id);
-      expect(cached1).not.toBeNull();
-      const generatedAt1 = cached1!.generatedAt;
+      const cached = await findCache(db, dashboard.id, device.id);
+      expect(cached).not.toBeNull();
+      // Full render path (Req 6.4): image + fingerprint + checked_at written,
+      // stale cleared, generated_at === checked_at on this first write.
+      expect(cached!.imageData).not.toBeNull();
+      expect(cached!.fingerprint).toBeTruthy();
+      expect(cached!.checkedAt).toBeTruthy();
+      expect(cached!.stale).toBe(0);
+      expect(cached!.generatedAt).toBe(cached!.checkedAt);
+    });
+  });
 
-      // Tiny delay so timestamps differ
+  // -----------------------------------------------------------------------
+  // Fingerprint skip / full paths (Req 6.3, 6.4, 6.5, 6.6)
+  // -----------------------------------------------------------------------
+
+  describe('fingerprint skip / full render paths', () => {
+    it('skip path: an unchanged second render preserves image/ETag/generated_at and updates only checked_at', async () => {
+      const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
+      const renderer = createRenderer();
+
+      // First render — full path, writes the fingerprint.
+      await renderer.renderNow(dashboard.id, device.id);
+      const first = await findCache(db, dashboard.id, device.id);
+      expect(first).not.toBeNull();
+      expect(mockFetcher).toHaveBeenCalledTimes(1);
+
+      // Tiny delay so a new checked_at timestamp would differ.
       await new Promise((r) => setTimeout(r, 10));
 
-      // Second render
+      // Second render — nothing changed, so the fingerprint matches a non-stale
+      // row → skip the screenshot (fetcher NOT called again), return the cached
+      // image, and update only checked_at.
+      const result = await renderer.renderNow(dashboard.id, device.id);
+      expect(mockFetcher).toHaveBeenCalledTimes(1);
+      expect(result).toEqual(first!.imageData);
+
+      const second = await findCache(db, dashboard.id, device.id);
+      expect(second!.imageData).toEqual(first!.imageData);
+      expect(second!.dataHash).toBe(first!.dataHash); // ETag unchanged
+      expect(second!.generatedAt).toBe(first!.generatedAt); // Last-Modified unchanged
+      expect(second!.fingerprint).toBe(first!.fingerprint);
+      expect(second!.checkedAt).not.toBe(first!.checkedAt); // only checked_at advances
+    });
+
+    it('full path: a stale row forces a re-render that clears stale and refreshes generated_at', async () => {
+      const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
+      const renderer = createRenderer();
+
+      // First render writes the fingerprint.
       await renderer.renderNow(dashboard.id, device.id);
-      const cached2 = await findCache(db, dashboard.id, device.id);
-      expect(cached2).not.toBeNull();
-      // generatedAt should have been updated (second render persists a new row)
-      expect(cached2!.generatedAt).not.toBe(generatedAt1);
+      const first = await findCache(db, dashboard.id, device.id);
+      expect(first!.stale).toBe(0);
+
+      // Mark the row stale (as a cache-invalidation edit would) — even though
+      // the fingerprint is unchanged, a stale row must NOT skip (Req 6.3).
+      await db
+        .update(schema.renderCache)
+        .set({ stale: 1 })
+        .where(
+          and(
+            eq(schema.renderCache.dashboardId, dashboard.id),
+            eq(schema.renderCache.deviceId, device.id),
+          ),
+        );
+
+      await new Promise((r) => setTimeout(r, 10));
+
+      await renderer.renderNow(dashboard.id, device.id);
+      // The screenshot ran again (full path), not skipped.
+      expect(mockFetcher).toHaveBeenCalledTimes(2);
+
+      const second = await findCache(db, dashboard.id, device.id);
+      expect(second!.stale).toBe(0); // cleared by the full render (Req 6.4)
+      expect(second!.generatedAt).not.toBe(first!.generatedAt);
+      expect(second!.fingerprint).toBe(first!.fingerprint); // same inputs → same fingerprint
+    });
+
+    it('full path: a changed input re-renders and writes the new fingerprint', async () => {
+      const dashboard = await seedDashboard(db);
+      const device = await seedDevice(db);
+      const widget = await seedWidget(db, {
+        type: 'static_text',
+        config: JSON.stringify({ text: 'before' }),
+      });
+      await assignWidget(db, dashboard.id, widget.id);
+      const renderer = createRenderer();
+
+      await renderer.renderNow(dashboard.id, device.id);
+      const first = await findCache(db, dashboard.id, device.id);
+
+      // Change the widget config → a different snapshot → a different fingerprint.
+      await db
+        .update(schema.widgets)
+        .set({ config: JSON.stringify({ text: 'after' }) })
+        .where(eq(schema.widgets.id, widget.id));
+
+      await new Promise((r) => setTimeout(r, 10));
+
+      await renderer.renderNow(dashboard.id, device.id);
+      expect(mockFetcher).toHaveBeenCalledTimes(2); // not skipped
+
+      const second = await findCache(db, dashboard.id, device.id);
+      expect(second!.fingerprint).not.toBe(first!.fingerprint);
+      expect(second!.generatedAt).not.toBe(first!.generatedAt);
     });
   });
 

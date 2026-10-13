@@ -14,13 +14,14 @@
  * hash gating — Requirement 11.1, 11.2).
  */
 
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { recordEvent } from '../events/recorder.js';
 import { refreshDueWidgets } from '../widgets/fetchService.js';
 import type { ProviderContext } from '../widgets/providers/types.js';
+import { computeRenderFingerprint } from './fingerprint.js';
 import {
   applyConversionPipeline,
   encodeImage,
@@ -326,7 +327,58 @@ export class DashboardRenderer {
       return null;
     }
 
-    // 6. Always perform the screenshot-and-conversion step (Req 11.1, 11.2).
+    // 6. Compute the Render_Fingerprint over the snapshot + device profile
+    // BEFORE screenshotting (Req 6.2). The device's render profile drives
+    // resolution and conversion and is part of the fingerprint.
+    const deviceProfile: DeviceRenderProfile = {
+      colorModel: device.colorModel,
+      conversionAlgorithm: device.conversionAlgorithm as ConversionAlgorithm,
+      conversionThreshold: device.conversionThreshold,
+      imageFormat: device.imageFormat as ImageFormat,
+      resolutionWidth: device.resolutionWidth,
+      resolutionHeight: device.resolutionHeight,
+      orientation: device.orientation,
+    };
+
+    // If fingerprinting throws, treat the render as "changed" and fall through
+    // to a full render — never skip on error (design "Error handling").
+    let fingerprint: string | null = null;
+    try {
+      fingerprint = computeRenderFingerprint(built.snapshot, deviceProfile);
+    } catch (err) {
+      this.logger?.error(
+        `Fingerprint computation failed for dashboard ${dashboardId}, device ${deviceId}; forcing full render: ${err}`,
+      );
+    }
+
+    // 6b. Skip path (Req 6.3): a cache row exists, it is not stale, and its
+    // stored fingerprint matches → the rendered output is unchanged. Skip the
+    // screenshot entirely, touch only `checked_at`, and return the cached
+    // image. image, ETag (`data_hash`) and `generated_at` stay unchanged.
+    if (fingerprint !== null) {
+      const existing = await this.db.query.renderCache.findFirst({
+        where: and(
+          eq(schema.renderCache.dashboardId, dashboardId),
+          eq(schema.renderCache.deviceId, deviceId),
+        ),
+      });
+
+      if (existing && !existing.stale && existing.fingerprint === fingerprint) {
+        const now = new Date().toISOString();
+        await this.db
+          .update(schema.renderCache)
+          .set({ checkedAt: now })
+          .where(
+            and(
+              eq(schema.renderCache.dashboardId, dashboardId),
+              eq(schema.renderCache.deviceId, deviceId),
+            ),
+          );
+        return existing.imageData;
+      }
+    }
+
+    // 7. Full path (Req 6.4): perform the screenshot-and-conversion step.
     // Register the snapshot and point the render service at the single-use
     // token — GET /internal/render/:dashboardId?snapshot=:token. The token only
     // travels the internal Docker network.
@@ -348,24 +400,19 @@ export class DashboardRenderer {
       return null;
     }
 
-    // 7. Delegate conversion + persistence to the pipeline, driven by the
-    // device's render profile and keyed by (dashboardId, deviceId).
-    const deviceProfile: DeviceRenderProfile = {
-      colorModel: device.colorModel,
-      conversionAlgorithm: device.conversionAlgorithm as ConversionAlgorithm,
-      conversionThreshold: device.conversionThreshold,
-      imageFormat: device.imageFormat as ImageFormat,
-      resolutionWidth: device.resolutionWidth,
-      resolutionHeight: device.resolutionHeight,
-      orientation: device.orientation,
-    };
-
+    // Delegate conversion + persistence to the pipeline, driven by the device's
+    // render profile and keyed by (dashboardId, deviceId). The full persist
+    // writes image, data_hash, fingerprint, generated_at = checked_at = now and
+    // clears stale (Req 6.4, 6.5, 6.6). When fingerprinting failed above we
+    // persist an empty-string fingerprint so the next render re-evaluates
+    // instead of matching by accident.
     const result = await processAndCacheRender(
       this.db,
       dashboardId,
       deviceId,
       deviceProfile,
       screenshot,
+      fingerprint ?? '',
       this.logger,
     );
 

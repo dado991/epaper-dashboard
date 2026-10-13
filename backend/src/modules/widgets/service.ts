@@ -8,6 +8,7 @@ import { providerHasDailyQuota } from './providers/index.js';
 export { classifyDataSource, type WidgetDataSource } from './dataSource.js';
 import { copyImage, deleteImage } from './imageStore.js';
 import { downloadAndStoreImage } from './imageDownload.js';
+import { markStaleForWidget } from '../render/cacheInvalidation.js';
 import { recordEvent } from '../events/recorder.js';
 import type { Logger } from '../../logger.js';
 import type { RenderFetcher } from '../render/dashboardRenderer.js';
@@ -174,6 +175,13 @@ export async function downloadWidgetImage(db: DbClient, widgetId: number, source
         lastFetchedAt: new Date().toISOString(),
       })
       .where(eq(schema.widgets.id, widgetId));
+
+    // A standalone url-download success changed the stored image content, so
+    // the rendered image changes for every dashboard containing this widget
+    // (Req 5.2). This is the create-time / background / preview-regen path, NOT
+    // the render-time fetch step (that path is handled by the fingerprint, so
+    // it must not mark stale — Req 5.4).
+    await markStaleForWidget(db, widgetId);
 
     log.debug({ widgetId, src }, 'Download complete');
   } catch (err) {
@@ -623,6 +631,19 @@ export async function updateWidget(
     .set(updates)
     .where(eq(schema.widgets.id, id))
     .returning();
+
+  // Invalidate cached device images for every dashboard containing this widget
+  // when its type or config actually changed (Req 5.2). A name-only edit — or
+  // an interval-only edit, which never alters the image — marks nothing
+  // (Req 5.4). `updates.config` is the freshly serialised config (with any
+  // system-managed `src` merged back in), so comparing against the stored
+  // string catches real content changes while ignoring no-op resaves.
+  const typeChanged = updated!.type !== existing.type;
+  const configChanged =
+    typeof updates.config === 'string' && updates.config !== existing.config;
+  if (typeChanged || configChanged) {
+    await markStaleForWidget(db, id);
+  }
 
   // Look up existing preview timestamp (new preview is generated async)
   const preview = await db.query.widgetPreviews.findFirst({

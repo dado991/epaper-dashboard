@@ -279,7 +279,7 @@ describe('persistRenderCache', () => {
     const imageData = Buffer.from('fake png data');
     const dataHash = computeDataHash(imageData);
 
-    const ok = await persistRenderCache(db, dashboardId, deviceId, imageData, dataHash);
+    const ok = await persistRenderCache(db, dashboardId, deviceId, imageData, dataHash, 'fp-1');
     expect(ok).toBe(true);
 
     const cached = await db.query.renderCache.findFirst({
@@ -292,6 +292,10 @@ describe('persistRenderCache', () => {
     expect(cached!.dataHash).toBe(dataHash);
     expect(cached!.imageData).toEqual(imageData);
     expect(cached!.generatedAt).toBeTruthy();
+    // Full persist also records the fingerprint, sets checked_at, clears stale.
+    expect(cached!.fingerprint).toBe('fp-1');
+    expect(cached!.checkedAt).toBeTruthy();
+    expect(cached!.stale).toBe(0);
   });
 
   it('updates the existing row for the same (dashboardId, deviceId) pair', async () => {
@@ -302,11 +306,11 @@ describe('persistRenderCache', () => {
     const deviceId = await insertDevice(db);
 
     const img1 = Buffer.from('image v1');
-    await persistRenderCache(db, dashboardId, deviceId, img1, computeDataHash(img1));
+    await persistRenderCache(db, dashboardId, deviceId, img1, computeDataHash(img1), 'fp-1');
 
     const img2 = Buffer.from('image v2');
     const hash2 = computeDataHash(img2);
-    const ok = await persistRenderCache(db, dashboardId, deviceId, img2, hash2);
+    const ok = await persistRenderCache(db, dashboardId, deviceId, img2, hash2, 'fp-2');
     expect(ok).toBe(true);
 
     const rows = await db.query.renderCache.findMany({
@@ -318,6 +322,7 @@ describe('persistRenderCache', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]!.imageData).toEqual(img2);
     expect(rows[0]!.dataHash).toBe(hash2);
+    expect(rows[0]!.fingerprint).toBe('fp-2');
   });
 });
 
@@ -347,6 +352,7 @@ describe('processAndCacheRender (end-to-end)', () => {
       deviceId,
       monoProfile(),
       screenshot,
+      'fp-e2e',
     );
 
     expect(result).not.toBeNull();
@@ -387,6 +393,7 @@ describe('processAndCacheRender (end-to-end)', () => {
       9999,
       monoProfile(),
       screenshot,
+      'fp-fk',
     );
 
     expect(result).toBeNull();
@@ -417,6 +424,7 @@ describe('processAndCacheRender (end-to-end)', () => {
       deviceId,
       monoProfile(),
       Buffer.from('not a png'),
+      'fp-malformed',
     );
 
     expect(result).toBeNull();
@@ -469,6 +477,7 @@ describe('processAndCacheRender (end-to-end)', () => {
               deviceA,
               monoProfile({ conversionAlgorithm: algoA, imageFormat: 'png' }),
               screenshot,
+              'fp-a',
             );
             const resultB = await processAndCacheRender(
               db,
@@ -480,6 +489,7 @@ describe('processAndCacheRender (end-to-end)', () => {
                 imageFormat: formatB,
               }),
               screenshot,
+              'fp-b',
             );
 
             expect(resultA).not.toBeNull();

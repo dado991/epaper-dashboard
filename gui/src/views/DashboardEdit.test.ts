@@ -412,6 +412,17 @@ describe('DashboardEdit contract-valid payload (Batch 4d, Property 4)', () => {
     expect(updateDashboardMock.mock.calls[0]![1].orientation).toBe('both');
   });
 
+  // Req 8.4: the refresh-interval field states it applies to scheduled devices
+  // only (lazy devices ignore it).
+  it('shows a hint that the refresh interval applies to scheduled devices only (Req 8.4)', async () => {
+    const wrapper = mount(DashboardEdit);
+    await settle();
+
+    const hint = wrapper.find('[data-testid="dashboard-refresh-interval-hint"]');
+    expect(hint.exists()).toBe(true);
+    expect(hint.text()).toMatch(/scheduled devices only/i);
+  });
+
   it('renders an info tooltip next to the Device Compatibility label', async () => {
     const wrapper = mount(DashboardEdit);
     await settle();

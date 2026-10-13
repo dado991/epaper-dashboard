@@ -280,6 +280,14 @@ export function computeDataHash(data: Buffer): string {
  * `(dashboardId, deviceId)`. On failure, leaves any existing cache row
  * untouched and logs the error (Requirement 1.7).
  *
+ * This is the full-render persist path: it writes the image and `data_hash`,
+ * sets `generated_at = checked_at = now`, records the Render_Fingerprint, and
+ * clears the stale flag (`stale = 0`) — Req 6.4, 6.5, 6.6. The skip path (equal
+ * fingerprint on a non-stale row) does NOT call this; it only touches
+ * `checked_at` elsewhere.
+ *
+ * @param fingerprint - The Render_Fingerprint of the inputs that produced this
+ *   image, stored so a later unchanged render can skip the screenshot.
  * @returns true on success, false on failure.
  */
 export async function persistRenderCache(
@@ -288,10 +296,13 @@ export async function persistRenderCache(
   deviceId: number,
   imageData: Buffer,
   dataHash: string,
+  fingerprint: string,
   logger?: { error: (msg: string, err?: unknown) => void },
 ): Promise<boolean> {
   try {
-    const generatedAt = new Date().toISOString();
+    // generated_at and checked_at share the same instant on a full render: the
+    // image was both regenerated and checked now (Req 6.4, 6.6).
+    const now = new Date().toISOString();
 
     // Check if a row exists for this (dashboardId, deviceId) pair.
     const existing = await db.query.renderCache.findFirst({
@@ -304,7 +315,7 @@ export async function persistRenderCache(
     if (existing) {
       await db
         .update(schema.renderCache)
-        .set({ imageData, dataHash, generatedAt })
+        .set({ imageData, dataHash, generatedAt: now, checkedAt: now, fingerprint, stale: 0 })
         .where(
           and(
             eq(schema.renderCache.dashboardId, dashboardId),
@@ -317,7 +328,10 @@ export async function persistRenderCache(
         deviceId,
         imageData,
         dataHash,
-        generatedAt,
+        generatedAt: now,
+        checkedAt: now,
+        fingerprint,
+        stale: 0,
       });
     }
 
@@ -341,6 +355,8 @@ export async function persistRenderCache(
  * conversion, format) come from the supplied device profile — no dashboard or
  * widget assignment lookup is performed here.
  *
+ * @param fingerprint - The Render_Fingerprint of the inputs that produced this
+ *   screenshot; persisted so a later unchanged render can skip the screenshot.
  * @returns The final encoded image buffer, or null if the pipeline fails.
  */
 export async function processAndCacheRender(
@@ -349,6 +365,7 @@ export async function processAndCacheRender(
   deviceId: number,
   deviceProfile: DeviceRenderProfile,
   screenshotPng: Buffer,
+  fingerprint: string,
   logger?: { error: (msg: string, err?: unknown) => void },
 ): Promise<Buffer | null> {
   try {
@@ -373,6 +390,7 @@ export async function processAndCacheRender(
       deviceId,
       encoded,
       dataHash,
+      fingerprint,
       logger,
     );
 

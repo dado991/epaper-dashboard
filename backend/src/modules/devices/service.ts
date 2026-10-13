@@ -2,6 +2,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { recordEvent } from '../events/recorder.js';
+import { markStaleForDevice } from '../render/cacheInvalidation.js';
 import { assertOrientationMatch } from '../scheduler/scheduleResolution.js';
 import { generateDeviceToken, hashDeviceToken, compareDeviceTokenHash } from './deviceToken.js';
 
@@ -302,6 +303,12 @@ export async function updateDevice(
     return getDevice(db, id);
   }
 
+  // Keep the pre-update row so we can detect whether a rendering-relevant field
+  // actually changed (cache invalidation, Req 5.2).
+  const before = await db.query.devices.findFirst({
+    where: eq(schema.devices.id, id),
+  });
+
   const [updated] = await db
     .update(schema.devices)
     .set(values)
@@ -314,6 +321,26 @@ export async function updateDevice(
       description: `Device updated: id ${updated.id} (${updated.name})`,
       deviceId: updated.id,
     });
+
+    // Invalidate this device's cached images when a field that affects the
+    // rendered image changed: resolution, orientation, or the render-profile
+    // fields (color model, conversion algorithm/threshold, image format)
+    // (Req 5.2). A name-only edit — or a change confined to render cadence
+    // (`renderMode` / `minRenderIntervalSeconds`), which does not alter the
+    // image — marks nothing (Req 5.4). `screenType` is only a display hint; its
+    // preset effect is already reflected in the profile fields compared here.
+    const renderRelevantChanged =
+      before !== undefined &&
+      (updated.resolutionWidth !== before.resolutionWidth ||
+        updated.resolutionHeight !== before.resolutionHeight ||
+        updated.orientation !== before.orientation ||
+        updated.colorModel !== before.colorModel ||
+        updated.conversionAlgorithm !== before.conversionAlgorithm ||
+        updated.conversionThreshold !== before.conversionThreshold ||
+        updated.imageFormat !== before.imageFormat);
+    if (renderRelevantChanged) {
+      await markStaleForDevice(db, id);
+    }
   }
 
   return updated ? toDeviceRecord(updated) : null;

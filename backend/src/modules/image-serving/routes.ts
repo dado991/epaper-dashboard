@@ -12,17 +12,22 @@
  * server-side "current page" state (Req 2.3, 2.3.4). A page that does not
  * exist for the device resolves to null → HTTP 404 (Req 2.3.3).
  *
- * Render cadence (Phase 3, Req 3.2 / 3.4) is driven by the device's
- * `renderMode`. A `lazy` device keeps its cache fresh on fetch, bounded by the
- * device's `minRenderIntervalSeconds` floor: it renders on a cache miss or when
- * the cache is older than the floor, and otherwise serves the cache as-is. A
- * `scheduled` device is pre-warmed by the periodic scheduler, so the endpoint
- * serves the cache and only renders synchronously on a cache miss (so a device
- * is never left with nothing before the first scheduled tick). If a lazy
- * refresh render fails but a stale cache row still exists, the stale image is
- * served rather than a 503; a true cache miss with no render returns 503.
- * Concurrent (dashboard, device) renders are coalesced by the renderer's
- * in-flight guard (Req 3.2.5).
+ * Render cadence (Phase 3, Req 7.1–7.4) is driven by the device's
+ * `renderMode`. A `lazy` device keeps its cache fresh on fetch: it runs a
+ * synchronous render check when there is no cache row, when the row is flagged
+ * `stale` (an edit invalidated it — Req 7.2, re-rendered even within the
+ * floor), or when the last check (`checked_at`, falling back to `generated_at`
+ * when null — Req 6.6) is at least the device's `minRenderIntervalSeconds`
+ * floor old (Req 7.1). Otherwise it serves the cache as-is without rendering
+ * (Req 7.3). A `scheduled` device is pre-warmed by the periodic scheduler, so
+ * the endpoint serves the cache and only renders synchronously on a cache miss
+ * (so a device is never left with nothing before the first scheduled tick) —
+ * stale/age cadence is the scheduler's job, not the endpoint's. If a lazy
+ * refresh render fails but a (stale) cache row still exists, that image is
+ * served rather than a 503; a true cache miss with no render returns 503
+ * (Req 7.4). Concurrent (dashboard, device) renders are coalesced by the
+ * renderer's in-flight guard, and the existing 30 s render timeout, restore
+ * gate and 304 / If-None-Match / ETag handling are all preserved (Req 7.4).
  */
 
 import type { FastifyInstance } from 'fastify';
@@ -170,45 +175,53 @@ export function registerImageServingRoutes(
 
       let cacheRow = await readCacheRow();
 
-      // ─── Render-cadence decision (Phase 3, Req 3.2 / 3.4) ───────────────────
+      // ─── Render-cadence decision (Phase 3, Req 7.1–7.4) ─────────────────────
       //
       // The device's `renderMode` governs whether serving an image may trigger a
-      // fresh render:
+      // fresh render check:
       //
-      //   • LAZY ('lazy') — the image endpoint keeps the cache fresh on demand,
-      //     bounded by the device's `minRenderIntervalSeconds` floor:
-      //       1. No cache row         → synchronous render, then serve (Req 3.2.4).
-      //       2. Cache past the floor  → synchronous render fresh, then serve.
-      //          (now - generatedAt >= minRenderIntervalSeconds)
-      //       3. Cache within the floor → serve the existing cache as-is, no
-      //          render (Req 3.2.3) — the floor suppresses render churn.
+      //   • LAZY ('lazy') — the image endpoint keeps the cache fresh on demand.
+      //     It runs a synchronous render check when ANY of these hold:
+      //       1. No cache row                     → render, then serve (Req 7.1).
+      //       2. The row is flagged `stale`        → render even within the floor
+      //          (an edit invalidated the cache — Req 7.2).
+      //       3. The last check is floor-old       → render, then serve (Req 7.1).
+      //          (now − (checkedAt ?? generatedAt) >= minRenderIntervalSeconds)
+      //     Otherwise it serves the existing cache as-is, no render (Req 7.3) —
+      //     the floor suppresses render churn.
       //
-      //   • SCHEDULED ('scheduled') — the periodic scheduler (task 18) pre-warms
-      //     the cache, so the endpoint SERVES THE CACHE and does NOT re-render on
-      //     the floor schedule. Only a cache MISS (no row yet, e.g. before the
-      //     first scheduled tick) triggers a synchronous render so the device
-      //     isn't left with nothing. Staleness past the floor is the scheduler's
+      //   • SCHEDULED ('scheduled') — the periodic scheduler (task 3.5) pre-warms
+      //     the cache, so the endpoint SERVES THE CACHE and does NOT apply the
+      //     stale/age cadence here. Only a cache MISS (no row yet, e.g. before
+      //     the first scheduled tick) triggers a synchronous render so the device
+      //     isn't left with nothing. Staleness and interval are the scheduler's
       //     job, not the endpoint's.
       //
       // In-flight coalescing is preserved: `renderer.renderNow(dashboardId,
       // device.id)` coalesces concurrent (dashboard, device) renders via its
       // internal in-flight guard, so concurrent lazy requests share one render
-      // (Req 3.2.5).
+      // (Req 7.4).
 
       const isScheduled = device.renderMode === 'scheduled';
 
-      // Cache is "stale past the floor" when there is no row, or the row's age is
-      // at least the device's floor. An invalid/unparseable generatedAt is
-      // treated as stale (safer to re-render than to serve a bad timestamp).
-      const cacheIsStale = (): boolean => {
+      // Lazy cadence predicate (Req 7.1–7.3):
+      //   !row || row.stale || age(row.checkedAt ?? row.generatedAt) >= floor
+      //
+      // Age is measured from `checked_at` (the last render check — full or skip),
+      // falling back to `generated_at` when `checked_at` is null (Req 6.6). An
+      // invalid/unparseable timestamp is treated as past the floor (safer to
+      // re-render than to serve against a bad timestamp).
+      const lazyShouldRender = (): boolean => {
         if (!cacheRow) return true;
-        const generatedMs = new Date(cacheRow.generatedAt).getTime();
-        if (Number.isNaN(generatedMs)) return true;
-        return Date.now() - generatedMs >= device.minRenderIntervalSeconds * 1000;
+        if (cacheRow.stale) return true;
+        const referenceTs = cacheRow.checkedAt ?? cacheRow.generatedAt;
+        const referenceMs = new Date(referenceTs).getTime();
+        if (Number.isNaN(referenceMs)) return true;
+        return Date.now() - referenceMs >= device.minRenderIntervalSeconds * 1000;
       };
 
       // Scheduled devices render only on a cache miss; lazy devices render on a
-      // miss OR when the cache is stale past the floor.
+      // miss, on a stale row, or when the last check is past the floor.
       //
       // While the Restore_Gate is active, the endpoint must NEVER produce a fresh
       // device image (Req 9.3): it serves the last cached image if one exists for
@@ -218,7 +231,7 @@ export function registerImageServingRoutes(
         ? false
         : isScheduled
           ? !cacheRow
-          : !cacheRow || cacheIsStale();
+          : lazyShouldRender();
 
       if (shouldRender && renderer) {
         try {

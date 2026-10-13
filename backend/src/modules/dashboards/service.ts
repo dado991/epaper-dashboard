@@ -2,6 +2,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { recordEvent } from '../events/recorder.js';
+import { markStaleForDashboards } from '../render/cacheInvalidation.js';
 import { getSlotCount } from './layoutTemplates.js';
 
 // ─── Error classes ──────────────────────────────────────────────────────────
@@ -195,8 +196,12 @@ export async function updateDashboard(
   id: number,
   input: UpdateDashboardInput,
 ): Promise<{ dashboard: ReturnType<typeof formatDashboard>; removedSlots: number[] }> {
-  // Ensure the dashboard exists
-  await getDashboard(db, id);
+  // Ensure the dashboard exists; keep the pre-update row so we can detect
+  // whether a rendering-relevant field actually changed (cache invalidation).
+  const before = await db.query.dashboards.findFirst({
+    where: eq(schema.dashboards.id, id),
+  });
+  if (!before) throw new DashboardNotFoundError(id);
 
   // When the layout reference changes, resolve the new layout up front so an
   // invalid reference is rejected before any write (Req 9.6, 9.7) and the new
@@ -221,6 +226,22 @@ export async function updateDashboard(
     description: `Dashboard updated: id ${updated.id} (${updated.name})`,
     dashboardId: updated.id,
   });
+
+  // Invalidate cached device images when a rendering-relevant field actually
+  // changed (Req 5.2). A name-only edit — or a refresh-interval-only edit,
+  // which never alters the image, only scheduled cadence — marks nothing
+  // (Req 5.4). `layoutId`, `orientation` and the box styles determine the
+  // rendered image.
+  const renderRelevantChanged =
+    updated.layoutId !== before.layoutId ||
+    updated.orientation !== before.orientation ||
+    updated.boxBorderStyle !== before.boxBorderStyle ||
+    updated.boxBorderWidth !== before.boxBorderWidth ||
+    updated.boxBorderColor !== before.boxBorderColor ||
+    updated.boxBackground !== before.boxBackground;
+  if (renderRelevantChanged) {
+    await markStaleForDashboards(db, [id]);
+  }
 
   let removedSlots: number[] = [];
 
@@ -438,6 +459,9 @@ export async function assignWidgetToSlot(
     widgetId,
     slotIndex,
   });
+
+  // A slot's widget changed → the rendered image changes (Req 5.2).
+  await markStaleForDashboards(db, [dashboardId]);
 }
 
 /**
@@ -450,12 +474,21 @@ export async function removeWidgetFromSlot(
 ): Promise<void> {
   await getDashboard(db, dashboardId);
 
-  await db.delete(schema.dashboardWidgets).where(
-    and(
-      eq(schema.dashboardWidgets.dashboardId, dashboardId),
-      eq(schema.dashboardWidgets.slotIndex, slotIndex),
-    ),
-  );
+  const removed = await db
+    .delete(schema.dashboardWidgets)
+    .where(
+      and(
+        eq(schema.dashboardWidgets.dashboardId, dashboardId),
+        eq(schema.dashboardWidgets.slotIndex, slotIndex),
+      ),
+    )
+    .returning();
+
+  // Only a real removal changes the rendered image; clearing an already-empty
+  // slot marks nothing (Req 5.2, 5.4).
+  if (removed.length > 0) {
+    await markStaleForDashboards(db, [dashboardId]);
+  }
 }
 
 /**

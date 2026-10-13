@@ -703,13 +703,23 @@ describe('image-serving endpoint (GET /image)', () => {
       imageData: Buffer,
       dataHash: string,
       ageSeconds: number,
+      opts?: { stale?: boolean; checkedAtAgeSeconds?: number | null },
     ): Promise<void> {
+      // `generatedAt` is aged by `ageSeconds`. `checkedAt` defaults to null (so
+      // the cadence falls back to `generatedAt` — Req 6.6) unless an explicit
+      // `checkedAtAgeSeconds` is given; passing `null` keeps it null explicitly.
+      const checkedAt =
+        opts?.checkedAtAgeSeconds === undefined || opts.checkedAtAgeSeconds === null
+          ? null
+          : new Date(Date.now() - opts.checkedAtAgeSeconds * 1000).toISOString();
       await db.insert(schema.renderCache).values({
         dashboardId,
         deviceId,
         imageData,
         dataHash,
         generatedAt: new Date(Date.now() - ageSeconds * 1000).toISOString(),
+        checkedAt,
+        stale: opts?.stale ? 1 : 0,
       });
     }
 
@@ -850,6 +860,127 @@ describe('image-serving endpoint (GET /image)', () => {
       expect(resp.statusCode).toBe(200);
       expect(resp.headers['etag']).toBe('"stale-fallback-hash"');
       expect(Buffer.from(resp.rawPayload).equals(staleImage)).toBe(true);
+    });
+
+    // ─── Phase 3 cadence: stale flag + checked_at age (Req 7.1, 7.2, 7.3) ────
+
+    it('lazy, row flagged stale within the floor → renders (Req 7.2)', async () => {
+      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('lazy', 300);
+      // Cache is only 10s old (well within the 300s floor) but flagged stale by
+      // an edit — a stale row re-renders even inside the floor.
+      const staleFlaggedImage = await createTestPng();
+      await seedAgedCache(dashboardId, deviceId, staleFlaggedImage, 'stale-flag-hash', 10, {
+        stale: true,
+      });
+
+      const resp = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}`,
+      });
+
+      // The stale flag forces a render despite being within the floor.
+      expect(mockFetcher).toHaveBeenCalledTimes(1);
+      expect(resp.statusCode).toBe(200);
+      expect(resp.headers['etag']).not.toBe('"stale-flag-hash"');
+    });
+
+    it('lazy, not stale and fresh within the floor → serves cache (no render) (Req 7.3)', async () => {
+      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('lazy', 300);
+      // Fresh (10s), not stale, checked_at also fresh → serve the cache.
+      const freshImage = await createTestPng();
+      await seedAgedCache(dashboardId, deviceId, freshImage, 'fresh-not-stale-hash', 10, {
+        stale: false,
+        checkedAtAgeSeconds: 10,
+      });
+
+      const resp = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}`,
+      });
+
+      expect(mockFetcher).not.toHaveBeenCalled();
+      expect(resp.statusCode).toBe(200);
+      expect(resp.headers['etag']).toBe('"fresh-not-stale-hash"');
+      expect(Buffer.from(resp.rawPayload).equals(freshImage)).toBe(true);
+    });
+
+    it('lazy, checked_at age ≥ floor → renders (even when generated_at is fresh) (Req 7.1)', async () => {
+      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('lazy', 300);
+      // generated_at is fresh (10s), but checked_at is old (600s ≥ 300s floor).
+      // The age uses checked_at, so this must re-render — proving checked_at
+      // (not generated_at) drives the lazy age decision.
+      const image = await createTestPng();
+      await seedAgedCache(dashboardId, deviceId, image, 'checkedat-old-hash', 10, {
+        checkedAtAgeSeconds: 600,
+      });
+
+      const resp = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}`,
+      });
+
+      expect(mockFetcher).toHaveBeenCalledTimes(1);
+      expect(resp.statusCode).toBe(200);
+      expect(resp.headers['etag']).not.toBe('"checkedat-old-hash"');
+    });
+
+    it('lazy, checked_at fresh but generated_at old → serves cache (checked_at wins) (Req 7.3)', async () => {
+      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('lazy', 300);
+      // generated_at is old (600s) but checked_at is fresh (10s). The last check
+      // governs the floor, so this stays within the floor and serves the cache.
+      const image = await createTestPng();
+      await seedAgedCache(dashboardId, deviceId, image, 'checkedat-fresh-hash', 600, {
+        checkedAtAgeSeconds: 10,
+      });
+
+      const resp = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}`,
+      });
+
+      expect(mockFetcher).not.toHaveBeenCalled();
+      expect(resp.statusCode).toBe(200);
+      expect(resp.headers['etag']).toBe('"checkedat-fresh-hash"');
+    });
+
+    it('lazy, checked_at null → falls back to generated_at age (Req 6.6)', async () => {
+      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('lazy', 300);
+      // checked_at null and generated_at past the floor → renders via the
+      // generated_at fallback.
+      const image = await createTestPng();
+      await seedAgedCache(dashboardId, deviceId, image, 'null-checkedat-hash', 600, {
+        checkedAtAgeSeconds: null,
+      });
+
+      const resp = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}`,
+      });
+
+      expect(mockFetcher).toHaveBeenCalledTimes(1);
+      expect(resp.statusCode).toBe(200);
+      expect(resp.headers['etag']).not.toBe('"null-checkedat-hash"');
+    });
+
+    it('scheduled ignores stale + checked_at age → serves cache (renders only on miss)', async () => {
+      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('scheduled', 300);
+      // A scheduled device with a stale row whose checked_at is well past the
+      // floor must STILL serve the cache — the endpoint does not apply the
+      // stale/age cadence to scheduled devices (that is the scheduler's job).
+      const image = await createTestPng();
+      await seedAgedCache(dashboardId, deviceId, image, 'scheduled-stale-flag-hash', 1200, {
+        stale: true,
+        checkedAtAgeSeconds: 1200,
+      });
+
+      const resp = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}`,
+      });
+
+      expect(mockFetcher).not.toHaveBeenCalled();
+      expect(resp.statusCode).toBe(200);
+      expect(resp.headers['etag']).toBe('"scheduled-stale-flag-hash"');
     });
   });
 

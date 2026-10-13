@@ -436,6 +436,10 @@ watch(dashboardId, () => {
               max="1440"
               data-testid="dashboard-refresh-interval"
             />
+            <p class="help-text" data-testid="dashboard-refresh-interval-hint">
+              Applies to scheduled devices only. Lazy devices refresh on their own poll
+              interval and ignore this value.
+            </p>
           </div>
         </div>
 
@@ -623,6 +627,12 @@ watch(dashboardId, () => {
 <style scoped>
 .details-form {
   margin-bottom: var(--space-4);
+}
+
+.help-text {
+  margin-top: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--font-sm);
 }
 
 .success-msg {

@@ -83,6 +83,9 @@ CREATE TABLE `render_cache` (
 	`image_data` blob NOT NULL,
 	`data_hash` text NOT NULL,
 	`generated_at` text NOT NULL,
+	`fingerprint` text,
+	`checked_at` text,
+	`stale` integer DEFAULT 0 NOT NULL,
 	PRIMARY KEY(`dashboard_id`, `device_id`),
 	FOREIGN KEY (`dashboard_id`) REFERENCES `dashboards`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`device_id`) REFERENCES `devices`(`id`) ON UPDATE no action ON DELETE no action

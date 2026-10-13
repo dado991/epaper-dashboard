@@ -224,6 +224,17 @@ export const renderCache = sqliteTable(
     imageData: blob('image_data', { mode: 'buffer' }).notNull(),
     dataHash: text('data_hash').notNull(),
     generatedAt: text('generated_at').notNull(),
+    // Render & Refresh Consistency (Phase 3).
+    // sha256 hex of the render inputs (snapshot + device profile + render
+    // version). Null until the first full render writes it (Req 6.1).
+    fingerprint: text('fingerprint'),
+    // ISO-8601 timestamp of the last render check (full render or skip). Null
+    // until the first check; cadence falls back to `generated_at` when null
+    // (Req 6.1, 6.6).
+    checkedAt: text('checked_at'),
+    // Boolean 0/1. Set to 1 when an edit affects this cached image; cleared on
+    // the next full render. Default not-stale (Req 5.1).
+    stale: integer('stale').notNull().default(0),
   },
   (table) => [primaryKey({ columns: [table.dashboardId, table.deviceId] })],
 );

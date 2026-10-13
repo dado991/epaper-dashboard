@@ -36,7 +36,7 @@ import { eq } from 'drizzle-orm';
 import { createTestDb } from '../../db/testHelpers.js';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
-import { DashboardScheduler, isDashboardDue } from './dashboardScheduler.js';
+import { DashboardScheduler, isDashboardDue, isTargetDue } from './dashboardScheduler.js';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
 
 // ---------------------------------------------------------------------------
@@ -125,12 +125,19 @@ async function seedScheduledTarget(
   return { dashboard, device, page };
 }
 
-/** Inserts a render_cache row for a given (dashboard, device) target. */
+/**
+ * Inserts a render_cache row for a given (dashboard, device) target.
+ *
+ * `generatedAt` sets `generated_at`. Optional `extras` sets the Phase 3
+ * `checked_at` (the primary cadence timestamp; falls back to `generated_at`
+ * when null — Req 6.6) and the `stale` flag (0/1).
+ */
 async function seedRenderCache(
   db: DbClient,
   dashboardId: number,
   deviceId: number,
   generatedAt: string,
+  extras: { checkedAt?: string | null; stale?: number } = {},
 ) {
   await db.insert(schema.renderCache).values({
     dashboardId,
@@ -138,6 +145,8 @@ async function seedRenderCache(
     imageData: Buffer.from('fake-png'),
     dataHash: 'fake-hash',
     generatedAt,
+    checkedAt: extras.checkedAt ?? null,
+    stale: extras.stale ?? 0,
   });
 }
 
@@ -199,6 +208,83 @@ describe('isDashboardDue', () => {
     const now = new Date();
     const almostOneHourAgo = new Date(now.getTime() - 3600 * 1000 + 1).toISOString();
     expect(isDashboardDue(almostOneHourAgo, 3600, now)).toBe(false);
+  });
+
+  it('uses the passed timestamp (checkedAt) as the age anchor', () => {
+    const now = new Date();
+    const checkedAt = new Date(now.getTime() - 100 * 1000).toISOString();
+    // 100s elapsed, interval 3600 → not due.
+    expect(isDashboardDue(checkedAt, 3600, now)).toBe(false);
+    // 100s elapsed, interval 60 → due.
+    expect(isDashboardDue(checkedAt, 60, now)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// isTargetDue (pure function — the Req 8.1 Render_Check predicate)
+// ---------------------------------------------------------------------------
+
+describe('isTargetDue (Req 8.1)', () => {
+  /**
+   * **Validates: Requirement 8.1**
+   *
+   * A scheduled (dashboard, device) target is due for a Render_Check WHEN:
+   * there is no cache row, OR the row is stale, OR
+   * `now − (checkedAt ?? generatedAt) ≥ intervalSeconds`. The caller passes
+   * `intervalSeconds = max(Dashboard_Interval, Device_Floor)`.
+   */
+
+  const now = new Date();
+
+  it('is due when the cache row is missing (null)', () => {
+    expect(isTargetDue(null, 3600, now)).toBe(true);
+  });
+
+  it('is due when the cache row is missing (undefined)', () => {
+    expect(isTargetDue(undefined, 3600, now)).toBe(true);
+  });
+
+  it('is due when the row is stale, even well within the cadence floor', () => {
+    const justChecked = new Date(now.getTime() - 1_000).toISOString();
+    // Age ~1s, interval 3600s → not due by age, but stale forces due.
+    expect(
+      isTargetDue({ stale: 1, checkedAt: justChecked, generatedAt: justChecked }, 3600, now),
+    ).toBe(true);
+  });
+
+  it('is due when checkedAt age >= interval', () => {
+    const old = new Date(now.getTime() - 3600 * 1000).toISOString();
+    expect(isTargetDue({ stale: 0, checkedAt: old, generatedAt: old }, 3600, now)).toBe(true);
+  });
+
+  it('is not due when fresh and not stale', () => {
+    const recent = new Date(now.getTime() - 60 * 1000).toISOString();
+    expect(isTargetDue({ stale: 0, checkedAt: recent, generatedAt: recent }, 3600, now)).toBe(
+      false,
+    );
+  });
+
+  it('falls back to generatedAt for the age when checkedAt is null (Req 6.6)', () => {
+    const oldGenerated = new Date(now.getTime() - 4000 * 1000).toISOString();
+    // checkedAt null → use generatedAt (4000s old) ≥ 3600 → due.
+    expect(
+      isTargetDue({ stale: 0, checkedAt: null, generatedAt: oldGenerated }, 3600, now),
+    ).toBe(true);
+
+    const recentGenerated = new Date(now.getTime() - 60 * 1000).toISOString();
+    // checkedAt null → use generatedAt (60s old) < 3600 → not due.
+    expect(
+      isTargetDue({ stale: 0, checkedAt: null, generatedAt: recentGenerated }, 3600, now),
+    ).toBe(false);
+  });
+
+  it('prefers checkedAt over generatedAt when both are present', () => {
+    const oldGenerated = new Date(now.getTime() - 5000 * 1000).toISOString();
+    const recentChecked = new Date(now.getTime() - 60 * 1000).toISOString();
+    // generatedAt is old but checkedAt is recent → use checkedAt → not due.
+    expect(
+      isTargetDue({ stale: 0, checkedAt: recentChecked, generatedAt: oldGenerated }, 3600, now),
+    ).toBe(false);
   });
 });
 
@@ -562,7 +648,128 @@ describe('DashboardScheduler', () => {
         { minRenderIntervalSeconds: 3600 },
       );
       const sixHundredSecAgo = new Date(Date.now() - 600 * 1000).toISOString();
-      await seedRenderCache(db, t.dashboard.id, t.device.id, sixHundredSecAgo);
+      await seedRenderCache(db, t.dashboard.id, t.device.id, sixHundredSecAgo, {
+        checkedAt: sixHundredSecAgo,
+      });
+
+      const renderer = createMockRenderer();
+      const scheduler = new DashboardScheduler({ db, renderer, intervalMs: 60_000 });
+
+      const rendered = await scheduler.tick();
+      expect(rendered).toBe(0);
+      expect(renderer.renderNow).not.toHaveBeenCalled();
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // Stale flag + checked_at cadence (Req 8.1, 6.6)
+  // -----------------------------------------------------------------------
+
+  describe('stale flag and checked_at cadence (Req 8.1, 6.6)', () => {
+    /**
+     * **Validates: Requirements 8.1, 6.6**
+     *
+     * The scheduler's Render_Check predicate is: no cache row OR stale OR
+     * age(checkedAt ?? generatedAt) >= max(Dashboard_Interval, Device_Floor).
+     */
+
+    it('renders a stale target even when its checked_at age is well within the floor', async () => {
+      // Big effective cadence (3600) with a very recent checked_at → not due by
+      // age, but stale forces a Render_Check.
+      const t = await seedScheduledTarget(
+        db,
+        { refreshIntervalSeconds: 3600 },
+        { minRenderIntervalSeconds: 3600 },
+      );
+      const justChecked = new Date(Date.now() - 1_000).toISOString();
+      await seedRenderCache(db, t.dashboard.id, t.device.id, justChecked, {
+        checkedAt: justChecked,
+        stale: 1,
+      });
+
+      const renderer = createMockRenderer();
+      const scheduler = new DashboardScheduler({ db, renderer, intervalMs: 60_000 });
+
+      const rendered = await scheduler.tick();
+      expect(rendered).toBe(1);
+      expect(renderer.renderNow).toHaveBeenCalledWith(t.dashboard.id, t.device.id);
+    });
+
+    it('does NOT render a fresh, non-stale target (checked_at recent)', async () => {
+      const t = await seedScheduledTarget(
+        db,
+        { refreshIntervalSeconds: 900 },
+        { minRenderIntervalSeconds: 300 },
+      );
+      const recent = new Date(Date.now() - 60 * 1000).toISOString();
+      await seedRenderCache(db, t.dashboard.id, t.device.id, recent, {
+        checkedAt: recent,
+        stale: 0,
+      });
+
+      const renderer = createMockRenderer();
+      const scheduler = new DashboardScheduler({ db, renderer, intervalMs: 60_000 });
+
+      const rendered = await scheduler.tick();
+      expect(rendered).toBe(0);
+      expect(renderer.renderNow).not.toHaveBeenCalled();
+    });
+
+    it('uses checked_at for the age, not generated_at, when both exist', async () => {
+      // generated_at is far in the past (would be due) but checked_at is recent
+      // (not due) → the scheduler must honor checked_at and skip.
+      const t = await seedScheduledTarget(
+        db,
+        { refreshIntervalSeconds: 900 },
+        { minRenderIntervalSeconds: 300 },
+      );
+      const oldGenerated = new Date(Date.now() - 5000 * 1000).toISOString();
+      const recentChecked = new Date(Date.now() - 60 * 1000).toISOString();
+      await seedRenderCache(db, t.dashboard.id, t.device.id, oldGenerated, {
+        checkedAt: recentChecked,
+        stale: 0,
+      });
+
+      const renderer = createMockRenderer();
+      const scheduler = new DashboardScheduler({ db, renderer, intervalMs: 60_000 });
+
+      const rendered = await scheduler.tick();
+      expect(rendered).toBe(0);
+      expect(renderer.renderNow).not.toHaveBeenCalled();
+    });
+
+    it('falls back to generated_at when checked_at is null (Req 6.6) — due when old', async () => {
+      // checked_at null, generated_at old enough to be due.
+      const t = await seedScheduledTarget(
+        db,
+        { refreshIntervalSeconds: 900 },
+        { minRenderIntervalSeconds: 300 },
+      );
+      const oldGenerated = new Date(Date.now() - 1000 * 1000).toISOString();
+      await seedRenderCache(db, t.dashboard.id, t.device.id, oldGenerated, {
+        checkedAt: null,
+        stale: 0,
+      });
+
+      const renderer = createMockRenderer();
+      const scheduler = new DashboardScheduler({ db, renderer, intervalMs: 60_000 });
+
+      const rendered = await scheduler.tick();
+      expect(rendered).toBe(1);
+      expect(renderer.renderNow).toHaveBeenCalledWith(t.dashboard.id, t.device.id);
+    });
+
+    it('falls back to generated_at when checked_at is null (Req 6.6) — not due when recent', async () => {
+      const t = await seedScheduledTarget(
+        db,
+        { refreshIntervalSeconds: 900 },
+        { minRenderIntervalSeconds: 300 },
+      );
+      const recentGenerated = new Date(Date.now() - 60 * 1000).toISOString();
+      await seedRenderCache(db, t.dashboard.id, t.device.id, recentGenerated, {
+        checkedAt: null,
+        stale: 0,
+      });
 
       const renderer = createMockRenderer();
       const scheduler = new DashboardScheduler({ db, renderer, intervalMs: 60_000 });
