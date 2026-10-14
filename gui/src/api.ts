@@ -527,6 +527,13 @@ export interface Dashboard {
   boxBorderColor: string;
   boxBackground: string;
   refreshIntervalMinutes: number;
+  /**
+   * Timestamp of the dashboard's persisted list-thumbnail preview
+   * (`dashboard_previews`), or null when none has been generated yet. Used to
+   * cache-bust the `/api/dashboards/:id/preview.png` thumbnail, mirroring the
+   * widget list. Regenerated on save and by the post-restore regeneration pass.
+   */
+  previewGeneratedAt?: string | null;
   widgets?: DashboardWidget[];
 }
 

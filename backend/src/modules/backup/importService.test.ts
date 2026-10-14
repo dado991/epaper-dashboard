@@ -375,6 +375,42 @@ describe('applyRestore', () => {
     expect(readdirSync(imageDir).some((f) => f.startsWith('.restore-staging-'))).toBe(false);
   });
 
+  it('wipes the regenerable preview caches (widget_previews, dashboard_previews) and does not repopulate them (Req 10.7)', async () => {
+    // Seed pre-existing baseline data plus a widget_previews and a
+    // dashboard_previews row (both regenerable caches). The apply must clear
+    // them as part of the wipe and never re-insert — they stay empty and are
+    // refilled by the post-restore regeneration pass / on-demand.
+    seedBaseline(sqlite);
+    sqlite
+      .prepare(
+        `INSERT INTO widget_previews (widget_id, image_data, generated_at)
+         VALUES (20, X'0102', '2025-01-01T00:00:00.000Z')`,
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO dashboard_previews (dashboard_id, image_data, generated_at)
+         VALUES (10, X'0304', '2025-01-01T00:00:00.000Z')`,
+      )
+      .run();
+
+    // A clean backup carrying only a layout + a dashboard + a widget.
+    const data = emptyData();
+    data.layouts = [layoutRow(1)];
+    data.dashboards = [dashboardRow(1)];
+    data.widgets = [widgetRow(3)];
+
+    await applyRestore(sqlite, db, data, new Map(), { widgetImageDir: imageDir });
+
+    // Both regenerable caches are empty after the restore (never repopulated).
+    const wp = sqlite.prepare('SELECT COUNT(*) AS n FROM widget_previews').get() as { n: number };
+    const dp = sqlite.prepare('SELECT COUNT(*) AS n FROM dashboard_previews').get() as {
+      n: number;
+    };
+    expect(wp.n).toBe(0);
+    expect(dp.n).toBe(0);
+  });
+
   it('rolls back the whole apply on a mid-transaction error, leaving the DB unchanged (Req 10.8)', async () => {
     seedBaseline(sqlite);
     const before = snapshot(sqlite);
@@ -568,6 +604,7 @@ function resetDb(sqlite: Database.Database): void {
   const order = [
     'render_cache',
     'widget_previews',
+    'dashboard_previews',
     'schedules',
     'dashboard_widgets',
     'device_pages',

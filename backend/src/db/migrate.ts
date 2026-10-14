@@ -15,6 +15,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * applies one file that creates the current schema outright (no incremental
  * history, no data backfills). Schema changes still go through Drizzle
  * (`npm run db:generate`); new migrations append after the baseline.
+ *
+ * Pre-release (see the breaking-changes steering): there is no commitment to
+ * keep an existing local DB working across a schema change. The clean-break
+ * workflow is to edit `schema.ts`, regenerate the single baseline, and start
+ * from a fresh `/data` volume — so the migrate runner stays a thin wrapper over
+ * Drizzle's migrator with no cross-baseline reconciliation.
  */
 export const migrationsFolder = path.join(__dirname, '..', '..', 'drizzle');
 

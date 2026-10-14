@@ -248,6 +248,25 @@ export const widgetPreviews = sqliteTable('widget_previews', {
 });
 
 /**
+ * Persisted dashboard list-thumbnail previews, mirroring {@link widgetPreviews}.
+ *
+ * One row per dashboard holding the last preview image rendered on the generic
+ * "dumb" preview device (the full-colour 800x480 `PREVIEW_DEVICE_LARGE` used by
+ * the edit-menu live preview), so the Dashboards list can show a thumbnail
+ * without a real device being assigned and without reading the per-(dashboard,
+ * device) `render_cache`. Like `widget_previews` this is a REGENERABLE cache:
+ * it is excluded from backups and wiped (not repopulated inline) on restore —
+ * a post-restore regeneration pass and the on-save regeneration refill it.
+ */
+export const dashboardPreviews = sqliteTable('dashboard_previews', {
+  dashboardId: integer('dashboard_id')
+    .primaryKey()
+    .references(() => dashboards.id, { onDelete: 'cascade' }),
+  imageData: blob('image_data', { mode: 'buffer' }).notNull(),
+  generatedAt: text('generated_at').notNull(),
+});
+
+/**
  * Internal key-value table for app-level secrets and config that must survive
  * container restarts (e.g. the auto-generated session signing secret). Not
  * exposed via any API — purely for backend internal use.

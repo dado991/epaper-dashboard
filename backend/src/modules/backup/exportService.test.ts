@@ -134,7 +134,7 @@ describe('exportBackup', () => {
     expect(Buffer.from(unzipped[assetPath]!)).toEqual(imageBytes);
   });
 
-  it('excludes render_cache, widget_previews and the Immich cache from the archive', async () => {
+  it('excludes render_cache, widget_previews, dashboard_previews and the Immich cache from the archive', async () => {
     seed(db, imageDir);
     writeFileSync(path.join(imageDir, '1.png'), Buffer.from([1, 2, 3]));
 
@@ -148,6 +148,7 @@ describe('exportBackup', () => {
     const paths = Object.keys(unzipped);
     expect(paths.some((p) => p.includes('render_cache'))).toBe(false);
     expect(paths.some((p) => p.includes('widget_previews'))).toBe(false);
+    expect(paths.some((p) => p.includes('dashboard_previews'))).toBe(false);
     expect(paths.some((p) => p.includes('immich'))).toBe(false);
     expect(result.manifest.counts.renderCache).toBeUndefined();
     expect(result.manifest.counts.widgetPreviews).toBeUndefined();
@@ -221,7 +222,12 @@ describe('exportBackup', () => {
 const ALL_ENTITY_KINDS: readonly EntityKind[] = ENTITY_INSERT_ORDER;
 
 /** Tables that are regenerable and MUST never appear in the archive (Req 2.3, 3.*). */
-const EXCLUDED_TABLE_MARKERS = ['render_cache', 'widget_previews', 'immich'];
+const EXCLUDED_TABLE_MARKERS = [
+  'render_cache',
+  'widget_previews',
+  'dashboard_previews',
+  'immich',
+];
 
 /**
  * A generated, FK-consistent installation state. All ids are chosen by the

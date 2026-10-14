@@ -10,6 +10,7 @@ import { getOrCreateSessionSecret } from './db/sessionSecret.js';
 import { createRootLogger, VALID_LOG_LEVELS, type LogLevel } from './logger.js';
 import { DashboardRenderer, type RenderFetcher } from './modules/render/dashboardRenderer.js';
 import { readAppVersion } from './modules/backup/exportService.js';
+import { regenerateAllPreviews } from './modules/backup/regeneratePreviews.js';
 import { RestoreGate } from './modules/backup/restoreGate.js';
 import type { RestoreDeps } from './modules/backup/restoreJob.js';
 import { readSchemaMarker } from './modules/backup/schemaMarker.js';
@@ -160,6 +161,21 @@ async function main(): Promise<void> {
     // were just invalidated); the DB value takes effect on the next startup.
     regenerateSessionSecret: () => {
       getOrCreateSessionSecret(db);
+    },
+    // Repopulate the wiped preview caches so the Widgets/Dashboards lists show
+    // thumbnails right after the restore. Best-effort and non-fatal (the
+    // restore has already committed). Widget previews render on the Small
+    // generic device via the render service; dashboard previews on the Large
+    // generic device via the shared renderer.
+    regeneratePreviews: async () => {
+      await regenerateAllPreviews(db, {
+        widgetPreviewOptions: {
+          internalRenderBaseUrl,
+          fetcher: createHttpFetcher(renderServiceUrl),
+        },
+        renderer: dashboardRenderer,
+        logger: rendererLogger,
+      });
     },
   });
 

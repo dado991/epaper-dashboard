@@ -77,13 +77,28 @@ async function handleRestore() {
 }
 
 /**
- * Polls a freshly-started restore job until it leaves `running` — reaching
- * `needs-confirmation` (older backup, partial migration) or a terminal status.
- * No live data is mutated until after any confirmation.
+ * The restore phases that run BEFORE any live data is mutated. While the job is
+ * still in one of these, `needs-confirmation` (older backup, partial migration)
+ * can still arise and must be resolved inline here. Once the job advances past
+ * them (into `quiesce`/`apply`/`finalize`/…), we hand off to the live progress
+ * page rather than keep blocking the button.
+ */
+const PRE_DECISION_PHASES = new Set(['validate', 'transform']);
+
+/**
+ * Polls a freshly-started restore job only until it reaches its decision point:
+ * either it pauses at `needs-confirmation` (older backup — handled inline), or
+ * it advances past the pre-mutation phases (so we can navigate to the live
+ * progress page immediately, which then streams the step log).
+ *
+ * This intentionally does NOT wait for the whole restore to finish — the
+ * regenerate/apply phases can take many seconds (preview rendering), and the
+ * caller should navigate to the auto-updating progress view instead of sitting
+ * on "Starting restore...". A short deadline guards against a stalled poll.
  */
 async function waitForDecisionPoint(jobId: string): Promise<RestoreJobRecord | null> {
-  const DEADLINE_MS = 30_000;
-  const INTERVAL_MS = 300;
+  const DEADLINE_MS = 15_000;
+  const INTERVAL_MS = 250;
   const start = Date.now();
   for (;;) {
     let record: RestoreJobRecord;
@@ -92,7 +107,13 @@ async function waitForDecisionPoint(jobId: string): Promise<RestoreJobRecord | n
     } catch {
       return null;
     }
+    // Terminal, or paused awaiting the partial-restore decision → return now.
     if (record.status !== 'running') {
+      return record;
+    }
+    // Still running but past the pre-mutation phases → hand off to the progress
+    // page; `needs-confirmation` can no longer occur from here.
+    if (!PRE_DECISION_PHASES.has(record.phase)) {
       return record;
     }
     if (Date.now() - start > DEADLINE_MS) {

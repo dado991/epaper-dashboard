@@ -47,6 +47,7 @@ describe('runMigrations', () => {
     expect(tableNames).toEqual(
       [
         'app_config',
+        'dashboard_previews',
         'dashboard_widgets',
         'dashboards',
         'device_pages',
@@ -220,3 +221,4 @@ describe('runMigrations: built-in layout seed wiring (flexible-layouts)', () => 
     }
   });
 });
+

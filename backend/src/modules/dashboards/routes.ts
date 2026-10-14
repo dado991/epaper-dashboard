@@ -15,6 +15,7 @@ import {
   listDashboardWidgets,
   removeWidgetFromSlot,
   SlotIndexOutOfRangeError,
+  triggerDashboardPreviewRegen,
   updateDashboard,
   WidgetNotFoundError,
 } from './service.js';
@@ -122,6 +123,12 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
         ...(refreshIntervalMinutes != null && { refreshIntervalSeconds: (refreshIntervalMinutes as number) * 60 }),
       });
 
+      // Fire-and-forget: refresh the persisted list-thumbnail preview on the
+      // generic preview device (same source the Widgets list uses).
+      if (options?.renderer) {
+        triggerDashboardPreviewRegen(db, dashboard.id, options.renderer);
+      }
+
       return reply.code(201).send(dashboard);
     } catch (error) {
       if (error instanceof LayoutReferenceNotFoundError) {
@@ -221,6 +228,9 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
 
       try {
         const { dashboard, removedSlots } = await updateDashboard(db, id, updates);
+        if (options?.renderer) {
+          triggerDashboardPreviewRegen(db, id, options.renderer);
+        }
         return { ...dashboard, removedSlots: removedSlots.length > 0 ? removedSlots : undefined };
       } catch (error) {
         if (error instanceof DashboardNotFoundError) {
@@ -274,6 +284,9 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
 
     try {
       const cloned = await cloneDashboard(db, id);
+      if (options?.renderer) {
+        triggerDashboardPreviewRegen(db, cloned.id, options.renderer);
+      }
       return reply.code(201).send(cloned);
     } catch (error) {
       if (error instanceof DashboardNotFoundError) {
@@ -324,6 +337,9 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
 
       try {
         await assignWidgetToSlot(db, dashboardId, slotIndex, widgetId);
+        if (options?.renderer) {
+          triggerDashboardPreviewRegen(db, dashboardId, options.renderer);
+        }
         return reply.code(204).send();
       } catch (error) {
         if (error instanceof DashboardNotFoundError) {
@@ -358,6 +374,9 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
 
       try {
         await removeWidgetFromSlot(db, dashboardId, slotIndex);
+        if (options?.renderer) {
+          triggerDashboardPreviewRegen(db, dashboardId, options.renderer);
+        }
         return reply.code(204).send();
       } catch (error) {
         if (error instanceof DashboardNotFoundError) {
@@ -454,18 +473,22 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
         return reply.code(400).send({ error: 'id must be a positive integer' });
       }
 
-      const cached = await db.query.renderCache.findFirst({
-        where: eq(schema.renderCache.dashboardId, id),
+      // The persisted list-thumbnail preview is rendered on the generic preview
+      // device and stored in `dashboard_previews` (mirrors `widget_previews`),
+      // so it works even when no device is assigned and never reads the real
+      // per-(dashboard,device) `render_cache`.
+      const preview = await db.query.dashboardPreviews.findFirst({
+        where: eq(schema.dashboardPreviews.dashboardId, id),
       });
 
-      if (!cached) {
+      if (!preview) {
         return reply.code(404).send({ error: 'No preview available' });
       }
 
       return reply
         .header('Content-Type', 'image/png')
         .header('Cache-Control', 'public, max-age=60')
-        .send(cached.imageData);
+        .send(preview.imageData);
     },
   );
 

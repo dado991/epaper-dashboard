@@ -433,15 +433,28 @@ async function handleRestore() {
 }
 
 /**
- * Polls a freshly-started restore job until it leaves the `running` state —
- * i.e. it reaches `needs-confirmation` (older backup, partial migration) or a
- * terminal `completed`/`failed`. Returns the settled record, or `null` if
- * polling could not resolve. The pre-apply phases (validate → transform)
- * complete quickly and mutate no live data until after any confirmation.
+ * The restore phases that run BEFORE any live data is mutated. While the job is
+ * still in one of these, `needs-confirmation` (older backup, partial migration)
+ * can still arise and is resolved inline here. Once the job advances past them,
+ * we hand off to the live progress page instead of blocking the button.
+ */
+const PRE_DECISION_PHASES = new Set(['validate', 'transform']);
+
+/**
+ * Polls a freshly-started restore job only until its decision point: it either
+ * pauses at `needs-confirmation` (older backup — resolved inline), reaches a
+ * terminal status, or advances past the pre-mutation phases (so the caller can
+ * navigate to the auto-updating progress page). Returns the settled record, or
+ * `null` if polling could not resolve.
+ *
+ * It intentionally does NOT wait for the whole restore to finish — the
+ * apply/regenerate phases can take many seconds (preview rendering), so the
+ * caller follows progress on the dedicated page rather than sitting on
+ * "Starting restore...". A short deadline guards a stalled poll.
  */
 async function waitForDecisionPoint(jobId: string): Promise<RestoreJobRecord | null> {
-  const DEADLINE_MS = 30_000;
-  const INTERVAL_MS = 300;
+  const DEADLINE_MS = 15_000;
+  const INTERVAL_MS = 250;
   const start = Date.now();
   for (;;) {
     let record: RestoreJobRecord;
@@ -450,7 +463,12 @@ async function waitForDecisionPoint(jobId: string): Promise<RestoreJobRecord | n
     } catch {
       return null;
     }
+    // Terminal, or paused awaiting the partial-restore decision → return now.
     if (record.status !== 'running') {
+      return record;
+    }
+    // Running but past the pre-mutation phases → hand off to the progress page.
+    if (!PRE_DECISION_PHASES.has(record.phase)) {
       return record;
     }
     if (Date.now() - start > DEADLINE_MS) {

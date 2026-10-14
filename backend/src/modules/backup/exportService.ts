@@ -97,7 +97,8 @@ function sha256(bytes: Uint8Array): string {
 
 /**
  * Reads every in-scope table into the logical layout. `render_cache`,
- * `widget_previews`, and the Immich cache are intentionally excluded.
+ * `widget_previews`, `dashboard_previews`, and the Immich cache are
+ * intentionally excluded (all regenerable caches, never read here).
  *
  * Two always-on secret exclusions, independent of the chosen {@link SecretMode}
  * (decided with the project owner):

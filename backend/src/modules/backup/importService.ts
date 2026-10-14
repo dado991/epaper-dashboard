@@ -259,12 +259,15 @@ function insertAll(sqlite: Database.Database, data: LogicalData): void {
 
 /**
  * Deletes every in-scope row in reverse-FK order plus the regenerable
- * `render_cache` / `widget_previews` tables, so the subsequent inserts never
- * hit a foreign-key violation and the regenerables are left empty (Req 10.7).
+ * `render_cache` / `widget_previews` / `dashboard_previews` tables, so the
+ * subsequent inserts never hit a foreign-key violation and the regenerables are
+ * left empty (Req 10.7).
  *
  * `render_cache` references `dashboards` + `devices`; `widget_previews`
- * references `widgets` (ON DELETE cascade). Both must be cleared BEFORE their
- * parents are deleted, so they come first in the reverse order.
+ * references `widgets` and `dashboard_previews` references `dashboards` (both
+ * ON DELETE cascade). All must be cleared BEFORE their parents are deleted, so
+ * they come first in the reverse order. The emptied preview caches are refilled
+ * by the post-restore regeneration pass (and on the next save/render).
  *
  * This runs INSIDE the transaction callback.
  */
@@ -273,6 +276,7 @@ function deleteAll(sqlite: Database.Database): void {
   const deleteOrder = [
     'render_cache',
     'widget_previews',
+    'dashboard_previews',
     'schedules',
     'dashboard_widgets',
     'device_pages',

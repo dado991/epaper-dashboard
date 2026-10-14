@@ -52,7 +52,14 @@ import { transformToCurrent, type SkippedItem } from './transform.js';
 import { validateArchive } from './validate.js';
 
 /** The ordered phases a restore passes through. */
-export type RestorePhase = 'validate' | 'transform' | 'snapshot' | 'quiesce' | 'apply' | 'finalize';
+export type RestorePhase =
+  | 'validate'
+  | 'transform'
+  | 'snapshot'
+  | 'quiesce'
+  | 'apply'
+  | 'finalize'
+  | 'regenerate';
 
 /** Terminal/transient status of a restore job. */
 export type RestoreStatus = 'running' | 'completed' | 'failed' | 'needs-confirmation';
@@ -138,7 +145,24 @@ export interface RestoreDeps {
    * are signed with a key that never travelled in any backup. May be async.
    */
   regenerateSessionSecret: SessionSecretRegenerator;
+  /**
+   * Repopulates the regenerable preview caches (`widget_previews`,
+   * `dashboard_previews`) that the apply wiped, so the Widgets/Dashboards lists
+   * have thumbnails immediately after a restore (Req 10.7 — "regenerate on
+   * demand", here proactively). Runs in the `regenerate` phase AFTER the apply
+   * commits; it is best-effort and must never throw (a preview is regenerable,
+   * and the restore has already succeeded). Optional: when omitted (e.g. a
+   * render service is not wired), the phase is skipped. May be async.
+   */
+  regeneratePreviews?: PreviewRegenerator;
 }
+
+/**
+ * A hook that re-renders every widget and dashboard preview after a restore,
+ * repopulating the wiped preview caches. Best-effort: it resolves even if some
+ * individual previews fail, and the restore does not fail if it rejects.
+ */
+export type PreviewRegenerator = () => void | Promise<void>;
 
 /**
  * A hook that re-seeds the session-signing secret into the (now-empty)
@@ -295,6 +319,7 @@ async function runRestore(
     invalidateSessions,
     resumeScheduler,
     regenerateSessionSecret,
+    regeneratePreviews,
   } = deps;
 
   // Record the start of the restore (Req 13.1). Fire-and-forget, no secrets.
@@ -396,6 +421,25 @@ async function runRestore(
     await invalidateSessions();
     recordEvent(db, { type: 'restore-completed', description: 'Restore completed' });
     step(job, 'finalize', 'Restore completed');
+
+    // ── Phase 7: regenerate preview caches (best-effort, non-fatal) ─────────
+    // The apply wiped `widget_previews` / `dashboard_previews`; refill them so
+    // the lists show thumbnails right away. The restore has ALREADY succeeded,
+    // so any failure here is logged on the step and swallowed — it never flips
+    // the job to `failed` (Req 10.7). Skipped when no regenerator is wired.
+    if (regeneratePreviews) {
+      step(job, 'regenerate', 'Regenerating widget and dashboard previews');
+      try {
+        await regeneratePreviews();
+        step(job, 'regenerate', 'Preview regeneration complete');
+      } catch (err) {
+        step(
+          job,
+          'regenerate',
+          `Preview regeneration encountered an error (restore already succeeded): ${summarizeError(err)}`,
+        );
+      }
+    }
 
     job.status = 'completed';
   } catch (err: unknown) {

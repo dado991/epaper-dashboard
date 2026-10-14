@@ -225,6 +225,36 @@ export function regenerateWidgetPreview(
   regenerateInFlight.set(widgetId, promise);
 }
 
+/**
+ * Awaitable variant of {@link regenerateWidgetPreview}: regenerates a widget's
+ * persisted preview and resolves when the (download +) render + upsert
+ * completes. Shares the same in-flight guard, so a concurrent fire-and-forget
+ * regeneration for the same widget is joined rather than duplicated.
+ *
+ * Used by the post-restore regeneration pass, which needs to await completion
+ * and bound its own concurrency (the fire-and-forget `regenerateWidgetPreview`
+ * returns void). Never throws: `doRegenerateWidgetPreview` logs and swallows
+ * render failures so one bad widget cannot abort the pass.
+ */
+export function regenerateWidgetPreviewNow(
+  db: DbClient,
+  widgetId: number,
+  widgetType: string,
+  config: unknown,
+  options: WidgetPreviewRendererOptions,
+): Promise<void> {
+  const existing = regenerateInFlight.get(widgetId);
+  if (existing) return existing;
+
+  const promise = doRegenerateWidgetPreview(db, widgetId, widgetType, config, options).finally(
+    () => {
+      regenerateInFlight.delete(widgetId);
+    },
+  );
+  regenerateInFlight.set(widgetId, promise);
+  return promise;
+}
+
 async function doRegenerateWidgetPreview(
   db: DbClient,
   widgetId: number,

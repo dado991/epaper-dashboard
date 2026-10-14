@@ -3,6 +3,8 @@ import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { recordEvent } from '../events/recorder.js';
 import { markStaleForDashboards } from '../render/cacheInvalidation.js';
+import type { DashboardRenderer } from '../render/dashboardRenderer.js';
+import { PREVIEW_DEVICE_LARGE } from '../render/pipeline.js';
 import { getSlotCount } from './layoutTemplates.js';
 
 // ─── Error classes ──────────────────────────────────────────────────────────
@@ -170,16 +172,39 @@ export async function createDashboard(db: DbClient, input: CreateDashboardInput)
 }
 
 export async function listDashboards(db: DbClient) {
-  const rows = await db.query.dashboards.findMany();
-  return rows.map(formatDashboard);
+  const rows = await db
+    .select({
+      dashboard: schema.dashboards,
+      previewGeneratedAt: schema.dashboardPreviews.generatedAt,
+    })
+    .from(schema.dashboards)
+    .leftJoin(
+      schema.dashboardPreviews,
+      eq(schema.dashboards.id, schema.dashboardPreviews.dashboardId),
+    );
+
+  return rows.map((r) => ({
+    ...formatDashboard(r.dashboard),
+    previewGeneratedAt: r.previewGeneratedAt ?? null,
+  }));
 }
 
 export async function getDashboard(db: DbClient, id: number) {
-  const dashboard = await db.query.dashboards.findFirst({
-    where: eq(schema.dashboards.id, id),
-  });
-  if (!dashboard) throw new DashboardNotFoundError(id);
-  return formatDashboard(dashboard);
+  const rows = await db
+    .select({
+      dashboard: schema.dashboards,
+      previewGeneratedAt: schema.dashboardPreviews.generatedAt,
+    })
+    .from(schema.dashboards)
+    .leftJoin(
+      schema.dashboardPreviews,
+      eq(schema.dashboards.id, schema.dashboardPreviews.dashboardId),
+    )
+    .where(eq(schema.dashboards.id, id));
+
+  const row = rows[0];
+  if (!row) throw new DashboardNotFoundError(id);
+  return { ...formatDashboard(row.dashboard), previewGeneratedAt: row.previewGeneratedAt ?? null };
 }
 
 /**
@@ -532,4 +557,89 @@ function formatDashboard(row: typeof schema.dashboards.$inferSelect) {
     ...rest,
     refreshIntervalMinutes: Math.round(refreshIntervalSeconds / 60),
   };
+}
+
+
+// ─── Dashboard list-thumbnail preview (regenerable cache) ────────────────────
+
+/**
+ * Module-level in-flight guard for persisted dashboard-preview regeneration,
+ * keyed by dashboardId. Concurrent regenerate calls for the same dashboard join
+ * the existing promise rather than starting a duplicate render. Mirrors the
+ * widgets service's `regenerateInFlight` guard; independent of the
+ * DashboardRenderer's own per-(dashboard,device) in-flight map.
+ */
+const dashboardPreviewInFlight = new Map<number, Promise<void>>();
+
+/** Exposed for testing: clears the dashboard-preview in-flight guard. */
+export function _clearDashboardPreviewInFlight(): void {
+  dashboardPreviewInFlight.clear();
+}
+
+/**
+ * Regenerates a dashboard's persisted list-thumbnail preview (the Dashboards
+ * list reads this via `GET /api/dashboards/:id/preview.png`).
+ *
+ * The preview is rendered on the generic "dumb" preview device
+ * ({@link PREVIEW_DEVICE_LARGE} — full-colour 800x480, the same profile the
+ * edit-menu live preview uses), via `renderer.renderPreview`, so it never reads
+ * or writes the real per-(dashboard,device) `render_cache` and works even when
+ * no device is assigned. The resulting PNG is upserted into `dashboard_previews`
+ * (REGENERABLE: excluded from backups, wiped on restore, refilled on save and
+ * by the post-restore regeneration pass).
+ *
+ * Awaitable (returns a promise) so the restore regeneration pass can bound its
+ * concurrency; the on-save callers use {@link triggerDashboardPreviewRegen} for
+ * fire-and-forget behaviour. Never throws: a render failure is logged and the
+ * previous preview row (if any) is left intact.
+ */
+export async function regenerateDashboardPreview(
+  db: DbClient,
+  dashboardId: number,
+  renderer: DashboardRenderer,
+): Promise<void> {
+  const existing = dashboardPreviewInFlight.get(dashboardId);
+  if (existing) return existing;
+
+  const work = (async () => {
+    try {
+      const image = await renderer.renderPreview(dashboardId, PREVIEW_DEVICE_LARGE);
+      if (!image) {
+        // Missing dashboard/layout or a render failure — renderPreview already
+        // logged the reason. Leave any existing preview row untouched.
+        return;
+      }
+      const generatedAt = new Date().toISOString();
+      await db
+        .insert(schema.dashboardPreviews)
+        .values({ dashboardId, imageData: image, generatedAt })
+        .onConflictDoUpdate({
+          target: schema.dashboardPreviews.dashboardId,
+          set: { imageData: image, generatedAt },
+        });
+    } catch {
+      // Fire-and-forget semantics: a persisted-preview failure must never break
+      // the triggering save/restore. The error is intentionally swallowed here
+      // (renderPreview logs render-level failures).
+    } finally {
+      dashboardPreviewInFlight.delete(dashboardId);
+    }
+  })();
+
+  dashboardPreviewInFlight.set(dashboardId, work);
+  return work;
+}
+
+/**
+ * Fire-and-forget wrapper around {@link regenerateDashboardPreview} for the
+ * on-save call sites (create/update/clone/slot-assign/slot-remove), mirroring
+ * the widgets service's fire-and-forget preview regeneration. Returns
+ * immediately; errors are handled inside and never surface to the caller.
+ */
+export function triggerDashboardPreviewRegen(
+  db: DbClient,
+  dashboardId: number,
+  renderer: DashboardRenderer,
+): void {
+  void regenerateDashboardPreview(db, dashboardId, renderer);
 }

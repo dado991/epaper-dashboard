@@ -3,6 +3,13 @@ CREATE TABLE `app_config` (
 	`value` text NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE `dashboard_previews` (
+	`dashboard_id` integer PRIMARY KEY NOT NULL,
+	`image_data` blob NOT NULL,
+	`generated_at` text NOT NULL,
+	FOREIGN KEY (`dashboard_id`) REFERENCES `dashboards`(`id`) ON UPDATE no action ON DELETE cascade
+);
+--> statement-breakpoint
 CREATE TABLE `dashboard_widgets` (
 	`dashboard_id` integer NOT NULL,
 	`widget_id` integer NOT NULL,

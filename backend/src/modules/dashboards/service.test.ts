@@ -18,6 +18,8 @@ import {
   SlotIndexOutOfRangeError,
   updateDashboard,
   WidgetNotFoundError,
+  regenerateDashboardPreview,
+  _clearDashboardPreviewInFlight,
 } from './service.js';
 import {
   getSlotCount,
@@ -25,6 +27,8 @@ import {
   LAYOUT_TEMPLATE_KEYS,
   type LayoutTemplateKey,
 } from './layoutTemplates.js';
+import type { DashboardRenderer } from '../render/dashboardRenderer.js';
+import { PREVIEW_DEVICE_LARGE, type DeviceRenderProfile } from '../render/pipeline.js';
 
 describe('layoutTemplates', () => {
   it('all template keys are recognized as valid', () => {
@@ -827,5 +831,118 @@ describe('dashboard service: refreshIntervalMinutes', () => {
 
     const fetched = await getDashboard(db, created.id);
     expect(fetched.refreshIntervalMinutes).toBe(720);
+  });
+});
+
+describe('dashboard service: persisted list-thumbnail preview', () => {
+  let db: DbClient;
+  let cleanup: () => void;
+
+  beforeEach(() => {
+    const created = createTestDb();
+    db = created.db;
+    cleanup = created.cleanup;
+    _clearDashboardPreviewInFlight();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  async function createSingle(name = 'Dash') {
+    return createDashboard(db, {
+      name,
+      layoutId: await builtinLayoutId(db, 'single'),
+      orientation: 'landscape',
+    });
+  }
+
+  /**
+   * A minimal stub standing in for the DashboardRenderer: only `renderPreview`
+   * is exercised by the preview-regen path. It records the (dashboardId,
+   * profile) it was called with and returns the configured bytes (or null).
+   */
+  function stubRenderer(image: Buffer | null): {
+    renderer: DashboardRenderer;
+    calls: Array<{ dashboardId: number; profile: DeviceRenderProfile }>;
+  } {
+    const calls: Array<{ dashboardId: number; profile: DeviceRenderProfile }> = [];
+    const renderer = {
+      renderPreview: async (dashboardId: number, profile: DeviceRenderProfile) => {
+        calls.push({ dashboardId, profile });
+        return image;
+      },
+    } as unknown as DashboardRenderer;
+    return { renderer, calls };
+  }
+
+  async function previewRow(dashboardId: number) {
+    return db.query.dashboardPreviews.findFirst({
+      where: eq(schema.dashboardPreviews.dashboardId, dashboardId),
+    });
+  }
+
+  it('renders on the Large generic preview device and upserts into dashboard_previews', async () => {
+    const dashboard = await createSingle();
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const { renderer, calls } = stubRenderer(png);
+
+    await regenerateDashboardPreview(db, dashboard.id, renderer);
+
+    // Rendered once, on the generic "dumb" preview device (full-colour 800x480).
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.dashboardId).toBe(dashboard.id);
+    expect(calls[0]!.profile).toEqual(PREVIEW_DEVICE_LARGE);
+
+    const row = await previewRow(dashboard.id);
+    expect(row).toBeDefined();
+    expect(Buffer.from(row!.imageData).equals(png)).toBe(true);
+    expect(row!.generatedAt).toBeTruthy();
+  });
+
+  it('overwrites the previous preview on a second regeneration (upsert)', async () => {
+    const dashboard = await createSingle();
+
+    await regenerateDashboardPreview(db, dashboard.id, stubRenderer(Buffer.from([1])).renderer);
+    _clearDashboardPreviewInFlight();
+    await regenerateDashboardPreview(db, dashboard.id, stubRenderer(Buffer.from([2, 2])).renderer);
+
+    const rows = await db.query.dashboardPreviews.findMany({
+      where: eq(schema.dashboardPreviews.dashboardId, dashboard.id),
+    });
+    expect(rows).toHaveLength(1);
+    expect(Buffer.from(rows[0]!.imageData).equals(Buffer.from([2, 2]))).toBe(true);
+  });
+
+  it('leaves no row (and does not throw) when the render returns null', async () => {
+    const dashboard = await createSingle();
+
+    await expect(
+      regenerateDashboardPreview(db, dashboard.id, stubRenderer(null).renderer),
+    ).resolves.toBeUndefined();
+
+    expect(await previewRow(dashboard.id)).toBeUndefined();
+  });
+
+  it('surfaces previewGeneratedAt in getDashboard and listDashboards', async () => {
+    const dashboard = await createSingle('Has Preview');
+    // No preview yet → null.
+    expect((await getDashboard(db, dashboard.id)).previewGeneratedAt).toBeNull();
+
+    await regenerateDashboardPreview(db, dashboard.id, stubRenderer(Buffer.from([9])).renderer);
+
+    const fetched = await getDashboard(db, dashboard.id);
+    expect(fetched.previewGeneratedAt).toBeTruthy();
+
+    const listed = await listDashboards(db);
+    const entry = listed.find((d) => d.id === dashboard.id)!;
+    expect(entry.previewGeneratedAt).toBe(fetched.previewGeneratedAt);
+  });
+
+  it('reports null previewGeneratedAt for a dashboard with no preview in listDashboards', async () => {
+    await createSingle('No Preview');
+    const listed = await listDashboards(db);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]!.previewGeneratedAt).toBeNull();
   });
 });

@@ -37,9 +37,12 @@ function openDashboard(id: number) {
   router.push(`/dashboards/${id}/edit`);
 }
 
-function previewUrl(id: number): string {
-  const bust = previewCacheBust.value[id];
-  return `/api/dashboards/${id}/preview.png${bust ? '?t=' + encodeURIComponent(bust) : ''}`;
+function previewUrl(dashboard: Dashboard): string {
+  // Prefer a local post-regenerate override, else the persisted preview's
+  // generatedAt (mirrors the Widgets list), so the thumbnail refreshes whenever
+  // the backend regenerates it (on save or the post-restore pass).
+  const bust = previewCacheBust.value[dashboard.id] ?? dashboard.previewGeneratedAt ?? undefined;
+  return `/api/dashboards/${dashboard.id}/preview.png${bust ? '?t=' + encodeURIComponent(bust) : ''}`;
 }
 
 const previewHidden = ref<Record<number, boolean>>({});
@@ -89,7 +92,7 @@ onMounted(fetchDashboards);
         <div class="card-preview">
           <img
             v-if="!previewHidden[dashboard.id]"
-            :src="previewUrl(dashboard.id)"
+            :src="previewUrl(dashboard)"
             :alt="`Preview of ${dashboard.name}`"
             :key="previewCacheBust[dashboard.id] || 'initial'"
             class="preview-img"
