@@ -148,7 +148,9 @@ describe('openMeteoSubProvider.fetch', () => {
   });
 
   it('throws on a non-200 response', async () => {
-    globalThis.fetch = vi.fn(async () => new Response('nope', { status: 500 })) as typeof globalThis.fetch;
+    globalThis.fetch = vi.fn(
+      async () => new Response('nope', { status: 500 }),
+    ) as typeof globalThis.fetch;
     await expect(openMeteoSubProvider.fetch(openMeteoConfig(), enCtx)).rejects.toThrow(
       /Open-Meteo API error: 500/,
     );
@@ -211,7 +213,9 @@ describe('meteoAmSubProvider.fetch', () => {
   });
 
   it('throws on a non-200 response', async () => {
-    globalThis.fetch = vi.fn(async () => new Response('nope', { status: 503 })) as typeof globalThis.fetch;
+    globalThis.fetch = vi.fn(
+      async () => new Response('nope', { status: 503 }),
+    ) as typeof globalThis.fetch;
     await expect(meteoAmSubProvider.fetch(meteoAmConfig(), enCtx)).rejects.toThrow(
       /MeteoAM API error: 503/,
     );

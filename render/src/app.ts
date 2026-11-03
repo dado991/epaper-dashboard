@@ -25,8 +25,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     logger: options.logger ?? true,
   });
 
-  const manager =
-    options.browserManager ?? new BrowserManager(options.browserManagerOptions);
+  const manager = options.browserManager ?? new BrowserManager(options.browserManagerOptions);
 
   // Expose the manager on the app for lifecycle management (e.g. shutdown).
   app.decorate('browserManager', manager);

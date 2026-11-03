@@ -285,13 +285,7 @@ describe('PREVIEW_DEVICE_SMALL / PREVIEW_DEVICE_LARGE', () => {
 
 describe('conversion-algorithm and color-model value sets', () => {
   it('COLOR_MODELS covers the full device color-model set', () => {
-    expect([...COLOR_MODELS]).toEqual([
-      '1bit-mono',
-      'gray-4',
-      'gray-16',
-      '7-color',
-      'full-color',
-    ]);
+    expect([...COLOR_MODELS]).toEqual(['1bit-mono', 'gray-4', 'gray-16', '7-color', 'full-color']);
   });
 
   it('CONVERSION_ALGORITHMS covers the full device algorithm set', () => {
@@ -369,9 +363,7 @@ describe('convertForProfile', () => {
           raw[idx + 2] = 128; // constant B
         }
       }
-      return sharp(raw, { raw: { width, height, channels } })
-        .png()
-        .toBuffer();
+      return sharp(raw, { raw: { width, height, channels } }).png().toBuffer();
     }
 
     for (const profile of [PREVIEW_DEVICE_SMALL, PREVIEW_DEVICE_LARGE]) {

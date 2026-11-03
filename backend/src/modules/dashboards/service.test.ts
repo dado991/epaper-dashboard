@@ -460,9 +460,9 @@ describe('dashboard service: layoutId swap — properties', () => {
         for (let i = 0; i < slotCount; i++) {
           await assignWidgetToSlot(db, dashboard.id, i, widget.id);
         }
-        await expect(
-          assignWidgetToSlot(db, dashboard.id, slotCount, widget.id),
-        ).rejects.toThrow(SlotIndexOutOfRangeError);
+        await expect(assignWidgetToSlot(db, dashboard.id, slotCount, widget.id)).rejects.toThrow(
+          SlotIndexOutOfRangeError,
+        );
 
         // Clean up for the next iteration (shared db across the property run).
         await db
@@ -506,10 +506,7 @@ describe('dashboard service: layoutId swap — properties', () => {
         // Retained indices are exactly 0..min(fromCount,toCount)-1.
         const remaining = await listDashboardWidgets(db, dashboard.id);
         const retained = remaining.map((r) => r.slotIndex).sort((a, b) => a - b);
-        const expectedRetained = Array.from(
-          { length: Math.min(fromCount, toCount) },
-          (_, i) => i,
-        );
+        const expectedRetained = Array.from({ length: Math.min(fromCount, toCount) }, (_, i) => i);
         expect(retained).toEqual(expectedRetained);
 
         // Cleanup for the next iteration.

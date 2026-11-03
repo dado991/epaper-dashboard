@@ -202,11 +202,9 @@ export function registerSettingsRoutes(app: FastifyInstance, db: DbClient): void
         typeof body.eventRetentionHours !== 'number' ||
         !isValidRetention(body.eventRetentionHours)
       ) {
-        return reply
-          .code(400)
-          .send({
-            error: 'eventRetentionHours must be one of the allowed values (12, 24, 72, 168)',
-          });
+        return reply.code(400).send({
+          error: 'eventRetentionHours must be one of the allowed values (12, 24, 72, 168)',
+        });
       }
       patch.eventRetentionHours = body.eventRetentionHours;
     }

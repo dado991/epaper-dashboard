@@ -105,12 +105,17 @@ describe('computeCountdown', () => {
 });
 
 describe('countdownProvider.fetch', () => {
-  const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
+  const ctx = {
+    timezone: 'UTC',
+    unitSystem: 'metric' as const,
+    language: 'en' as const,
+    locale: 'en' as const,
+  };
 
   it('rejects an invalid target date', async () => {
-    await expect(
-      countdownProvider.fetch({ targetDate: 'not-a-date' }, ctx),
-    ).rejects.toThrow('Invalid targetDate');
+    await expect(countdownProvider.fetch({ targetDate: 'not-a-date' }, ctx)).rejects.toThrow(
+      'Invalid targetDate',
+    );
   });
 
   it('resolves with a valid countdown for a future date', async () => {

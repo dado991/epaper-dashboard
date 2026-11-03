@@ -9,11 +9,7 @@ import {
   deleteDevice,
   regenerateDeviceToken,
 } from '../devices/service.js';
-import {
-  createDashboard,
-  updateDashboard,
-  deleteDashboard,
-} from '../dashboards/service.js';
+import { createDashboard, updateDashboard, deleteDashboard } from '../dashboards/service.js';
 import { createWidget, updateWidget, deleteWidget } from '../widgets/service.js';
 import type { DbClient } from '../../db/client.js';
 import type { EventType } from './eventTypes.js';
@@ -220,9 +216,7 @@ describe('lifecycle + token-refresh event mapping (Property 7)', () => {
   const kindOperationArb: fc.Arbitrary<{ kind: EntityKind; operation: string }> = fc
     .constantFrom(...entityKinds)
     .chain((kind) =>
-      fc
-        .constantFrom(...operationsByKind[kind])
-        .map((operation) => ({ kind, operation })),
+      fc.constantFrom(...operationsByKind[kind]).map((operation) => ({ kind, operation })),
     );
 
   it('records exactly one mapped event with the acting entity id for every operation', async () => {

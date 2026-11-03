@@ -99,10 +99,10 @@ describe('BrowserManager', () => {
       height: 480,
       deviceScaleFactor: 1,
     });
-    expect(mockPage.goto).toHaveBeenCalledWith(
-      'http://backend:8082/internal/render/1',
-      { waitUntil: 'networkidle0', timeout: 30_000 },
-    );
+    expect(mockPage.goto).toHaveBeenCalledWith('http://backend:8082/internal/render/1', {
+      waitUntil: 'networkidle0',
+      timeout: 30_000,
+    });
     expect(mockPage.screenshot).toHaveBeenCalledWith({ type: 'png', fullPage: true });
     expect(mockPage.close).toHaveBeenCalledTimes(1);
     expect(result.screenshot).toBeInstanceOf(Buffer);
@@ -209,9 +209,9 @@ describe('BrowserManager', () => {
     const manager = new BrowserManager({ idleTimeoutMs: 60_000 });
     await manager.shutdown();
 
-    await expect(
-      manager.render({ url: 'http://x/1', width: 800, height: 480 }),
-    ).rejects.toThrow('BrowserManager is closed');
+    await expect(manager.render({ url: 'http://x/1', width: 800, height: 480 })).rejects.toThrow(
+      'BrowserManager is closed',
+    );
   });
 
   it('rejects pending jobs on shutdown', async () => {
@@ -219,7 +219,10 @@ describe('BrowserManager', () => {
     // Make goto block indefinitely
     let blockResolve: (() => void) | undefined = undefined;
     mockPage.goto.mockImplementation(
-      () => new Promise<void>((r) => { blockResolve = r; }),
+      () =>
+        new Promise<void>((r) => {
+          blockResolve = r;
+        }),
     );
 
     const manager = new BrowserManager({ idleTimeoutMs: 60_000 });

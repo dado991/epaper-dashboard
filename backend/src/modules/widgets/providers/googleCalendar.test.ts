@@ -10,7 +10,12 @@ const fixtureIcs = readFileSync(
   'utf-8',
 );
 
-const ctx: ProviderContext = { timezone: 'Europe/Rome', unitSystem: 'metric', language: 'en', locale: 'en' };
+const ctx: ProviderContext = {
+  timezone: 'Europe/Rome',
+  unitSystem: 'metric',
+  language: 'en',
+  locale: 'en',
+};
 
 describe('extractEvents', () => {
   // Use a "now" that places us on 2025-08-20 at 08:00 UTC,
@@ -19,7 +24,14 @@ describe('extractEvents', () => {
   const now = new Date('2025-08-20T08:00:00Z');
 
   it('extracts a normal single event within the window', () => {
-    const events = extractEvents(fixtureIcs, 'Europe/Rome', 20, 7, { language: 'en', locale: 'en' }, now);
+    const events = extractEvents(
+      fixtureIcs,
+      'Europe/Rome',
+      20,
+      7,
+      { language: 'en', locale: 'en' },
+      now,
+    );
     const teamMeeting = events.find((e) => e.summary === 'Team Meeting');
 
     expect(teamMeeting).toBeDefined();
@@ -30,7 +42,14 @@ describe('extractEvents', () => {
   });
 
   it('detects all-day events correctly', () => {
-    const events = extractEvents(fixtureIcs, 'Europe/Rome', 20, 7, { language: 'en', locale: 'en' }, now);
+    const events = extractEvents(
+      fixtureIcs,
+      'Europe/Rome',
+      20,
+      7,
+      { language: 'en', locale: 'en' },
+      now,
+    );
     const holiday = events.find((e) => e.summary === 'Company Holiday');
 
     expect(holiday).toBeDefined();
@@ -43,7 +62,14 @@ describe('extractEvents', () => {
   });
 
   it('expands recurring events within the window', () => {
-    const events = extractEvents(fixtureIcs, 'Europe/Rome', 50, 7, { language: 'en', locale: 'en' }, now);
+    const events = extractEvents(
+      fixtureIcs,
+      'Europe/Rome',
+      50,
+      7,
+      { language: 'en', locale: 'en' },
+      now,
+    );
     const standups = events.filter((e) => e.summary === 'Daily Standup');
 
     // The recurring event starts 2025-08-18 daily for 30 occurrences.
@@ -63,19 +89,40 @@ describe('extractEvents', () => {
     // The "Past Event" at 2025-08-25 is actually within the 7-day window
     // Let's use a "now" where it would be in the past
     const laterNow = new Date('2025-08-26T00:00:00Z');
-    const events = extractEvents(fixtureIcs, 'Europe/Rome', 20, 3, { language: 'en', locale: 'en' }, laterNow);
+    const events = extractEvents(
+      fixtureIcs,
+      'Europe/Rome',
+      20,
+      3,
+      { language: 'en', locale: 'en' },
+      laterNow,
+    );
     const pastEvent = events.find((e) => e.summary === 'Past Event');
 
     expect(pastEvent).toBeUndefined();
   });
 
   it('respects maxEvents limit', () => {
-    const events = extractEvents(fixtureIcs, 'Europe/Rome', 3, 7, { language: 'en', locale: 'en' }, now);
+    const events = extractEvents(
+      fixtureIcs,
+      'Europe/Rome',
+      3,
+      7,
+      { language: 'en', locale: 'en' },
+      now,
+    );
     expect(events.length).toBeLessThanOrEqual(3);
   });
 
   it('returns events sorted by start time', () => {
-    const events = extractEvents(fixtureIcs, 'Europe/Rome', 50, 7, { language: 'en', locale: 'en' }, now);
+    const events = extractEvents(
+      fixtureIcs,
+      'Europe/Rome',
+      50,
+      7,
+      { language: 'en', locale: 'en' },
+      now,
+    );
 
     for (let i = 1; i < events.length; i++) {
       const prevStart = new Date(events[i - 1]!.start).getTime();
@@ -89,14 +136,28 @@ describe('extractEvents', () => {
 VERSION:2.0
 PRODID:-//Test//Test//EN
 END:VCALENDAR`;
-    const events = extractEvents(emptyIcs, 'Europe/Rome', 10, 7, { language: 'en', locale: 'en' }, now);
+    const events = extractEvents(
+      emptyIcs,
+      'Europe/Rome',
+      10,
+      7,
+      { language: 'en', locale: 'en' },
+      now,
+    );
     expect(events).toEqual([]);
   });
 
   it('respects daysAhead parameter', () => {
     // With only 1 day ahead from 2025-08-20T08:00Z, the window ends at 2025-08-21T08:00Z
     // Only the normal event (2025-08-20T10:00Z) and recurring standups on 2025-08-20 and 2025-08-21 should be included
-    const events = extractEvents(fixtureIcs, 'Europe/Rome', 50, 1, { language: 'en', locale: 'en' }, now);
+    const events = extractEvents(
+      fixtureIcs,
+      'Europe/Rome',
+      50,
+      1,
+      { language: 'en', locale: 'en' },
+      now,
+    );
     const holiday = events.find((e) => e.summary === 'Company Holiday');
     // Company Holiday is on 2025-08-22, outside the 1-day window
     expect(holiday).toBeUndefined();
@@ -114,9 +175,7 @@ describe('googleCalendarProvider.fetch', () => {
 
   it('fetches the ICS URL and returns parsed events', async () => {
     const mockFetch = vi.mocked(globalThis.fetch);
-    mockFetch.mockResolvedValueOnce(
-      new Response(fixtureIcs, { status: 200 }),
-    );
+    mockFetch.mockResolvedValueOnce(new Response(fixtureIcs, { status: 200 }));
 
     const config: GoogleCalendarConfig = {
       icsUrl: 'https://calendar.google.com/calendar/ical/test/basic.ics',
@@ -139,24 +198,22 @@ describe('googleCalendarProvider.fetch', () => {
 
   it('throws on HTTP error from ICS URL', async () => {
     const mockFetch = vi.mocked(globalThis.fetch);
-    mockFetch.mockResolvedValueOnce(
-      new Response('Not Found', { status: 404 }),
-    );
+    mockFetch.mockResolvedValueOnce(new Response('Not Found', { status: 404 }));
 
     const config: GoogleCalendarConfig = {
       icsUrl: 'https://example.com/not-found.ics',
     };
 
-    await expect(
-      googleCalendarProvider.fetch(config, ctx),
-    ).rejects.toThrow('Failed to fetch ICS URL: HTTP 404');
+    await expect(googleCalendarProvider.fetch(config, ctx)).rejects.toThrow(
+      'Failed to fetch ICS URL: HTTP 404',
+    );
   });
 
   it('throws when icsUrl is empty', async () => {
     const config: GoogleCalendarConfig = { icsUrl: '' };
-    await expect(
-      googleCalendarProvider.fetch(config, ctx),
-    ).rejects.toThrow('google_calendar provider requires an icsUrl config value');
+    await expect(googleCalendarProvider.fetch(config, ctx)).rejects.toThrow(
+      'google_calendar provider requires an icsUrl config value',
+    );
   });
 });
 

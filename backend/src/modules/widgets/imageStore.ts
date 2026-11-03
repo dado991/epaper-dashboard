@@ -81,7 +81,10 @@ export async function deleteImage(imagePath: string): Promise<void> {
  *
  * Returns `undefined` if the source file does not exist on disk.
  */
-export async function copyImage(sourcePath: string, newWidgetId: number): Promise<string | undefined> {
+export async function copyImage(
+  sourcePath: string,
+  newWidgetId: number,
+): Promise<string | undefined> {
   if (!existsSync(sourcePath)) return undefined;
 
   const ext = path.extname(sourcePath).slice(1); // e.g. 'png'

@@ -198,10 +198,12 @@ export function normalizeMetNoCondition(symbolCode: string): string {
   const base = symbolCode.replace(/_day|_night|_polartwilight/g, '');
   if (base.includes('thunder')) return 'thunderstorm';
   if (base.includes('sleet') || base.includes('snow')) return 'snow';
-  if (base.includes('rain') || base.includes('heavyrain') || base.includes('lightrain')) return 'rain';
+  if (base.includes('rain') || base.includes('heavyrain') || base.includes('lightrain'))
+    return 'rain';
   if (base.includes('drizzle')) return 'drizzle';
   if (base.includes('fog')) return 'fog';
-  if (base.includes('cloudy') || base.includes('partlycloudy') || base.includes('overcast')) return 'cloudy';
+  if (base.includes('cloudy') || base.includes('partlycloudy') || base.includes('overcast'))
+    return 'cloudy';
   if (base === 'clearsky' || base === 'fair') return 'clear';
   return 'cloudy';
 }
@@ -505,7 +507,8 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
     const hourly: WeatherHourlyEntry[] = [];
     for (const entry of forecastData.list ?? []) {
       if (hourly.length >= 8) break;
-      const time = typeof entry.dt === 'number' ? new Date(entry.dt * 1000).toISOString() : undefined;
+      const time =
+        typeof entry.dt === 'number' ? new Date(entry.dt * 1000).toISOString() : undefined;
       if (!time) continue;
       const cond = normalizeOwmCondition(entry.weather?.[0]?.id ?? 800);
       hourly.push({
@@ -545,9 +548,10 @@ export const openWeatherMapSubProvider: WeatherSubProvider = {
       temperature: Math.round(current.main?.temp ?? 0),
       feelsLike: Math.round(current.main?.feels_like ?? 0),
       humidity: current.main?.humidity ?? 0,
-      windSpeed: ctx.unitSystem === 'imperial'
-        ? Math.round((current.wind?.speed ?? 0) * 10) / 10
-        : Math.round((current.wind?.speed ?? 0) * 10) / 10,
+      windSpeed:
+        ctx.unitSystem === 'imperial'
+          ? Math.round((current.wind?.speed ?? 0) * 10) / 10
+          : Math.round((current.wind?.speed ?? 0) * 10) / 10,
       windDirection: current.wind?.deg ?? 0,
       condition,
       icon: conditionToIcon(condition),
@@ -615,7 +619,8 @@ export const metNoSubProvider: WeatherSubProvider = {
     const now = timeseries[0]!;
     const instant = now.data?.instant?.details ?? {};
     const next1h = now.data?.next_1_hours ?? {};
-    const symbolCode: string = next1h?.summary?.symbol_code ?? now.data?.next_6_hours?.summary?.symbol_code ?? 'cloudy';
+    const symbolCode: string =
+      next1h?.summary?.symbol_code ?? now.data?.next_6_hours?.summary?.symbol_code ?? 'cloudy';
     const condition = normalizeMetNoCondition(symbolCode);
 
     // MET always returns metric (Celsius, m/s). Convert if needed.
@@ -641,8 +646,9 @@ export const metNoSubProvider: WeatherSubProvider = {
       const day = dailyMap.get(date)!;
       const temp = entry.data?.instant?.details?.air_temperature;
       if (temp != null) day.temps.push(temp);
-      const sym = entry.data?.next_1_hours?.summary?.symbol_code
-        ?? entry.data?.next_6_hours?.summary?.symbol_code;
+      const sym =
+        entry.data?.next_1_hours?.summary?.symbol_code ??
+        entry.data?.next_6_hours?.summary?.symbol_code;
       if (sym) day.symbols.push(sym);
     }
 
@@ -728,7 +734,7 @@ export const metNoSubProvider: WeatherSubProvider = {
  */
 export function canonicalConditionDescription(canonical: string, language: Language): string {
   const table = MET_CONDITION_STRINGS[language] ?? MET_CONDITION_STRINGS.en;
-  return table[canonical] ?? (canonical.charAt(0).toUpperCase() + canonical.slice(1));
+  return table[canonical] ?? canonical.charAt(0).toUpperCase() + canonical.slice(1);
 }
 
 /** Builds the localized labels block shared by every sub-provider. */
@@ -932,8 +938,7 @@ export const meteoAmSubProvider: WeatherSubProvider = {
     const forecast: WeatherForecastEntry[] = [];
     for (const s of stats) {
       if (forecast.length >= 5) break;
-      const date =
-        typeof s.localDate === 'string' ? s.localDate.slice(0, 10) : undefined;
+      const date = typeof s.localDate === 'string' ? s.localDate.slice(0, 10) : undefined;
       if (!date || date === todayDate) continue;
       const maxC = Number(s.maxCelsius);
       const minC = Number(s.minCelsius);
@@ -1097,9 +1102,7 @@ export const weatherProvider: WidgetProvider<WeatherConfig, WeatherData> = {
 
     // ── Sun times row (sunrise/sunset) — auto-hides when unavailable ────────
     const sunTimesHtml =
-      config?.showSunTimes && (data.sunrise || data.sunset)
-        ? buildSunTimesHtml(data, labels)
-        : '';
+      config?.showSunTimes && (data.sunrise || data.sunset) ? buildSunTimesHtml(data, labels) : '';
 
     // ── Air-quality badge — auto-hides unless enabled AND data present ──────
     const airQualityHtml =

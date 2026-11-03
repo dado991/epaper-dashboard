@@ -69,7 +69,9 @@ describe('downloadAndStoreImage (Req 4.7)', () => {
     const png = await makePng(10, 20, 30);
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } })),
+      vi.fn(
+        async () => new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } }),
+      ),
     );
 
     const widgetId = await seedUrlWidget(db, 'http://example.com/a.png');
@@ -89,7 +91,9 @@ describe('downloadAndStoreImage (Req 4.7)', () => {
     const png = await makePng(1, 2, 3);
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } })),
+      vi.fn(
+        async () => new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } }),
+      ),
     );
 
     const widgetId = await seedUrlWidget(db, 'http://example.com/b.png');
@@ -113,13 +117,17 @@ describe('downloadAndStoreImage (Req 4.7)', () => {
 
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(first, { status: 200, headers: { 'Content-Type': 'image/png' } })),
+      vi.fn(
+        async () => new Response(first, { status: 200, headers: { 'Content-Type': 'image/png' } }),
+      ),
     );
     const r1 = await downloadAndStoreImage(db, widgetId, 'http://example.com/c.png');
 
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(second, { status: 200, headers: { 'Content-Type': 'image/png' } })),
+      vi.fn(
+        async () => new Response(second, { status: 200, headers: { 'Content-Type': 'image/png' } }),
+      ),
     );
     const r2 = await downloadAndStoreImage(db, widgetId, 'http://example.com/c.png');
 
@@ -132,9 +140,9 @@ describe('downloadAndStoreImage (Req 4.7)', () => {
       vi.fn(async () => new Response('nope', { status: 404, statusText: 'Not Found' })),
     );
     const widgetId = await seedUrlWidget(db, 'http://example.com/missing.png');
-    await expect(downloadAndStoreImage(db, widgetId, 'http://example.com/missing.png')).rejects.toThrow(
-      /HTTP 404/,
-    );
+    await expect(
+      downloadAndStoreImage(db, widgetId, 'http://example.com/missing.png'),
+    ).rejects.toThrow(/HTTP 404/);
   });
 
   it('throws when the downloaded bytes are not a valid image', async () => {
@@ -149,7 +157,9 @@ describe('downloadAndStoreImage (Req 4.7)', () => {
       ),
     );
     const widgetId = await seedUrlWidget(db, 'http://example.com/bad.png');
-    await expect(downloadAndStoreImage(db, widgetId, 'http://example.com/bad.png')).rejects.toThrow();
+    await expect(
+      downloadAndStoreImage(db, widgetId, 'http://example.com/bad.png'),
+    ).rejects.toThrow();
   });
 
   it('hashImageBytes is a stable sha256 hex digest', async () => {

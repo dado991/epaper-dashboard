@@ -267,9 +267,9 @@ describe('isTargetDue (Req 8.1)', () => {
   it('falls back to generatedAt for the age when checkedAt is null (Req 6.6)', () => {
     const oldGenerated = new Date(now.getTime() - 4000 * 1000).toISOString();
     // checkedAt null → use generatedAt (4000s old) ≥ 3600 → due.
-    expect(
-      isTargetDue({ stale: 0, checkedAt: null, generatedAt: oldGenerated }, 3600, now),
-    ).toBe(true);
+    expect(isTargetDue({ stale: 0, checkedAt: null, generatedAt: oldGenerated }, 3600, now)).toBe(
+      true,
+    );
 
     const recentGenerated = new Date(now.getTime() - 60 * 1000).toISOString();
     // checkedAt null → use generatedAt (60s old) < 3600 → not due.

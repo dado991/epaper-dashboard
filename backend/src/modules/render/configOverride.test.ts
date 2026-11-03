@@ -252,7 +252,10 @@ describe('GET /internal/widget-preview/:id — config override', () => {
     // The cached data text must NOT appear — static widgets never fall back.
     expect(html).not.toContain('cached-data-text');
     // render() was called with null data (fetch failed, no fallback).
-    expect(failingProvider.render).toHaveBeenCalledWith(null, expect.objectContaining({ text: 'stored-text' }));
+    expect(failingProvider.render).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({ text: 'stored-text' }),
+    );
   });
 
   // ── Requirement 5.3: no override → uses stored config normally ──

@@ -216,10 +216,7 @@ describe('financeProvider.fetch', () => {
     const spy = vi.fn();
     globalThis.fetch = spy as unknown as typeof globalThis.fetch;
     await expect(
-      financeProvider.fetch(
-        { apiKey: '', holdings: [{ symbol: 'AAPL' }] },
-        ctxFor('en'),
-      ),
+      financeProvider.fetch({ apiKey: '', holdings: [{ symbol: 'AAPL' }] }, ctxFor('en')),
     ).rejects.toThrow(/API key/);
     expect(spy).not.toHaveBeenCalled();
   });
@@ -234,8 +231,8 @@ describe('financeProvider.fetch', () => {
   });
 
   it('throws on a non-2xx status', async () => {
-    globalThis.fetch = vi.fn(async () =>
-      new Response('nope', { status: 429, statusText: 'Too Many Requests' }),
+    globalThis.fetch = vi.fn(
+      async () => new Response('nope', { status: 429, statusText: 'Too Many Requests' }),
     ) as unknown as typeof globalThis.fetch;
 
     await expect(
@@ -533,10 +530,7 @@ describe('Feature: new-widgets, Property 4: Wallet total correctness', () => {
   // A holding spec: a unique symbol, an optional quantity, a resolved price,
   // whether the symbol resolves, and a currency.
   const holdingSpecArb = fc.record({
-    quantity: fc.oneof(
-      fc.constant(undefined),
-      fc.integer({ min: 1, max: 1000 }),
-    ),
+    quantity: fc.oneof(fc.constant(undefined), fc.integer({ min: 1, max: 1000 })),
     price: fc.integer({ min: 1, max: 100_000 }).map((n) => n / 100), // 0.01..1000.00
     resolves: fc.boolean(),
   });
@@ -566,19 +560,11 @@ describe('Feature: new-widgets, Property 4: Wallet total correctness', () => {
             quoteResponse(results),
           ) as unknown as typeof globalThis.fetch;
 
-          const data = await financeProvider.fetch(
-            { apiKey: 'k', holdings },
-            ctxFor(language),
-          );
+          const data = await financeProvider.fetch({ apiKey: 'k', holdings }, ctxFor(language));
 
           // Reference: sum over holdings that resolve AND have a quantity.
-          const contributing = specs.filter(
-            (s) => s.resolves && typeof s.quantity === 'number',
-          );
-          const expectedTotal = contributing.reduce(
-            (sum, s) => sum + s.quantity! * s.price,
-            0,
-          );
+          const contributing = specs.filter((s) => s.resolves && typeof s.quantity === 'number');
+          const expectedTotal = contributing.reduce((sum, s) => sum + s.quantity! * s.price, 0);
 
           if (contributing.length === 0) {
             expect(data.walletTotal).toBeUndefined();
@@ -613,10 +599,7 @@ describe('Feature: new-widgets, Property 4: Wallet total correctness', () => {
             quoteResponse(results),
           ) as unknown as typeof globalThis.fetch;
 
-          const data = await financeProvider.fetch(
-            { apiKey: 'k', holdings },
-            ctxFor('en'),
-          );
+          const data = await financeProvider.fetch({ apiKey: 'k', holdings }, ctxFor('en'));
 
           const distinct = new Set(currencies);
           expect(data.walletTotal).toBeCloseTo(

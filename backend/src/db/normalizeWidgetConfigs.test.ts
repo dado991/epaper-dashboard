@@ -68,8 +68,7 @@ describe('normalizeWidgetConfigs', () => {
 
   function configOf(id: number): string {
     const row = sqlite.prepare('SELECT id, config FROM widgets WHERE id = ?').get(id) as
-      | WidgetConfigRow
-      | undefined;
+      WidgetConfigRow | undefined;
     expect(row, `missing widget ${id}`).toBeDefined();
     return row!.config;
   }

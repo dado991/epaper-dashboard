@@ -25,8 +25,8 @@ describe('applyThreshold', () => {
     const pixels = Buffer.from([0, 127, 128, 255]);
     const result = applyThreshold(pixels, 4, 1, 128);
 
-    expect(result[0]).toBe(0);   // 0 < 128 -> black
-    expect(result[1]).toBe(0);   // 127 < 128 -> black
+    expect(result[0]).toBe(0); // 0 < 128 -> black
+    expect(result[1]).toBe(0); // 127 < 128 -> black
     expect(result[2]).toBe(255); // 128 >= 128 -> white
     expect(result[3]).toBe(255); // 255 >= 128 -> white
   });
@@ -53,8 +53,8 @@ describe('applyThreshold', () => {
     const pixels = Buffer.from([50, 100, 150, 200]);
     const result = applyThreshold(pixels, 4, 1, 150);
 
-    expect(result[0]).toBe(0);   // 50 < 150
-    expect(result[1]).toBe(0);   // 100 < 150
+    expect(result[0]).toBe(0); // 50 < 150
+    expect(result[1]).toBe(0); // 100 < 150
     expect(result[2]).toBe(255); // 150 >= 150
     expect(result[3]).toBe(255); // 200 >= 150
   });

@@ -32,11 +32,7 @@ import {
 } from './templateEngine.js';
 import { getProvider } from '../widgets/providers/index.js';
 import { classifyDataSource } from '../widgets/dataSource.js';
-import {
-  buildRenderSnapshot,
-  takeSnapshot,
-  type RenderSnapshot,
-} from './renderSnapshot.js';
+import { buildRenderSnapshot, takeSnapshot, type RenderSnapshot } from './renderSnapshot.js';
 import type { ProviderContext } from '../widgets/providers/types.js';
 import type { Logger } from 'pino';
 

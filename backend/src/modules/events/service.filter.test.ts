@@ -62,10 +62,7 @@ describe('listEvents — filter soundness and completeness (Property 13)', () =>
 
   // Small id spaces so filters actually hit multiple events (and sometimes
   // miss). null models an unassociated reference.
-  const idOrNull = fc.oneof(
-    fc.constant<number | null>(null),
-    fc.integer({ min: 1, max: 3 }),
-  );
+  const idOrNull = fc.oneof(fc.constant<number | null>(null), fc.integer({ min: 1, max: 3 }));
 
   const eventArb: fc.Arbitrary<GenEvent> = fc.record({
     eventType: fc.constantFrom(...EVENT_TYPES),

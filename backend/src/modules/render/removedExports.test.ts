@@ -111,7 +111,7 @@ describe('single conversion value-set source: devices re-uses pipeline (Req 9.6)
     expect(devicesNs.CONVERSION_ALGORITHMS).toBeUndefined();
   });
 
-  it('the devices route validators are built from pipeline\'s authoritative arrays', async () => {
+  it("the devices route validators are built from pipeline's authoritative arrays", async () => {
     // The route layer derives its accept-sets from the pipeline arrays. Rather
     // than reach into the routes\' module-private Sets, assert the authoritative
     // arrays are the expected canonical membership — the routes consume exactly

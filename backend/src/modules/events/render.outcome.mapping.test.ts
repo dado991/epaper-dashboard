@@ -119,10 +119,7 @@ async function dashboardEvents(
   dashboardId: number,
 ): Promise<(typeof schema.events.$inferSelect)[]> {
   return db.query.events.findMany({
-    where: and(
-      eq(schema.events.eventType, eventType),
-      eq(schema.events.dashboardId, dashboardId),
-    ),
+    where: and(eq(schema.events.eventType, eventType), eq(schema.events.dashboardId, dashboardId)),
   });
 }
 
@@ -168,103 +165,111 @@ describe('dashboard render outcome event capture (Property 15)', () => {
   // **Feature: event-tracing, Property 15 (success branch).**
   //
   // **Validates: Requirements 12.1, 12.2, 12.5, 12.6**
-  it('success records exactly one dashboard-render-success with dashboardId and no secret', async () => {
-    await fc.assert(
-      fc.asyncProperty(fc.string({ minLength: 1, maxLength: 40 }), async (dashName) => {
-        const dashboardId = await seedDashboard(db, dashName);
-        const deviceId = await seedDevice(db);
-        // SUCCESS: fetcher returns a valid PNG; dashboard + device exist;
-        // pipeline succeeds => renderNow resolves to a Buffer.
-        const fetcher: RenderFetcher = vi.fn(async () => pngBuf);
-
-        const result = await renderer(fetcher).renderNow(dashboardId, deviceId);
-        await flushRecordEvent();
-
-        // renderNow returned a Buffer (non-null result => success path).
-        expect(result).not.toBeNull();
-
-        // Exactly one dashboard-render-success for this dashboard (Req 12.1/12.5).
-        const successes = await dashboardEvents(db, 'dashboard-render-success', dashboardId);
-        expect(successes).toHaveLength(1);
-        expect(successes[0]!.dashboardId).toBe(dashboardId);
-        // Render is device-scoped: the event carries the deviceId ref too
-        // (Req 3.5.1 — device context must be queryable, not just in text).
-        expect(successes[0]!.deviceId).toBe(deviceId);
-        expect(successes[0]!.description.length).toBeGreaterThan(0);
-
-        // No error event was recorded for this dashboard.
-        const errors = await dashboardEvents(db, 'dashboard-render-error', dashboardId);
-        expect(errors).toHaveLength(0);
-
-        // No secret leakage (Req 12.6): the description references only the id
-        // and fixed text — the sentinel must never appear.
-        expect(successes[0]!.description).not.toContain(SECRET_SENTINEL);
-
-        await cleanTables();
-      }),
-      { numRuns: NUM_RUNS },
-    );
-  }, TEST_TIMEOUT_MS);
-
-  // **Feature: event-tracing, Property 15 (failure branch).**
-  //
-  // **Validates: Requirements 12.2, 12.3, 12.4, 12.6**
-  it('failure records exactly one dashboard-render-error with dashboardId and a non-empty reason', async () => {
-    await fc.assert(
-      fc.asyncProperty(
-        fc.string({ minLength: 1, maxLength: 40 }),
-        // Randomly choose which failure-forcing path to exercise per iteration.
-        fc.constantFrom<'not-found' | 'throwing-fetcher'>('not-found', 'throwing-fetcher'),
-        async (dashName, mode) => {
-          let dashboardId: number;
-          let fetcher: RenderFetcher;
+  it(
+    'success records exactly one dashboard-render-success with dashboardId and no secret',
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(fc.string({ minLength: 1, maxLength: 40 }), async (dashName) => {
+          const dashboardId = await seedDashboard(db, dashName);
           const deviceId = await seedDevice(db);
-
-          if (mode === 'not-found') {
-            // Seed a dashboard so the DB is non-empty, then target a
-            // non-existent id => doRender returns null (dashboard not found).
-            const existingId = await seedDashboard(db, dashName);
-            dashboardId = existingId + 100_000;
-            fetcher = vi.fn(async () => pngBuf);
-          } else {
-            // Dashboard exists, but the fetcher throws => doRender catches and
-            // returns null. The thrown error text is bounded via String(err)
-            // and contains no secret we supplied.
-            dashboardId = await seedDashboard(db, dashName);
-            fetcher = vi.fn(async () => {
-              throw new Error('render service unreachable');
-            });
-          }
+          // SUCCESS: fetcher returns a valid PNG; dashboard + device exist;
+          // pipeline succeeds => renderNow resolves to a Buffer.
+          const fetcher: RenderFetcher = vi.fn(async () => pngBuf);
 
           const result = await renderer(fetcher).renderNow(dashboardId, deviceId);
           await flushRecordEvent();
 
-          // renderNow resolved to null (failure path — control flow unchanged).
-          expect(result).toBeNull();
+          // renderNow returned a Buffer (non-null result => success path).
+          expect(result).not.toBeNull();
 
-          // Exactly one dashboard-render-error for this dashboard (Req 12.2/12.5).
-          const errors = await dashboardEvents(db, 'dashboard-render-error', dashboardId);
-          expect(errors).toHaveLength(1);
-          expect(errors[0]!.dashboardId).toBe(dashboardId);
-          // The error event also carries the deviceId ref (Req 3.5.1).
-          expect(errors[0]!.deviceId).toBe(deviceId);
-
-          // Non-empty failure-reason summary beyond the fixed prefix (Req 12.3/12.4).
-          const prefix = 'Dashboard render failed: ';
-          expect(errors[0]!.description.startsWith(prefix)).toBe(true);
-          expect(errors[0]!.description.length).toBeGreaterThan(prefix.length);
-
-          // No success event was recorded for this dashboard.
+          // Exactly one dashboard-render-success for this dashboard (Req 12.1/12.5).
           const successes = await dashboardEvents(db, 'dashboard-render-success', dashboardId);
-          expect(successes).toHaveLength(0);
+          expect(successes).toHaveLength(1);
+          expect(successes[0]!.dashboardId).toBe(dashboardId);
+          // Render is device-scoped: the event carries the deviceId ref too
+          // (Req 3.5.1 — device context must be queryable, not just in text).
+          expect(successes[0]!.deviceId).toBe(deviceId);
+          expect(successes[0]!.description.length).toBeGreaterThan(0);
 
-          // No secret leakage (Req 12.6).
-          expect(errors[0]!.description).not.toContain(SECRET_SENTINEL);
+          // No error event was recorded for this dashboard.
+          const errors = await dashboardEvents(db, 'dashboard-render-error', dashboardId);
+          expect(errors).toHaveLength(0);
+
+          // No secret leakage (Req 12.6): the description references only the id
+          // and fixed text — the sentinel must never appear.
+          expect(successes[0]!.description).not.toContain(SECRET_SENTINEL);
 
           await cleanTables();
-        },
-      ),
-      { numRuns: NUM_RUNS },
-    );
-  }, TEST_TIMEOUT_MS);
+        }),
+        { numRuns: NUM_RUNS },
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  // **Feature: event-tracing, Property 15 (failure branch).**
+  //
+  // **Validates: Requirements 12.2, 12.3, 12.4, 12.6**
+  it(
+    'failure records exactly one dashboard-render-error with dashboardId and a non-empty reason',
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(
+          fc.string({ minLength: 1, maxLength: 40 }),
+          // Randomly choose which failure-forcing path to exercise per iteration.
+          fc.constantFrom<'not-found' | 'throwing-fetcher'>('not-found', 'throwing-fetcher'),
+          async (dashName, mode) => {
+            let dashboardId: number;
+            let fetcher: RenderFetcher;
+            const deviceId = await seedDevice(db);
+
+            if (mode === 'not-found') {
+              // Seed a dashboard so the DB is non-empty, then target a
+              // non-existent id => doRender returns null (dashboard not found).
+              const existingId = await seedDashboard(db, dashName);
+              dashboardId = existingId + 100_000;
+              fetcher = vi.fn(async () => pngBuf);
+            } else {
+              // Dashboard exists, but the fetcher throws => doRender catches and
+              // returns null. The thrown error text is bounded via String(err)
+              // and contains no secret we supplied.
+              dashboardId = await seedDashboard(db, dashName);
+              fetcher = vi.fn(async () => {
+                throw new Error('render service unreachable');
+              });
+            }
+
+            const result = await renderer(fetcher).renderNow(dashboardId, deviceId);
+            await flushRecordEvent();
+
+            // renderNow resolved to null (failure path — control flow unchanged).
+            expect(result).toBeNull();
+
+            // Exactly one dashboard-render-error for this dashboard (Req 12.2/12.5).
+            const errors = await dashboardEvents(db, 'dashboard-render-error', dashboardId);
+            expect(errors).toHaveLength(1);
+            expect(errors[0]!.dashboardId).toBe(dashboardId);
+            // The error event also carries the deviceId ref (Req 3.5.1).
+            expect(errors[0]!.deviceId).toBe(deviceId);
+
+            // Non-empty failure-reason summary beyond the fixed prefix (Req 12.3/12.4).
+            const prefix = 'Dashboard render failed: ';
+            expect(errors[0]!.description.startsWith(prefix)).toBe(true);
+            expect(errors[0]!.description.length).toBeGreaterThan(prefix.length);
+
+            // No success event was recorded for this dashboard.
+            const successes = await dashboardEvents(db, 'dashboard-render-success', dashboardId);
+            expect(successes).toHaveLength(0);
+
+            // No secret leakage (Req 12.6).
+            expect(errors[0]!.description).not.toContain(SECRET_SENTINEL);
+
+            await cleanTables();
+          },
+        ),
+        { numRuns: NUM_RUNS },
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
 });

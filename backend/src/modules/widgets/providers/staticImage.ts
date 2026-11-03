@@ -100,10 +100,11 @@ export const staticImageProvider: WidgetProvider<StaticImageConfig, StaticImageD
 
   render(data: StaticImageData, config: StaticImageConfig): HtmlFragment {
     // Resolve src: prefer data.src, fall back to config.src / config.sourceUrl
-    const rawSrc = data?.src
-      || config?.src
-      || (config?.imageSourceMode === 'url' ? config?.sourceUrl : '')
-      || '';
+    const rawSrc =
+      data?.src ||
+      config?.src ||
+      (config?.imageSourceMode === 'url' ? config?.sourceUrl : '') ||
+      '';
     // Ensure filesystem paths are converted to HTTP-accessible paths
     const src = toServableSrc(rawSrc);
     if (!src) {

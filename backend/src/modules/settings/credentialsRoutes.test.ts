@@ -156,12 +156,8 @@ describe('Feature: global-config-page, Property 4: No write on rejection', () =>
 
       // Feature: global-config-page, Property 4
       // Each iteration produces an invalid payload of one of the four kinds.
-      const emptyUsernameArb = fc
-        .stringMatching(/^\s*$/)
-        .map((username) => ({ username }));
-      const shortPasswordArb = fc
-        .string({ maxLength: 7 })
-        .map((password) => ({ password }));
+      const emptyUsernameArb = fc.stringMatching(/^\s*$/).map((username) => ({ username }));
+      const shortPasswordArb = fc.string({ maxLength: 7 }).map((password) => ({ password }));
       const mismatchedConfirmArb = fc
         .tuple(fc.string({ minLength: 8 }), fc.string({ minLength: 8 }))
         .filter(([password, confirm]) => password !== confirm)
@@ -238,9 +234,7 @@ describe('Feature: global-config-page, Property 5: Hash never escapes', () => {
         .string({ minLength: 1 })
         .filter((s) => s.trim().length > 0)
         .map((username) => ({ username }));
-      const validPasswordArb = fc
-        .string({ minLength: 8 })
-        .map((password) => ({ password }));
+      const validPasswordArb = fc.string({ minLength: 8 }).map((password) => ({ password }));
       const invalidArb = fc.oneof(
         fc.constant({}),
         fc.string({ maxLength: 7 }).map((password) => ({ password })),
@@ -317,9 +311,7 @@ describe('Feature: global-config-page, Property 6: Session authorization', () =>
       // Payloads that would otherwise be valid, plus optionally a bogus cookie,
       // so authorization is the only thing standing between the request and a
       // write. Even well-formed payloads must be rejected without a session.
-      const usernameArb = fc
-        .string({ minLength: 1 })
-        .filter((s) => s.trim().length > 0);
+      const usernameArb = fc.string({ minLength: 1 }).filter((s) => s.trim().length > 0);
       const passwordArb = fc.string({ minLength: 8 });
       const payloadArb = fc.oneof(
         usernameArb.map((username) => ({ username })),
@@ -330,10 +322,9 @@ describe('Feature: global-config-page, Property 6: Session authorization', () =>
         })),
       );
       // Either send no cookie at all, or a clearly non-authenticating one.
-      const cookieArb = fc.option(
-        fc.constant('session=not-a-valid-session-value'),
-        { nil: undefined },
-      );
+      const cookieArb = fc.option(fc.constant('session=not-a-valid-session-value'), {
+        nil: undefined,
+      });
 
       await fc.assert(
         fc.asyncProperty(payloadArb, cookieArb, async (payload, cookie) => {

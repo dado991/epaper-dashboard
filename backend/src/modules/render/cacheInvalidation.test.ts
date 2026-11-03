@@ -221,10 +221,7 @@ describe('cacheInvalidation', () => {
     await markStaleForDashboards(db, [dash]);
 
     const row = await db.query.renderCache.findFirst({
-      where: and(
-        eq(schema.renderCache.dashboardId, dash),
-        eq(schema.renderCache.deviceId, device),
-      ),
+      where: and(eq(schema.renderCache.dashboardId, dash), eq(schema.renderCache.deviceId, device)),
     });
     expect(row).toBeDefined();
     expect(row!.stale).toBe(1);

@@ -99,28 +99,25 @@ export function registerLayoutRoutes(app: FastifyInstance, db: DbClient): void {
 
   // ─── GET /api/layouts/:id/dashboards ───────────────────────────────────────
   // Referencing dashboards ({ id, name }[]), ascending id; [] when none.
-  app.get<{ Params: { id: string } }>(
-    '/api/layouts/:id/dashboards',
-    async (request, reply) => {
-      const id = Number(request.params.id);
-      if (!Number.isFinite(id)) {
-        return reply.code(400).send({ error: 'id must be a number' });
-      }
+  app.get<{ Params: { id: string } }>('/api/layouts/:id/dashboards', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isFinite(id)) {
+      return reply.code(400).send({ error: 'id must be a number' });
+    }
 
-      // Surface a not-found for a missing layout (consistent with the design's
-      // error table) before returning references.
-      try {
-        await getLayout(db, id);
-      } catch (error) {
-        if (error instanceof LayoutNotFoundError) {
-          return reply.code(404).send({ error: error.message });
-        }
-        throw error;
+    // Surface a not-found for a missing layout (consistent with the design's
+    // error table) before returning references.
+    try {
+      await getLayout(db, id);
+    } catch (error) {
+      if (error instanceof LayoutNotFoundError) {
+        return reply.code(404).send({ error: error.message });
       }
+      throw error;
+    }
 
-      return getLayoutReferences(db, id);
-    },
-  );
+    return getLayoutReferences(db, id);
+  });
 
   // ─── POST /api/layouts ──────────────────────────────────────────────────── (201)
   app.post<{ Body: CreateLayoutBody }>('/api/layouts', async (request, reply) => {

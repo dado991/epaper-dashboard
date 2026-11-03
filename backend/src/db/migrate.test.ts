@@ -221,4 +221,3 @@ describe('runMigrations: built-in layout seed wiring (flexible-layouts)', () => 
     }
   });
 });
-

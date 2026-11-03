@@ -41,7 +41,12 @@ describe('immich provider', () => {
     }
   });
 
-  const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
+  const ctx = {
+    timezone: 'UTC',
+    unitSystem: 'metric' as const,
+    language: 'en' as const,
+    locale: 'en' as const,
+  };
 
   function createMockClient(overrides?: Partial<ImmichHttpClient>): ImmichHttpClient {
     return {
@@ -174,15 +179,13 @@ describe('immich provider', () => {
 
       const provider = createImmichProvider(mockClient);
 
-      await expect(provider.fetch(memoriesConfig, ctx)).rejects.toThrow(
-        'Network timeout',
-      );
+      await expect(provider.fetch(memoriesConfig, ctx)).rejects.toThrow('Network timeout');
     });
 
     it('scopes to today via `for` when memoriesMode is thisDay (default)', async () => {
-      const getJson = vi.fn().mockResolvedValue([
-        { id: 'memory-1', assets: [{ id: 'asset-1', type: 'IMAGE' }] },
-      ]);
+      const getJson = vi
+        .fn()
+        .mockResolvedValue([{ id: 'memory-1', assets: [{ id: 'asset-1', type: 'IMAGE' }] }]);
       const mockClient = createMockClient({ getJson });
 
       // thisDay is the default; verify both an explicit and implicit config.
@@ -193,16 +196,15 @@ describe('immich provider', () => {
 
       await provider.fetch({ ...memoriesConfig, memoriesMode: 'thisDay' }, ctx);
 
-      expect(getJson).toHaveBeenCalledWith(
-        'http://immich.local:2283/api/memories?for=2025-12-25',
-        { 'x-api-key': 'test-api-key-123' },
-      );
+      expect(getJson).toHaveBeenCalledWith('http://immich.local:2283/api/memories?for=2025-12-25', {
+        'x-api-key': 'test-api-key-123',
+      });
     });
 
     it('computes today in the provider context timezone', async () => {
-      const getJson = vi.fn().mockResolvedValue([
-        { id: 'memory-1', assets: [{ id: 'asset-1', type: 'IMAGE' }] },
-      ]);
+      const getJson = vi
+        .fn()
+        .mockResolvedValue([{ id: 'memory-1', assets: [{ id: 'asset-1', type: 'IMAGE' }] }]);
       const mockClient = createMockClient({ getJson });
 
       // 2025-06-01T23:30Z is already 2025-06-02 in Europe/Rome (UTC+2).
@@ -213,16 +215,15 @@ describe('immich provider', () => {
 
       await provider.fetch(memoriesConfig, { ...ctx, timezone: 'Europe/Rome' });
 
-      expect(getJson).toHaveBeenCalledWith(
-        'http://immich.local:2283/api/memories?for=2025-06-02',
-        { 'x-api-key': 'test-api-key-123' },
-      );
+      expect(getJson).toHaveBeenCalledWith('http://immich.local:2283/api/memories?for=2025-06-02', {
+        'x-api-key': 'test-api-key-123',
+      });
     });
 
     it('scopes to a random past day via `for` when memoriesMode is randomDay', async () => {
-      const getJson = vi.fn().mockResolvedValue([
-        { id: 'memory-1', assets: [{ id: 'asset-1', type: 'IMAGE' }] },
-      ]);
+      const getJson = vi
+        .fn()
+        .mockResolvedValue([{ id: 'memory-1', assets: [{ id: 'asset-1', type: 'IMAGE' }] }]);
       const mockClient = createMockClient({ getJson });
 
       // random()=0.5 -> floor(0.5*365)=182 days before 2025-03-15 -> 2024-09-14.
@@ -233,10 +234,9 @@ describe('immich provider', () => {
 
       await provider.fetch({ ...memoriesConfig, memoriesMode: 'randomDay' }, ctx);
 
-      expect(getJson).toHaveBeenCalledWith(
-        'http://immich.local:2283/api/memories?for=2024-09-14',
-        { 'x-api-key': 'test-api-key-123' },
-      );
+      expect(getJson).toHaveBeenCalledWith('http://immich.local:2283/api/memories?for=2024-09-14', {
+        'x-api-key': 'test-api-key-123',
+      });
     });
   });
 
@@ -257,10 +257,7 @@ describe('immich provider', () => {
       const mockClient = createMockClient({ getJson, postJson });
 
       const provider = createImmichProvider(mockClient, deps);
-      const result = await provider.fetch(
-        { ...baseMemoriesConfig, memoriesFallback: 'none' },
-        ctx,
-      );
+      const result = await provider.fetch({ ...baseMemoriesConfig, memoriesFallback: 'none' }, ctx);
 
       expect(result.images).toHaveLength(0);
       expect(result.emptyMessage).toBe('No memories on this day');
@@ -402,10 +399,7 @@ describe('immich provider', () => {
       const mockClient = createMockClient({ getJson: vi.fn().mockResolvedValue([]) });
       const provider = createImmichProvider(mockClient, deps);
 
-      const data = await provider.fetch(
-        { ...baseMemoriesConfig, memoriesFallback: 'none' },
-        ctx,
-      );
+      const data = await provider.fetch({ ...baseMemoriesConfig, memoriesFallback: 'none' }, ctx);
       const html = provider.render(data, baseMemoriesConfig);
 
       expect(html).toContain('No memories on this day');
@@ -427,14 +421,10 @@ describe('immich provider', () => {
     it('subtracts a random 0..364 day offset for randomDay', () => {
       const now = new Date('2025-01-10T12:00:00Z');
       // random()=0 -> offset 0 -> today
-      expect(resolveMemoriesForDate('randomDay', now, 'UTC', () => 0)).toBe(
-        '2025-01-10',
-      );
+      expect(resolveMemoriesForDate('randomDay', now, 'UTC', () => 0)).toBe('2025-01-10');
       // random()=~1 -> clamped offset 364 -> 2024-01-12 (2024 is a leap year,
       // so 364 days before 2025-01-10 lands on 2024-01-12).
-      expect(
-        resolveMemoriesForDate('randomDay', now, 'UTC', () => 0.999999),
-      ).toBe('2024-01-12');
+      expect(resolveMemoriesForDate('randomDay', now, 'UTC', () => 0.999999)).toBe('2024-01-12');
     });
   });
 
@@ -525,10 +515,9 @@ describe('immich provider', () => {
       const result = await provider.fetch(albumConfig, ctx);
 
       // The album-info endpoint was tried first.
-      expect(getJson).toHaveBeenCalledWith(
-        'http://immich.local:2283/api/albums/album-xyz',
-        { 'x-api-key': 'test-api-key-456' },
-      );
+      expect(getJson).toHaveBeenCalledWith('http://immich.local:2283/api/albums/album-xyz', {
+        'x-api-key': 'test-api-key-456',
+      });
       // Then the search endpoint was used, scoped to the album id.
       expect(postJson).toHaveBeenCalledWith(
         'http://immich.local:2283/api/search/metadata',
@@ -551,9 +540,7 @@ describe('immich provider', () => {
 
       const provider = createImmichProvider(mockClient);
 
-      await expect(provider.fetch(albumConfig, ctx)).rejects.toThrow(
-        'no suitable image found',
-      );
+      await expect(provider.fetch(albumConfig, ctx)).rejects.toThrow('no suitable image found');
     });
   });
 
@@ -649,9 +636,9 @@ describe('immich provider', () => {
 
           if (expectedImages.length === 0) {
             // No image-type asset → must throw, never return a video/other.
-            await expect(
-              selectCandidates(connection, config, mockClient),
-            ).rejects.toThrow('no suitable image found');
+            await expect(selectCandidates(connection, config, mockClient)).rejects.toThrow(
+              'no suitable image found',
+            );
             return;
           }
 
@@ -790,9 +777,9 @@ describe('immich provider', () => {
 
     it('never sends takenAfter/takenBefore for the memories source, even when a date range is configured', async () => {
       const postJson = vi.fn();
-      const getJson = vi.fn().mockResolvedValue([
-        { id: 'memory-1', assets: [{ id: 'mem-asset-1', type: 'IMAGE' }] },
-      ]);
+      const getJson = vi
+        .fn()
+        .mockResolvedValue([{ id: 'memory-1', assets: [{ id: 'mem-asset-1', type: 'IMAGE' }] }]);
       const mockClient = createMockClient({ postJson, getJson });
 
       const config: ImmichConfig = {
@@ -811,10 +798,9 @@ describe('immich provider', () => {
 
       // Memories uses GET /api/memories (scoped by `for`); the search endpoint
       // (the only carrier of takenAfter/takenBefore) is never touched.
-      expect(getJson).toHaveBeenCalledWith(
-        'http://immich.local:2283/api/memories?for=2024-03-15',
-        { 'x-api-key': 'range-key' },
-      );
+      expect(getJson).toHaveBeenCalledWith('http://immich.local:2283/api/memories?for=2024-03-15', {
+        'x-api-key': 'range-key',
+      });
       expect(postJson).not.toHaveBeenCalled();
     });
 
@@ -1083,12 +1069,7 @@ describe('immich provider', () => {
     });
 
     it('selects exactly SLOT_COUNT images for each layout (Property 1)', async () => {
-      const layouts: GridLayout[] = [
-        'single',
-        'two_vertical',
-        'two_horizontal',
-        'grid_2x2',
-      ];
+      const layouts: GridLayout[] = ['single', 'two_vertical', 'two_horizontal', 'grid_2x2'];
 
       for (const layout of layouts) {
         // Provide a generous pool so distinctness never forces a repeat.
@@ -1122,10 +1103,7 @@ describe('immich provider', () => {
     it('reuses a cached asset file without re-downloading (Property 9, Req 8.3)', async () => {
       // Pre-populate the cache with the asset that will be picked.
       const { writeFileSync } = await import('node:fs');
-      writeFileSync(
-        path.join(TEST_CACHE_DIR, 'already-there.jpg'),
-        Buffer.from('cached-bytes'),
-      );
+      writeFileSync(path.join(TEST_CACHE_DIR, 'already-there.jpg'), Buffer.from('cached-bytes'));
 
       const client = memoriesClientWith(['already-there']);
       const provider = createImmichProvider(client, {
@@ -1167,12 +1145,7 @@ describe('immich provider', () => {
       it('always returns exactly SLOT_COUNT[layout] images', async () => {
         await fc.assert(
           fc.asyncProperty(
-            fc.constantFrom<GridLayout>(
-              'single',
-              'two_vertical',
-              'two_horizontal',
-              'grid_2x2',
-            ),
+            fc.constantFrom<GridLayout>('single', 'two_vertical', 'two_horizontal', 'grid_2x2'),
             // 1..8 distinct candidate ids, so we cover both the "enough" and
             // "short" (repeat-to-fill) regimes for every layout. Ids are
             // filename-safe (no path separators / whitespace) to mirror real
@@ -1370,11 +1343,7 @@ describe('immich provider', () => {
       {
         layout: 'grid_2x2',
         cells: 4,
-        css: [
-          'display:grid',
-          'grid-template-columns:1fr 1fr',
-          'grid-template-rows:1fr 1fr',
-        ],
+        css: ['display:grid', 'grid-template-columns:1fr 1fr', 'grid-template-rows:1fr 1fr'],
       },
     ];
 
@@ -1384,10 +1353,7 @@ describe('immich provider', () => {
     it.each(layoutExpectations)(
       'emits the correct grid CSS and $cells cell(s) for the $layout layout',
       ({ layout, cells, css }) => {
-        const html = provider.render(
-          dataFor({ layout, images: imageCells(cells) }),
-          renderConfig,
-        );
+        const html = provider.render(dataFor({ layout, images: imageCells(cells) }), renderConfig);
 
         for (const fragment of css) {
           expect(html).toContain(fragment);
@@ -1526,9 +1492,7 @@ describe('immich provider', () => {
         dataFor({
           layout: 'single',
           showOverlay: true,
-          images: [
-            { assetId: 'a', filename: 'a.jpg', captureDate: '2023-06-15T10:00:00Z' },
-          ],
+          images: [{ assetId: 'a', filename: 'a.jpg', captureDate: '2023-06-15T10:00:00Z' }],
         }),
         renderConfig,
       );
@@ -1611,11 +1575,7 @@ describe('immich provider', () => {
         'two_horizontal',
         'grid_2x2',
       );
-      const fitArb = fc.constantFrom<'cover' | 'contain' | 'fill'>(
-        'cover',
-        'contain',
-        'fill',
-      );
+      const fitArb = fc.constantFrom<'cover' | 'contain' | 'fill'>('cover', 'contain', 'fill');
       const imageArb = fc.record(
         {
           assetId: fc.string({ minLength: 1 }),
@@ -1703,26 +1663,20 @@ describe('immich provider', () => {
           locationArb,
           (showOverlay, layout, captureDate, location) => {
             const slotCount = SLOT_COUNT[layout];
-            const images: ImmichImage[] = Array.from(
-              { length: slotCount },
-              (_, i) => ({
-                assetId: `a-${i}`,
-                filename: `a-${i}.jpg`,
-                // Only the first cell carries metadata — the overlay only ever
-                // reads images[0] for the single layout.
-                ...(i === 0
-                  ? {
-                      ...(captureDate !== undefined ? { captureDate } : {}),
-                      ...(location !== undefined ? { location } : {}),
-                    }
-                  : {}),
-              }),
-            );
+            const images: ImmichImage[] = Array.from({ length: slotCount }, (_, i) => ({
+              assetId: `a-${i}`,
+              filename: `a-${i}.jpg`,
+              // Only the first cell carries metadata — the overlay only ever
+              // reads images[0] for the single layout.
+              ...(i === 0
+                ? {
+                    ...(captureDate !== undefined ? { captureDate } : {}),
+                    ...(location !== undefined ? { location } : {}),
+                  }
+                : {}),
+            }));
 
-            const html = provider.render(
-              dataFor({ layout, showOverlay, images }),
-              renderConfig,
-            );
+            const html = provider.render(dataFor({ layout, showOverlay, images }), renderConfig);
 
             // The overlay has something to show only when the date is valid or
             // a location exists.
@@ -1825,11 +1779,7 @@ describe('immich provider', () => {
       // Generator over the connection-relevant fields, independently making
       // each of serverUrl / immichUrl / apiKey present (possibly empty) or
       // absent, so we exercise every combination of present/absent/empty.
-      const optionalString = fc.oneof(
-        fc.constant(undefined),
-        fc.constant(''),
-        fc.string(),
-      );
+      const optionalString = fc.oneof(fc.constant(undefined), fc.constant(''), fc.string());
 
       fc.assert(
         fc.property(
@@ -1881,9 +1831,7 @@ describe('immich provider', () => {
         source: 'invalid' as never,
       };
 
-      await expect(provider.fetch(badConfig, ctx)).rejects.toThrow(
-        'unknown source "invalid"',
-      );
+      await expect(provider.fetch(badConfig, ctx)).rejects.toThrow('unknown source "invalid"');
     });
   });
 
@@ -1893,22 +1841,18 @@ describe('immich provider', () => {
   describe('capture-overlay metadata assembly', () => {
     describe('assembleLocation', () => {
       it('joins city, state, and country with ", "', () => {
-        expect(
-          assembleLocation({ city: 'Turin', state: 'Piedmont', country: 'Italy' }),
-        ).toBe('Turin, Piedmont, Italy');
+        expect(assembleLocation({ city: 'Turin', state: 'Piedmont', country: 'Italy' })).toBe(
+          'Turin, Piedmont, Italy',
+        );
       });
 
       it('omits absent components (Req 6.5)', () => {
-        expect(assembleLocation({ city: 'Turin', country: 'Italy' })).toBe(
-          'Turin, Italy',
-        );
+        expect(assembleLocation({ city: 'Turin', country: 'Italy' })).toBe('Turin, Italy');
         expect(assembleLocation({ country: 'Italy' })).toBe('Italy');
       });
 
       it('skips empty/whitespace-only components without a dangling separator', () => {
-        expect(
-          assembleLocation({ city: 'Turin', state: '', country: '  ' }),
-        ).toBe('Turin');
+        expect(assembleLocation({ city: 'Turin', state: '', country: '  ' })).toBe('Turin');
       });
 
       it('returns undefined when no component is present (Req 6.6)', () => {
@@ -1927,9 +1871,7 @@ describe('immich provider', () => {
 
     function memoriesClientForAsset(asset: Record<string, unknown>): ImmichHttpClient {
       return createMockClient({
-        getJson: vi
-          .fn()
-          .mockResolvedValue([{ id: 'memory-1', assets: [asset] }]),
+        getJson: vi.fn().mockResolvedValue([{ id: 'memory-1', assets: [asset] }]),
       });
     }
 
@@ -2026,9 +1968,7 @@ describe('immich provider', () => {
       return { client, getJson };
     }
 
-    function overlayConfigFor(
-      overrides: Partial<ImmichConfig> = {},
-    ): ImmichConfig {
+    function overlayConfigFor(overrides: Partial<ImmichConfig> = {}): ImmichConfig {
       return {
         serverUrl: baseUrl,
         apiKey,
@@ -2095,16 +2035,14 @@ describe('immich provider', () => {
     });
 
     it('does NOT backfill when the overlay is disabled, even if exif is missing', async () => {
-      const { client, getJson } = backfillClient(
-        [{ id: 'asset-1', type: 'IMAGE' }],
-        { id: 'asset-1', type: 'IMAGE', exifInfo: { city: 'ShouldNotAppear' } },
-      );
+      const { client, getJson } = backfillClient([{ id: 'asset-1', type: 'IMAGE' }], {
+        id: 'asset-1',
+        type: 'IMAGE',
+        exifInfo: { city: 'ShouldNotAppear' },
+      });
 
       const provider = createImmichProvider(client);
-      const result = await provider.fetch(
-        overlayConfigFor({ showOverlay: false }),
-        ctx,
-      );
+      const result = await provider.fetch(overlayConfigFor({ showOverlay: false }), ctx);
 
       expect(detailCalls(getJson)).toEqual([]);
       // No exif was assembled since backfill never ran.
@@ -2122,10 +2060,7 @@ describe('immich provider', () => {
       );
 
       const provider = createImmichProvider(client);
-      const result = await provider.fetch(
-        overlayConfigFor({ layout: 'two_horizontal' }),
-        ctx,
-      );
+      const result = await provider.fetch(overlayConfigFor({ layout: 'two_horizontal' }), ctx);
 
       // Backfill is gated on layout === 'single'; a 2-up layout never triggers it.
       expect(detailCalls(getJson)).toEqual([]);
@@ -2203,9 +2138,7 @@ describe('immich provider', () => {
 
           // When at least one real component exists, the location is defined
           // and contains exactly the trimmed non-empty components joined once.
-          const real = [city, state, country].filter(
-            (c): c is string => Boolean(c && c.trim()),
-          );
+          const real = [city, state, country].filter((c): c is string => Boolean(c && c.trim()));
           if (real.length === 0) {
             expect(location).toBeUndefined();
           } else {

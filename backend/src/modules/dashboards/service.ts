@@ -72,9 +72,7 @@ export class DashboardInUseError extends Error {
     if (references.schedules.length > 0) {
       parts.push(`it is used by schedule(s): ${references.schedules.join(', ')}`);
     }
-    super(
-      `This dashboard cannot be deleted because ${parts.join('; ')}.`,
-    );
+    super(`This dashboard cannot be deleted because ${parts.join('; ')}.`);
     this.name = 'DashboardInUseError';
     this.references = references;
   }
@@ -158,7 +156,9 @@ export async function createDashboard(db: DbClient, input: CreateDashboardInput)
       ...(input.boxBorderWidth !== undefined && { boxBorderWidth: input.boxBorderWidth }),
       ...(input.boxBorderColor !== undefined && { boxBorderColor: input.boxBorderColor }),
       ...(input.boxBackground !== undefined && { boxBackground: input.boxBackground }),
-      ...(input.refreshIntervalSeconds !== undefined && { refreshIntervalSeconds: input.refreshIntervalSeconds }),
+      ...(input.refreshIntervalSeconds !== undefined && {
+        refreshIntervalSeconds: input.refreshIntervalSeconds,
+      }),
     })
     .returning();
 
@@ -275,9 +275,7 @@ export async function updateDashboard(
   if (newSlotCount !== undefined) {
     // Find all slot assignments for this dashboard with slotIndex >= newSlotCount
     const outOfRange = await db.query.dashboardWidgets.findMany({
-      where: and(
-        eq(schema.dashboardWidgets.dashboardId, id),
-      ),
+      where: and(eq(schema.dashboardWidgets.dashboardId, id)),
     });
 
     const toRemove = outOfRange.filter((dw) => dw.slotIndex >= newSlotCount!);
@@ -314,11 +312,7 @@ export async function updateDashboard(
  * (now listing only the page defaults) — force cannot violate the page's NOT NULL
  * default. The caller must first reassign those pages' defaults.
  */
-export async function deleteDashboard(
-  db: DbClient,
-  id: number,
-  force = false,
-): Promise<void> {
+export async function deleteDashboard(db: DbClient, id: number, force = false): Promise<void> {
   const dashboard = await getDashboard(db, id);
 
   // Resolve page-default references to meaningful usage sites (deviceId + pageOrder).
@@ -472,12 +466,14 @@ export async function assignWidgetToSlot(
 
   // Upsert: delete existing + insert (SQLite doesn't support ON CONFLICT on
   // composite PKs well in Drizzle's insert API, so we delete first)
-  await db.delete(schema.dashboardWidgets).where(
-    and(
-      eq(schema.dashboardWidgets.dashboardId, dashboardId),
-      eq(schema.dashboardWidgets.slotIndex, slotIndex),
-    ),
-  );
+  await db
+    .delete(schema.dashboardWidgets)
+    .where(
+      and(
+        eq(schema.dashboardWidgets.dashboardId, dashboardId),
+        eq(schema.dashboardWidgets.slotIndex, slotIndex),
+      ),
+    );
 
   await db.insert(schema.dashboardWidgets).values({
     dashboardId,
@@ -558,7 +554,6 @@ function formatDashboard(row: typeof schema.dashboards.$inferSelect) {
     refreshIntervalMinutes: Math.round(refreshIntervalSeconds / 60),
   };
 }
-
 
 // ─── Dashboard list-thumbnail preview (regenerable cache) ────────────────────
 

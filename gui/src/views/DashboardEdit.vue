@@ -437,8 +437,8 @@ watch(dashboardId, () => {
               data-testid="dashboard-refresh-interval"
             />
             <p class="help-text" data-testid="dashboard-refresh-interval-hint">
-              Applies to scheduled devices only. Lazy devices refresh on their own poll
-              interval and ignore this value.
+              Applies to scheduled devices only. Lazy devices refresh on their own poll interval and
+              ignore this value.
             </p>
           </div>
         </div>

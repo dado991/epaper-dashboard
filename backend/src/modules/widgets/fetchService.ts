@@ -144,10 +144,7 @@ class FetchTimeoutError extends Error {
   }
 }
 
-async function fetchWithTimeout(
-  work: Promise<unknown>,
-  timeoutMs: number,
-): Promise<unknown> {
+async function fetchWithTimeout(work: Promise<unknown>, timeoutMs: number): Promise<unknown> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => reject(new FetchTimeoutError(timeoutMs)), timeoutMs);

@@ -382,9 +382,7 @@ describe('image-serving endpoint (GET /image)', () => {
       // render pipeline now hands the render target a single-use snapshot token
       // (?snapshot=<uuid>) rather than the old ?device= query.
       expect(mockFetcher).toHaveBeenCalledWith(
-        expect.stringMatching(
-          new RegExp(`/internal/render/${dashboardId}\\?snapshot=[0-9a-f-]+$`),
-        ),
+        expect.stringMatching(new RegExp(`/internal/render/${dashboardId}\\?snapshot=[0-9a-f-]+$`)),
         800,
         480,
       );
@@ -530,9 +528,7 @@ describe('image-serving endpoint (GET /image)', () => {
       // The mock fetcher should have been called with the single-use snapshot
       // render URL (?snapshot=<uuid>), not the old device-scoped ?device= query.
       expect(mockFetcher).toHaveBeenCalledWith(
-        expect.stringMatching(
-          new RegExp(`/internal/render/${dashboardId}\\?snapshot=[0-9a-f-]+$`),
-        ),
+        expect.stringMatching(new RegExp(`/internal/render/${dashboardId}\\?snapshot=[0-9a-f-]+$`)),
         800,
         480,
       );
@@ -757,9 +753,7 @@ describe('image-serving endpoint (GET /image)', () => {
       expect(mockFetcher).toHaveBeenCalledTimes(1);
       // Rendered via a single-use snapshot token (?snapshot=<uuid>).
       expect(mockFetcher).toHaveBeenCalledWith(
-        expect.stringMatching(
-          new RegExp(`/internal/render/${dashboardId}\\?snapshot=[0-9a-f-]+$`),
-        ),
+        expect.stringMatching(new RegExp(`/internal/render/${dashboardId}\\?snapshot=[0-9a-f-]+$`)),
         800,
         480,
       );
@@ -831,9 +825,7 @@ describe('image-serving endpoint (GET /image)', () => {
       expect(mockFetcher).toHaveBeenCalledTimes(1);
       // Rendered via a single-use snapshot token (?snapshot=<uuid>).
       expect(mockFetcher).toHaveBeenCalledWith(
-        expect.stringMatching(
-          new RegExp(`/internal/render/${dashboardId}\\?snapshot=[0-9a-f-]+$`),
-        ),
+        expect.stringMatching(new RegExp(`/internal/render/${dashboardId}\\?snapshot=[0-9a-f-]+$`)),
         800,
         480,
       );

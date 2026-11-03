@@ -87,9 +87,9 @@ describe('isWidgetFetchDue', () => {
 
   it('is due on every render when interval is 0 (no limit)', () => {
     const justNow = now.toISOString();
-    expect(
-      isWidgetFetchDue(row({ minFetchIntervalSeconds: 0, lastSuccessAt: justNow }), now),
-    ).toBe(true);
+    expect(isWidgetFetchDue(row({ minFetchIntervalSeconds: 0, lastSuccessAt: justNow }), now)).toBe(
+      true,
+    );
   });
 
   it('is not due while a Fetch_Backoff is pending (now < nextRetryAt)', () => {
@@ -105,10 +105,7 @@ describe('isWidgetFetchDue', () => {
 
   it('is never due for static widgets regardless of interval/timestamps', () => {
     expect(
-      isWidgetFetchDue(
-        row({ type: 'static_text', config: '{}', lastSuccessAt: null }),
-        now,
-      ),
+      isWidgetFetchDue(row({ type: 'static_text', config: '{}', lastSuccessAt: null }), now),
     ).toBe(false);
     expect(
       isWidgetFetchDue(

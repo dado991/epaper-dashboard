@@ -222,12 +222,7 @@ describe('exportBackup', () => {
 const ALL_ENTITY_KINDS: readonly EntityKind[] = ENTITY_INSERT_ORDER;
 
 /** Tables that are regenerable and MUST never appear in the archive (Req 2.3, 3.*). */
-const EXCLUDED_TABLE_MARKERS = [
-  'render_cache',
-  'widget_previews',
-  'dashboard_previews',
-  'immich',
-];
+const EXCLUDED_TABLE_MARKERS = ['render_cache', 'widget_previews', 'dashboard_previews', 'immich'];
 
 /**
  * A generated, FK-consistent installation state. All ids are chosen by the

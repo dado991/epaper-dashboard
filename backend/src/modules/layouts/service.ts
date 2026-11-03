@@ -26,11 +26,7 @@ import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { markStaleForLayout } from '../render/cacheInvalidation.js';
 import { isValidLayoutTemplate, type LayoutTemplateKey } from '../dashboards/layoutTemplates.js';
-import {
-  parseDividerPercentages,
-  validateDividers,
-  type DividerPercentages,
-} from './dividers.js';
+import { parseDividerPercentages, validateDividers, type DividerPercentages } from './dividers.js';
 
 // ─── Error classes ──────────────────────────────────────────────────────────
 // Mirror the dashboards module style: a named Error subclass per failure mode,
@@ -182,10 +178,7 @@ export async function getLayout(db: DbClient, id: number): Promise<LayoutResult>
  * nothing (Req 1.7, 3.2-3.5). The row is written with `builtinKey = null` and
  * `readOnly = 0` (Req 1.4). Returns the created layout with parsed dividers.
  */
-export async function createLayout(
-  db: DbClient,
-  input: CreateLayoutInput,
-): Promise<LayoutResult> {
+export async function createLayout(db: DbClient, input: CreateLayoutInput): Promise<LayoutResult> {
   if (!isValidLayoutTemplate(input.basePresetKey)) {
     throw new InvalidBasePresetError(input.basePresetKey);
   }

@@ -35,11 +35,7 @@ import { buildRenderSnapshot, registerSnapshot } from './renderSnapshot.js';
  * Render fetcher function shape; injected for testability
  * so unit tests can supply a fake without hitting the real render service.
  */
-export type RenderFetcher = (
-  url: string,
-  width: number,
-  height: number,
-) => Promise<Buffer>;
+export type RenderFetcher = (url: string, width: number, height: number) => Promise<Buffer>;
 
 export interface DashboardRendererOptions {
   db: DbClient;
@@ -379,11 +375,7 @@ export class DashboardRenderer {
     // Resolution comes from the Device_Profile, not the dashboard.
     let screenshot: Buffer;
     try {
-      screenshot = await this.fetcher(
-        renderUrl,
-        device.resolutionWidth,
-        device.resolutionHeight,
-      );
+      screenshot = await this.fetcher(renderUrl, device.resolutionWidth, device.resolutionHeight);
     } catch (err) {
       this.logger?.error(
         `Screenshot fetch failed for dashboard ${dashboardId}, device ${deviceId}: ${err}`,

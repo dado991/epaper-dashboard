@@ -36,7 +36,10 @@ export const datetimeProvider: WidgetProvider<DatetimeConfig, DatetimeData> = {
       // Apply the configured locale so dayjs produces localized month/day
       // names, keeping dayjs consistent with the Intl-based helpers under the
       // same ctx.locale value (Requirement 7.1, 7.3).
-      const formatted = dayjs(now).tz(tz).locale(bcp47ToDayjs(ctx.locale)).format(config.formatPattern);
+      const formatted = dayjs(now)
+        .tz(tz)
+        .locale(bcp47ToDayjs(ctx.locale))
+        .format(config.formatPattern);
       return { iso: now.toISOString(), formatted };
     }
 

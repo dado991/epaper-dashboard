@@ -28,10 +28,7 @@ import {
 
 const languageArb: fc.Arbitrary<Language> = fc.constantFrom<Language>('en', 'it');
 const localeArb: fc.Arbitrary<Locale> = fc.constantFrom<Locale>('en', 'it');
-const unitSystemArb: fc.Arbitrary<UnitSystem> = fc.constantFrom<UnitSystem>(
-  'metric',
-  'imperial',
-);
+const unitSystemArb: fc.Arbitrary<UnitSystem> = fc.constantFrom<UnitSystem>('metric', 'imperial');
 const timezoneArb: fc.Arbitrary<string> = fc.constantFrom(
   'UTC',
   'Europe/Rome',

@@ -1,9 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  geocodeCity,
-  GeocodingUpstreamError,
-  InvalidQueryError,
-} from './service.js';
+import { geocodeCity, GeocodingUpstreamError, InvalidQueryError } from './service.js';
 
 describe('geocodeCity', () => {
   let originalFetch: typeof globalThis.fetch;

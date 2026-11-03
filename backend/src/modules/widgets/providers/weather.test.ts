@@ -17,15 +17,28 @@ import metnoForecastFixture from './__fixtures__/metnoForecast.json' with { type
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const metricCtx: ProviderContext = { timezone: 'Europe/Rome', unitSystem: 'metric', language: 'en', locale: 'en' };
-const imperialCtx: ProviderContext = { timezone: 'America/New_York', unitSystem: 'imperial', language: 'en', locale: 'en' };
+const metricCtx: ProviderContext = {
+  timezone: 'Europe/Rome',
+  unitSystem: 'metric',
+  language: 'en',
+  locale: 'en',
+};
+const imperialCtx: ProviderContext = {
+  timezone: 'America/New_York',
+  unitSystem: 'imperial',
+  language: 'en',
+  locale: 'en',
+};
 
 function mockFetchResponses(responses: Map<string, unknown>) {
   return vi.fn(async (url: string | URL | Request) => {
     const urlStr = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
     for (const [pattern, body] of responses) {
       if (urlStr.includes(pattern)) {
-        return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
       }
     }
     return new Response('Not found', { status: 404 });
@@ -166,7 +179,12 @@ describe('openWeatherMapSubProvider', () => {
     responses.set('/forecast?', owmForecastFixture);
     globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
-    const config = { provider: 'openweathermap' as const, lat: 43.77, lon: 11.25, apiKey: 'test-key' };
+    const config = {
+      provider: 'openweathermap' as const,
+      lat: 43.77,
+      lon: 11.25,
+      apiKey: 'test-key',
+    };
     const result = await openWeatherMapSubProvider.fetch(config, metricCtx);
 
     expect(result.temperature).toBe(23); // Math.round(22.5)
@@ -183,7 +201,12 @@ describe('openWeatherMapSubProvider', () => {
     responses.set('/forecast?', owmForecastFixture);
     globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
-    const config = { provider: 'openweathermap' as const, lat: 43.77, lon: 11.25, apiKey: 'test-key' };
+    const config = {
+      provider: 'openweathermap' as const,
+      lat: 43.77,
+      lon: 11.25,
+      apiKey: 'test-key',
+    };
     const result = await openWeatherMapSubProvider.fetch(config, metricCtx);
 
     expect(result.condition).toBe('cloudy');
@@ -197,7 +220,12 @@ describe('openWeatherMapSubProvider', () => {
     responses.set('/forecast?', owmForecastFixture);
     globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
-    const config = { provider: 'openweathermap' as const, lat: 43.77, lon: 11.25, apiKey: 'test-key' };
+    const config = {
+      provider: 'openweathermap' as const,
+      lat: 43.77,
+      lon: 11.25,
+      apiKey: 'test-key',
+    };
     const result = await openWeatherMapSubProvider.fetch(config, metricCtx);
 
     expect(result.forecast.length).toBeGreaterThanOrEqual(2);
@@ -215,7 +243,12 @@ describe('openWeatherMapSubProvider', () => {
     responses.set('/forecast?', owmForecastFixture);
     globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
-    const config = { provider: 'openweathermap' as const, lat: 43.77, lon: 11.25, apiKey: 'test-key' };
+    const config = {
+      provider: 'openweathermap' as const,
+      lat: 43.77,
+      lon: 11.25,
+      apiKey: 'test-key',
+    };
     const result = await openWeatherMapSubProvider.fetch(config, metricCtx);
 
     expect(result.hourly).toBeDefined();
@@ -235,9 +268,16 @@ describe('openWeatherMapSubProvider', () => {
   });
 
   it('throws on API error response', async () => {
-    globalThis.fetch = vi.fn(async () => new Response('Unauthorized', { status: 401 })) as typeof globalThis.fetch;
+    globalThis.fetch = vi.fn(
+      async () => new Response('Unauthorized', { status: 401 }),
+    ) as typeof globalThis.fetch;
 
-    const config = { provider: 'openweathermap' as const, lat: 43.77, lon: 11.25, apiKey: 'bad-key' };
+    const config = {
+      provider: 'openweathermap' as const,
+      lat: 43.77,
+      lon: 11.25,
+      apiKey: 'bad-key',
+    };
     await expect(openWeatherMapSubProvider.fetch(config, metricCtx)).rejects.toThrow('401');
   });
 });
@@ -260,7 +300,12 @@ describe('metNoSubProvider', () => {
     responses.set('api.met.no', metnoForecastFixture);
     globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
-    const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'test-app/1.0' };
+    const config = {
+      provider: 'metno' as const,
+      lat: 43.77,
+      lon: 11.25,
+      userAgent: 'test-app/1.0',
+    };
     const result = await metNoSubProvider.fetch(config, metricCtx);
 
     // First timeseries entry: air_temperature 18.5
@@ -276,7 +321,12 @@ describe('metNoSubProvider', () => {
     responses.set('api.met.no', metnoForecastFixture);
     globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
-    const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'test-app/1.0' };
+    const config = {
+      provider: 'metno' as const,
+      lat: 43.77,
+      lon: 11.25,
+      userAgent: 'test-app/1.0',
+    };
     const result = await metNoSubProvider.fetch(config, imperialCtx);
 
     // 18.5°C -> Fahrenheit: Math.round(18.5 * 9/5 + 32) = Math.round(65.3) = 65
@@ -291,7 +341,12 @@ describe('metNoSubProvider', () => {
     responses.set('api.met.no', metnoForecastFixture);
     globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
-    const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'test-app/1.0' };
+    const config = {
+      provider: 'metno' as const,
+      lat: 43.77,
+      lon: 11.25,
+      userAgent: 'test-app/1.0',
+    };
     const result = await metNoSubProvider.fetch(config, metricCtx);
 
     // First entry symbol_code: "partlycloudy_day" -> "cloudy"
@@ -304,7 +359,12 @@ describe('metNoSubProvider', () => {
     responses.set('api.met.no', metnoForecastFixture);
     globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
-    const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'test-app/1.0' };
+    const config = {
+      provider: 'metno' as const,
+      lat: 43.77,
+      lon: 11.25,
+      userAgent: 'test-app/1.0',
+    };
     const result = await metNoSubProvider.fetch(config, metricCtx);
 
     // Fixture has today (2025-07-15) + 2 future days (2025-07-16, 2025-07-17)
@@ -321,7 +381,12 @@ describe('metNoSubProvider', () => {
     responses.set('api.met.no', metnoForecastFixture);
     globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
-    const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'test-app/1.0' };
+    const config = {
+      provider: 'metno' as const,
+      lat: 43.77,
+      lon: 11.25,
+      userAgent: 'test-app/1.0',
+    };
     const result = await metNoSubProvider.fetch(config, metricCtx);
 
     expect(result.hourly).toBeDefined();
@@ -339,7 +404,12 @@ describe('metNoSubProvider', () => {
     responses.set('api.met.no', metnoForecastFixture);
     globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
-    const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'test-app/1.0' };
+    const config = {
+      provider: 'metno' as const,
+      lat: 43.77,
+      lon: 11.25,
+      userAgent: 'test-app/1.0',
+    };
     const result = await metNoSubProvider.fetch(config, imperialCtx);
 
     // 18.5°C → 65°F
@@ -352,7 +422,12 @@ describe('metNoSubProvider', () => {
     const mockFn = mockFetchResponses(responses);
     globalThis.fetch = mockFn as unknown as typeof globalThis.fetch;
 
-    const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25, userAgent: 'my-dashboard/2.0 contact@example.com' };
+    const config = {
+      provider: 'metno' as const,
+      lat: 43.77,
+      lon: 11.25,
+      userAgent: 'my-dashboard/2.0 contact@example.com',
+    };
     await metNoSubProvider.fetch(config, metricCtx);
 
     expect(mockFn).toHaveBeenCalledWith(
@@ -364,7 +439,9 @@ describe('metNoSubProvider', () => {
   });
 
   it('throws on API error response', async () => {
-    globalThis.fetch = vi.fn(async () => new Response('Service Unavailable', { status: 503 })) as typeof globalThis.fetch;
+    globalThis.fetch = vi.fn(
+      async () => new Response('Service Unavailable', { status: 503 }),
+    ) as typeof globalThis.fetch;
 
     const config = { provider: 'metno' as const, lat: 43.77, lon: 11.25 };
     await expect(metNoSubProvider.fetch(config, metricCtx)).rejects.toThrow('503');
@@ -394,7 +471,12 @@ describe('weatherProvider', () => {
     responses.set('/forecast?', owmForecastFixture);
     globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
-    const config = { provider: 'openweathermap' as const, lat: 43.77, lon: 11.25, apiKey: 'test-key' };
+    const config = {
+      provider: 'openweathermap' as const,
+      lat: 43.77,
+      lon: 11.25,
+      apiKey: 'test-key',
+    };
     const result = await weatherProvider.fetch(config, metricCtx);
 
     expect(result.temperature).toBe(23);
@@ -415,7 +497,9 @@ describe('weatherProvider', () => {
 
   it('throws for unknown sub-provider', async () => {
     const config = { provider: 'unknown' as never, lat: 0, lon: 0 };
-    await expect(weatherProvider.fetch(config, metricCtx)).rejects.toThrow('Unknown weather sub-provider');
+    await expect(weatherProvider.fetch(config, metricCtx)).rejects.toThrow(
+      'Unknown weather sub-provider',
+    );
   });
 
   it('renders HTML with temperature and icon', async () => {
@@ -447,7 +531,12 @@ describe('weatherProvider', () => {
       },
     };
 
-    const html = weatherProvider.render(data, { provider: 'openweathermap', lat: 0, lon: 0, apiKey: 'k' });
+    const html = weatherProvider.render(data, {
+      provider: 'openweathermap',
+      lat: 0,
+      lon: 0,
+      apiKey: 'k',
+    });
 
     expect(html).toContain('22°C');
     expect(html).toContain('cloud');
@@ -467,7 +556,9 @@ describe('weatherProvider', () => {
       condition: 'cloudy',
       icon: 'cloud',
       description: 'few clouds',
-      forecast: [{ date: '2025-07-16', tempMin: 18, tempMax: 24, condition: 'clear', icon: 'sunny' }],
+      forecast: [
+        { date: '2025-07-16', tempMin: 18, tempMax: 24, condition: 'clear', icon: 'sunny' },
+      ],
       hourly: [
         { time: '2025-07-15T12:00:00Z', temp: 21, condition: 'clear', icon: 'sunny' },
         { time: '2025-07-15T15:00:00Z', temp: 23, condition: 'rain', icon: 'rainy' },
@@ -512,7 +603,9 @@ describe('weatherProvider', () => {
       condition: 'cloudy',
       icon: 'cloud',
       description: 'few clouds',
-      forecast: [{ date: '2025-07-16', tempMin: 18, tempMax: 24, condition: 'clear', icon: 'sunny' }],
+      forecast: [
+        { date: '2025-07-16', tempMin: 18, tempMax: 24, condition: 'clear', icon: 'sunny' },
+      ],
       hourly: [{ time: '2025-07-15T09:00:00Z', temp: 19, condition: 'clear', icon: 'sunny' }],
       unitSystem: 'metric' as const,
       generatedAt: '2025-07-15T12:00:00Z',

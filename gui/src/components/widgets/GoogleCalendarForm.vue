@@ -11,7 +11,9 @@ const props = defineProps<{
 // --- Connection / data window ---
 const icsUrl = ref((props.initialConfig.icsUrl as string) || '');
 const maxEvents = ref<number>(
-  typeof props.initialConfig.maxEvents === 'number' ? (props.initialConfig.maxEvents as number) : 10,
+  typeof props.initialConfig.maxEvents === 'number'
+    ? (props.initialConfig.maxEvents as number)
+    : 10,
 );
 const daysAhead = ref<number>(
   typeof props.initialConfig.daysAhead === 'number' ? (props.initialConfig.daysAhead as number) : 7,

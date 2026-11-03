@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
-import {
-  postSetup,
-  startRestore,
-  getRestoreStatus,
-  ApiError,
-  type RestoreJobRecord,
-} from '../api';
+import { postSetup, startRestore, getRestoreStatus, ApiError, type RestoreJobRecord } from '../api';
 import { AppSegmented, AppCombobox } from '../components/controls';
 import type { SegmentedOption } from '../components/controls/AppSegmented.vue';
 import { useConfirmDialog } from '../composables/useConfirmDialog';

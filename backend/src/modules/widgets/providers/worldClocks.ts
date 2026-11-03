@@ -331,7 +331,11 @@ export const worldClocksProvider: WidgetProvider<WorldClocksConfig, WorldClocksD
     // The data object carries only day-relative labels; the invalid-zone marker
     // is not baked in, so fall back to a localized default (English table).
     const invalidLabel = strings('en').worldClocksInvalidZone;
-    const dayLabels = data.labels ?? { yesterday: 'Yesterday', today: 'Today', tomorrow: 'Tomorrow' };
+    const dayLabels = data.labels ?? {
+      yesterday: 'Yesterday',
+      today: 'Today',
+      tomorrow: 'Tomorrow',
+    };
 
     const body =
       data.displayStyle === 'digital'
@@ -394,9 +398,7 @@ function renderAnalog(
   labels: DayLabels,
   invalidLabel: string,
 ): string {
-  const cells = clocks
-    .map((clock) => renderAnalogCell(clock, data, labels, invalidLabel))
-    .join('');
+  const cells = clocks.map((clock) => renderAnalogCell(clock, data, labels, invalidLabel)).join('');
   return (
     `<div style="display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:center;` +
     `gap:12px;height:100%;overflow:hidden">` +
@@ -412,7 +414,8 @@ function renderAnalogCell(
   labels: DayLabels,
   invalidLabel: string,
 ): string {
-  const label = `<div style="font-size:13px;font-weight:bold;text-align:center;` +
+  const label =
+    `<div style="font-size:13px;font-weight:bold;text-align:center;` +
     `max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">` +
     `${escapeHtml(clock.label)}</div>`;
 
@@ -515,9 +518,7 @@ function renderDigital(
   labels: DayLabels,
   invalidLabel: string,
 ): string {
-  const rows = clocks
-    .map((clock) => renderDigitalRow(clock, data, labels, invalidLabel))
-    .join('');
+  const rows = clocks.map((clock) => renderDigitalRow(clock, data, labels, invalidLabel)).join('');
   return (
     `<div style="display:flex;flex-direction:column;gap:8px;height:100%;overflow:hidden">` +
     rows +

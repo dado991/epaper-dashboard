@@ -146,7 +146,10 @@ describe('HomeAssistantForm', () => {
       await wrapper.vm.$nextTick();
 
       expect(checkHomeAssistantConnection).toHaveBeenCalledTimes(1);
-      expect(checkHomeAssistantConnection).toHaveBeenCalledWith('http://ha.local:8123', 'secret-token');
+      expect(checkHomeAssistantConnection).toHaveBeenCalledWith(
+        'http://ha.local:8123',
+        'secret-token',
+      );
     });
 
     it('does not issue the call when base URL or token is missing', async () => {
@@ -207,14 +210,12 @@ describe('HomeAssistantForm', () => {
 
       expect(wrapper.findAll('[data-testid="widget-cfg-ha-entity-row"]')).toHaveLength(3);
       expect(
-        (
-          wrapper.get('[data-testid="widget-cfg-ha-entity-id-0"]').element as HTMLInputElement
-        ).value,
+        (wrapper.get('[data-testid="widget-cfg-ha-entity-id-0"]').element as HTMLInputElement)
+          .value,
       ).toBe('sensor.a');
       expect(
-        (
-          wrapper.get('[data-testid="widget-cfg-ha-entity-id-2"]').element as HTMLInputElement
-        ).value,
+        (wrapper.get('[data-testid="widget-cfg-ha-entity-id-2"]').element as HTMLInputElement)
+          .value,
       ).toBe('sensor.c');
     });
   });

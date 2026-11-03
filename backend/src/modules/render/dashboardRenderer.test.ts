@@ -41,7 +41,10 @@ async function fakePng(): Promise<Buffer> {
  * Inserts a minimal dashboard and returns its row. Dashboards no longer carry
  * resolution/color — those live on the device profile (Req 1.7).
  */
-async function seedDashboard(db: DbClient, overrides: Partial<typeof schema.dashboards.$inferInsert> = {}) {
+async function seedDashboard(
+  db: DbClient,
+  overrides: Partial<typeof schema.dashboards.$inferInsert> = {},
+) {
   const layout = await db.query.layouts.findFirst({
     where: eq(schema.layouts.builtinKey, 'single'),
   });
@@ -63,7 +66,10 @@ async function seedDashboard(db: DbClient, overrides: Partial<typeof schema.dash
  * conversionAlgorithm drive the whole-screen conversion). Defaults to a 4x4
  * mono screen matching {@link fakePng}; override resolution for the URL test.
  */
-async function seedDevice(db: DbClient, overrides: Partial<typeof schema.devices.$inferInsert> = {}) {
+async function seedDevice(
+  db: DbClient,
+  overrides: Partial<typeof schema.devices.$inferInsert> = {},
+) {
   const [row] = await db
     .insert(schema.devices)
     .values({
@@ -209,8 +215,12 @@ describe('DashboardRenderer', () => {
       let resolveB!: (buf: Buffer) => void;
       let fetcherAInvoked!: () => void;
       let fetcherBInvoked!: () => void;
-      const fetcherACalledPromise = new Promise<void>((r) => { fetcherAInvoked = r; });
-      const fetcherBCalledPromise = new Promise<void>((r) => { fetcherBInvoked = r; });
+      const fetcherACalledPromise = new Promise<void>((r) => {
+        fetcherAInvoked = r;
+      });
+      const fetcherBCalledPromise = new Promise<void>((r) => {
+        fetcherBInvoked = r;
+      });
 
       const controlledFetcher: RenderFetcher = vi.fn(() => {
         return new Promise<Buffer>((resolve) => {
@@ -260,11 +270,15 @@ describe('DashboardRenderer', () => {
 
       let resolveFetch!: (buf: Buffer) => void;
       let fetcherInvoked!: () => void;
-      const fetcherCalledPromise = new Promise<void>((r) => { fetcherInvoked = r; });
+      const fetcherCalledPromise = new Promise<void>((r) => {
+        fetcherInvoked = r;
+      });
 
       const slowFetcher: RenderFetcher = vi.fn(() => {
         fetcherInvoked();
-        return new Promise<Buffer>((resolve) => { resolveFetch = resolve; });
+        return new Promise<Buffer>((resolve) => {
+          resolveFetch = resolve;
+        });
       });
       const renderer = createRenderer(slowFetcher);
 
@@ -735,16 +749,24 @@ describe('DashboardRenderer', () => {
       let resolveB!: (buf: Buffer) => void;
       let fetcherAInvoked!: () => void;
       let fetcherBInvoked!: () => void;
-      const fetcherACalledPromise = new Promise<void>((r) => { fetcherAInvoked = r; });
-      const fetcherBCalledPromise = new Promise<void>((r) => { fetcherBInvoked = r; });
+      const fetcherACalledPromise = new Promise<void>((r) => {
+        fetcherAInvoked = r;
+      });
+      const fetcherBCalledPromise = new Promise<void>((r) => {
+        fetcherBInvoked = r;
+      });
 
       const controlledFetcher: RenderFetcher = vi.fn((url: string) => {
         if (url.includes(`/internal/render/${dashA.id}?`)) {
           fetcherAInvoked();
-          return new Promise<Buffer>((resolve) => { resolveA = resolve; });
+          return new Promise<Buffer>((resolve) => {
+            resolveA = resolve;
+          });
         }
         fetcherBInvoked();
-        return new Promise<Buffer>((resolve) => { resolveB = resolve; });
+        return new Promise<Buffer>((resolve) => {
+          resolveB = resolve;
+        });
       });
 
       const renderer = createRenderer(controlledFetcher);
@@ -786,7 +808,9 @@ describe('DashboardRenderer', () => {
       // We need a valid PNG at that resolution for processAndCacheRender
       const largePng = await sharp(Buffer.alloc(800 * 480, 200), {
         raw: { width: 800, height: 480, channels: 1 },
-      }).png().toBuffer();
+      })
+        .png()
+        .toBuffer();
 
       const exactFetcher: RenderFetcher = vi.fn(async () => largePng);
       const renderer = createRenderer(exactFetcher);

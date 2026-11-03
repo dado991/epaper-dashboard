@@ -32,9 +32,7 @@ function createHttpFetcher(renderServiceUrl: string): RenderFetcher {
     });
     if (!response.ok) {
       const text = await response.text().catch(() => '');
-      throw new Error(
-        `Render service returned ${response.status}: ${text.slice(0, 200)}`,
-      );
+      throw new Error(`Render service returned ${response.status}: ${text.slice(0, 200)}`);
     }
     const arrayBuf = await response.arrayBuffer();
     return Buffer.from(arrayBuf);
@@ -90,7 +88,8 @@ async function main(): Promise<void> {
   const sessionStore = new fastifySession.MemoryStore(sessionStoreMap);
 
   const renderServiceUrl = process.env.RENDER_SERVICE_URL ?? 'http://render:3000';
-  const internalRenderBaseUrl = process.env.INTERNAL_RENDER_BASE_URL ?? `http://localhost:${config.internalPort}`;
+  const internalRenderBaseUrl =
+    process.env.INTERNAL_RENDER_BASE_URL ?? `http://localhost:${config.internalPort}`;
 
   // Create the shared DashboardRenderer (Requirement 8.1)
   const rendererLogger = rootLogger.child({ module: 'dashboard-renderer' });
@@ -216,7 +215,9 @@ async function main(): Promise<void> {
   );
 
   if (config.disableAuth) {
-    rootLogger.warn('Authentication is DISABLED via DISABLE_AUTH env var — do NOT use in production');
+    rootLogger.warn(
+      'Authentication is DISABLED via DISABLE_AUTH env var — do NOT use in production',
+    );
   }
 
   // Start the dashboard render scheduler (Requirements 9.4). The scheduler was

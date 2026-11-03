@@ -174,10 +174,7 @@ describe('FinanceForm', () => {
     it('round-trips a full config through buildConfig()', () => {
       const initial = {
         apiKey: 'edit-key',
-        holdings: [
-          { symbol: 'AAPL', label: 'Apple', quantity: 10 },
-          { symbol: 'BTC-USD' },
-        ],
+        holdings: [{ symbol: 'AAPL', label: 'Apple', quantity: 10 }, { symbol: 'BTC-USD' }],
       };
 
       const wrapper = mountForm(initial);
@@ -186,10 +183,7 @@ describe('FinanceForm', () => {
 
       expect(cfg).toEqual({
         apiKey: 'edit-key',
-        holdings: [
-          { symbol: 'AAPL', label: 'Apple', quantity: 10 },
-          { symbol: 'BTC-USD' },
-        ],
+        holdings: [{ symbol: 'AAPL', label: 'Apple', quantity: 10 }, { symbol: 'BTC-USD' }],
       });
     });
 

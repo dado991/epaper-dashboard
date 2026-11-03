@@ -56,7 +56,9 @@ export interface CreateWidgetInput {
 function needsUrlDownload(type: string, config: unknown): boolean {
   if (type !== 'static_image') return false;
   const cfg = (config ?? {}) as Record<string, unknown>;
-  return cfg.imageSourceMode === 'url' && typeof cfg.sourceUrl === 'string' && cfg.sourceUrl.length > 0;
+  return (
+    cfg.imageSourceMode === 'url' && typeof cfg.sourceUrl === 'string' && cfg.sourceUrl.length > 0
+  );
 }
 
 /**
@@ -89,13 +91,19 @@ function getSourceUrl(config: unknown): string | undefined {
  * Returns a promise so callers can await completion (used by
  * regenerateWidgetPreview's sequential pipeline).
  */
-export async function downloadWidgetImage(db: DbClient, widgetId: number, sourceUrl: string): Promise<void> {
-  const log = imageDownloadLogger ?? {
-    debug: console.log,
-    info: console.log,
-    warn: console.warn,
-    error: console.error,
-  } as unknown as Logger;
+export async function downloadWidgetImage(
+  db: DbClient,
+  widgetId: number,
+  sourceUrl: string,
+): Promise<void> {
+  const log =
+    imageDownloadLogger ??
+    ({
+      debug: console.log,
+      info: console.log,
+      warn: console.warn,
+      error: console.error,
+    } as unknown as Logger);
 
   log.debug({ widgetId, sourceUrl }, 'Starting download');
   try {
@@ -106,7 +114,8 @@ export async function downloadWidgetImage(db: DbClient, widgetId: number, source
       where: eq(schema.widgets.id, widgetId),
     });
     const alt =
-      currentRow && (() => {
+      currentRow &&
+      (() => {
         try {
           const cfg = JSON.parse(currentRow.config) as Record<string, unknown>;
           return typeof cfg.alt === 'string' ? cfg.alt : '';
@@ -218,9 +227,11 @@ export function regenerateWidgetPreview(
     return;
   }
 
-  const promise = doRegenerateWidgetPreview(db, widgetId, widgetType, config, options).finally(() => {
-    regenerateInFlight.delete(widgetId);
-  });
+  const promise = doRegenerateWidgetPreview(db, widgetId, widgetType, config, options).finally(
+    () => {
+      regenerateInFlight.delete(widgetId);
+    },
+  );
 
   regenerateInFlight.set(widgetId, promise);
 }
@@ -262,12 +273,14 @@ async function doRegenerateWidgetPreview(
   config: unknown,
   options: WidgetPreviewRendererOptions,
 ): Promise<void> {
-  const log = imageDownloadLogger ?? {
-    debug: console.log,
-    info: console.log,
-    warn: console.warn,
-    error: console.error,
-  } as unknown as Logger;
+  const log =
+    imageDownloadLogger ??
+    ({
+      debug: console.log,
+      info: console.log,
+      warn: console.warn,
+      error: console.error,
+    } as unknown as Logger);
 
   try {
     // Step 1: For static_image/url mode, sequentially download first (Req 4.4)
@@ -284,8 +297,7 @@ async function doRegenerateWidgetPreview(
     // matches the screenshot.
     const profile = PREVIEW_DEVICE_SMALL;
     const { resolutionWidth: width, resolutionHeight: height } = profile;
-    const previewUrl =
-      `${options.internalRenderBaseUrl}/internal/widget-preview/${widgetId}?w=${width}&h=${height}`;
+    const previewUrl = `${options.internalRenderBaseUrl}/internal/widget-preview/${widgetId}?w=${width}&h=${height}`;
     const screenshot = await options.fetcher(previewUrl, width, height);
 
     // Step 2b: Run the screenshot through the device pipeline for the Small
@@ -576,7 +588,11 @@ export async function updateWidget(
     // frontend doesn't send back. The upload/download handlers set these.
     const newConfig = input.config as Record<string, unknown>;
     const existingConfig = JSON.parse(existing.config) as Record<string, unknown>;
-    if ((input.type ?? existing.type) === 'static_image' && existingConfig.src && newConfig.src === undefined) {
+    if (
+      (input.type ?? existing.type) === 'static_image' &&
+      existingConfig.src &&
+      newConfig.src === undefined
+    ) {
       newConfig.src = existingConfig.src;
     }
     updates.config = JSON.stringify(newConfig);
@@ -633,8 +649,7 @@ export async function updateWidget(
   // system-managed `src` merged back in), so comparing against the stored
   // string catches real content changes while ignoring no-op resaves.
   const typeChanged = updated!.type !== existing.type;
-  const configChanged =
-    typeof updates.config === 'string' && updates.config !== existing.config;
+  const configChanged = typeof updates.config === 'string' && updates.config !== existing.config;
   if (typeChanged || configChanged) {
     await markStaleForWidget(db, id);
   }

@@ -72,8 +72,7 @@ export async function geocodeCity(query: string): Promise<GeocodeResult[]> {
   }
 
   const url =
-    `${NOMINATIM_URL}?q=${encodeURIComponent(trimmed)}` +
-    `&format=jsonv2&limit=${RESULT_LIMIT}`;
+    `${NOMINATIM_URL}?q=${encodeURIComponent(trimmed)}` + `&format=jsonv2&limit=${RESULT_LIMIT}`;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);

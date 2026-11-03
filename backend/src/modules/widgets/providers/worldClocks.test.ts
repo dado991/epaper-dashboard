@@ -266,7 +266,10 @@ describe('worldClocksProvider.fetch — display toggles', () => {
     };
 
     const withOffset = await worldClocksProvider.fetch({ ...config, showOffset: true }, ctxOf());
-    const withoutOffset = await worldClocksProvider.fetch({ ...config, showOffset: false }, ctxOf());
+    const withoutOffset = await worldClocksProvider.fetch(
+      { ...config, showOffset: false },
+      ctxOf(),
+    );
 
     expect(withOffset.showOffset).toBe(true);
     expect(withoutOffset.showOffset).toBe(false);
@@ -312,9 +315,7 @@ describe('worldClocksProvider.fetch — validity & guards', () => {
   });
 
   it('throws when clocks is missing (Req 3.12)', async () => {
-    await expect(
-      worldClocksProvider.fetch({} as WorldClocksConfig, ctxOf()),
-    ).rejects.toThrow();
+    await expect(worldClocksProvider.fetch({} as WorldClocksConfig, ctxOf())).rejects.toThrow();
   });
 });
 
@@ -427,10 +428,9 @@ const clockEntryDataArb: fc.Arbitrary<ClockEntryData> = fc.oneof(
       minuteAngle: fc.double({ min: 0, max: 360, noNaN: true }),
       secondAngle: fc.option(fc.double({ min: 0, max: 360, noNaN: true }), { nil: undefined }),
       date: fc.option(fc.string({ maxLength: 20 }), { nil: undefined }),
-      offsetLabel: fc.option(
-        fc.integer({ min: -840, max: 840 }).map(formatOffsetLabel),
-        { nil: undefined },
-      ),
+      offsetLabel: fc.option(fc.integer({ min: -840, max: 840 }).map(formatOffsetLabel), {
+        nil: undefined,
+      }),
       dayRelative: fc.option(dayRelativeArb, { nil: undefined }),
     })
     .map((r) => ({ ...r, valid: true }) as ClockEntryData),
@@ -580,8 +580,7 @@ describe('Feature: new-widgets, Property 8: Home-clock offset reference', () => 
           const data = await worldClocksProvider.fetch(config, ctxOf());
 
           // Exactly one home clock; it is the first flagged, else the first clock.
-          const expectedHome =
-            homeFlagIndex < zones.length ? homeFlagIndex : 0;
+          const expectedHome = homeFlagIndex < zones.length ? homeFlagIndex : 0;
           const homeClocks = data.clocks.filter((c) => c.isHome);
           expect(homeClocks.length).toBe(1);
           expect(data.clocks[expectedHome]!.isHome).toBe(true);

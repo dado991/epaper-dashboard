@@ -240,8 +240,7 @@ describe('backoffMs (property, Req 4.5)', () => {
       fc.property(fc.integer({ min: 1, max: 1_000_000 }), (n) => {
         const result = backoffMs(n);
         // Reference computed with BigInt to avoid float overflow at huge n.
-        const uncapped =
-          n - 1 >= 60 ? Number.POSITIVE_INFINITY : BACKOFF_BASE_MS * 2 ** (n - 1);
+        const uncapped = n - 1 >= 60 ? Number.POSITIVE_INFINITY : BACKOFF_BASE_MS * 2 ** (n - 1);
         const expected = Math.min(uncapped, BACKOFF_MAX_MS);
         expect(result).toBe(expected);
         // Always a finite value within [base, cap].

@@ -1,4 +1,8 @@
-export { DashboardScheduler, isDashboardDue, type DashboardSchedulerOptions } from './dashboardScheduler.js';
+export {
+  DashboardScheduler,
+  isDashboardDue,
+  type DashboardSchedulerOptions,
+} from './dashboardScheduler.js';
 export {
   resolveDashboardForPage,
   setPageDefaultDashboard,

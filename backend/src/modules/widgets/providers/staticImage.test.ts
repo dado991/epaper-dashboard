@@ -46,7 +46,10 @@ describe('static_image provider policy', () => {
     expect(staticImageProvider.resolveDataPolicy?.({ imageSourceMode: 'upload' })).toBe('static');
     expect(staticImageProvider.resolveDataPolicy?.({})).toBe('static');
     expect(
-      staticImageProvider.resolveDataPolicy?.({ imageSourceMode: 'url', sourceUrl: 'http://x/y.png' }),
+      staticImageProvider.resolveDataPolicy?.({
+        imageSourceMode: 'url',
+        sourceUrl: 'http://x/y.png',
+      }),
     ).toBe('remote');
   });
 });
@@ -94,7 +97,9 @@ describe('static_image provider fetch (Req 4.7)', () => {
     const png = await makePng(12, 34, 56);
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } })),
+      vi.fn(
+        async () => new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } }),
+      ),
     );
 
     const [row] = await db
@@ -102,7 +107,11 @@ describe('static_image provider fetch (Req 4.7)', () => {
       .values({
         name: 'URL image',
         type: 'static_image',
-        config: JSON.stringify({ imageSourceMode: 'url', sourceUrl: 'http://x/a.png', alt: 'remote' }),
+        config: JSON.stringify({
+          imageSourceMode: 'url',
+          sourceUrl: 'http://x/a.png',
+          alt: 'remote',
+        }),
         minFetchIntervalSeconds: 900,
       })
       .returning();
@@ -142,7 +151,9 @@ describe('static_image provider fetch (Req 4.7)', () => {
     const png = await makePng(99, 1, 2);
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } })),
+      vi.fn(
+        async () => new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } }),
+      ),
     );
 
     const [row] = await db

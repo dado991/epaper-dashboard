@@ -1,8 +1,6 @@
 {
   "coord": { "lon": 11.25, "lat": 43.77 },
-  "weather": [
-    { "id": 801, "main": "Clouds", "description": "few clouds", "icon": "02d" }
-  ],
+  "weather": [{ "id": 801, "main": "Clouds", "description": "few clouds", "icon": "02d" }],
   "base": "stations",
   "main": {
     "temp": 22.5,

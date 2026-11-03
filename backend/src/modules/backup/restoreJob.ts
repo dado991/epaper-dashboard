@@ -53,13 +53,7 @@ import { validateArchive } from './validate.js';
 
 /** The ordered phases a restore passes through. */
 export type RestorePhase =
-  | 'validate'
-  | 'transform'
-  | 'snapshot'
-  | 'quiesce'
-  | 'apply'
-  | 'finalize'
-  | 'regenerate';
+  'validate' | 'transform' | 'snapshot' | 'quiesce' | 'apply' | 'finalize' | 'regenerate';
 
 /** Terminal/transient status of a restore job. */
 export type RestoreStatus = 'running' | 'completed' | 'failed' | 'needs-confirmation';

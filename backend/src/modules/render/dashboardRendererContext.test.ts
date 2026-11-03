@@ -114,9 +114,7 @@ async function seedDueWidget(db: DbClient) {
 }
 
 async function assignWidget(db: DbClient, dashboardId: number, widgetId: number) {
-  await db
-    .insert(schema.dashboardWidgets)
-    .values({ dashboardId, widgetId, slotIndex: 0 });
+  await db.insert(schema.dashboardWidgets).values({ dashboardId, widgetId, slotIndex: 0 });
 }
 
 /** Deletes any existing settings row, then inserts one with the given values. */

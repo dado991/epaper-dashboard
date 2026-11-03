@@ -259,9 +259,9 @@ describe('widget routes', () => {
       headers: { cookie },
     });
     expect(layoutsRes.statusCode).toBe(200);
-    const singleLayout = (layoutsRes.json() as Array<{ id: number; builtinKey: string | null }>).find(
-      (l) => l.builtinKey === 'single',
-    );
+    const singleLayout = (
+      layoutsRes.json() as Array<{ id: number; builtinKey: string | null }>
+    ).find((l) => l.builtinKey === 'single');
 
     // Create a dashboard
     const dashRes = await app.inject({
@@ -820,10 +820,7 @@ describe('widget routes', () => {
 
       await fc.assert(
         fc.asyncProperty(
-          fc.oneof(
-            fc.integer({ min: -100_000, max: -1 }),
-            fc.integer({ min: 1441, max: 100_000 }),
-          ),
+          fc.oneof(fc.integer({ min: -100_000, max: -1 }), fc.integer({ min: 1441, max: 100_000 })),
           async (minutes) => {
             const res = await app.inject({
               method: 'POST',

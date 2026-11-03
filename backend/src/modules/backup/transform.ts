@@ -191,9 +191,7 @@ const transformV1ToV2: TransformFn = (data) => {
         });
       }
     }
-    devicePages = data.devicePages.filter(
-      (p) => !skippedDashboardIds.has(p.defaultDashboardId),
-    );
+    devicePages = data.devicePages.filter((p) => !skippedDashboardIds.has(p.defaultDashboardId));
 
     const droppedPageIds = new Set(
       data.devicePages

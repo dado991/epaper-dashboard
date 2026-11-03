@@ -16,8 +16,18 @@ import metnoForecastFixture from './__fixtures__/metnoForecast.json' with { type
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const enCtx: ProviderContext = { timezone: 'Europe/Rome', unitSystem: 'metric', language: 'en', locale: 'en' };
-const itCtx: ProviderContext = { timezone: 'Europe/Rome', unitSystem: 'metric', language: 'it', locale: 'it' };
+const enCtx: ProviderContext = {
+  timezone: 'Europe/Rome',
+  unitSystem: 'metric',
+  language: 'en',
+  locale: 'en',
+};
+const itCtx: ProviderContext = {
+  timezone: 'Europe/Rome',
+  unitSystem: 'metric',
+  language: 'it',
+  locale: 'it',
+};
 
 /**
  * Mirrors the mockFetchResponses helper in weather.test.ts: matches URL
@@ -30,7 +40,10 @@ function mockFetchResponses(responses: Map<string, unknown>) {
     const urlStr = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
     for (const [pattern, body] of responses) {
       if (urlStr.includes(pattern)) {
-        return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
       }
     }
     return new Response('Not found', { status: 404 });
@@ -75,7 +88,9 @@ describe('openWeatherMapSubProvider air quality', () => {
     // Core weather still present.
     expect(result.temperature).toBe(23);
     // No /air_pollution request was issued.
-    const calledAirPollution = mockFn.mock.calls.some(([url]) => String(url).includes('/air_pollution?'));
+    const calledAirPollution = mockFn.mock.calls.some(([url]) =>
+      String(url).includes('/air_pollution?'),
+    );
     expect(calledAirPollution).toBe(false);
   });
 
@@ -86,7 +101,10 @@ describe('openWeatherMapSubProvider air quality', () => {
     responses.set('/air_pollution?', { list: [{ main: { aqi: 2 } }] });
     globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
-    const result = await openWeatherMapSubProvider.fetch(owmConfig({ showAirQuality: true }), enCtx);
+    const result = await openWeatherMapSubProvider.fetch(
+      owmConfig({ showAirQuality: true }),
+      enCtx,
+    );
 
     expect(result.airQuality).toEqual({ aqi: 2, category: EN_FAIR });
     expect(EN_FAIR).toBe('Fair');
@@ -99,7 +117,10 @@ describe('openWeatherMapSubProvider air quality', () => {
     responses.set('/air_pollution?', { list: [{ main: { aqi: 2 } }] });
     globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
-    const result = await openWeatherMapSubProvider.fetch(owmConfig({ showAirQuality: true }), itCtx);
+    const result = await openWeatherMapSubProvider.fetch(
+      owmConfig({ showAirQuality: true }),
+      itCtx,
+    );
 
     expect(result.airQuality).toEqual({ aqi: 2, category: IT_FAIR });
     expect(IT_FAIR).toBe('Discreta');
@@ -113,7 +134,10 @@ describe('openWeatherMapSubProvider air quality', () => {
     responses.set('/forecast?', owmForecastFixture);
     globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
-    const result = await openWeatherMapSubProvider.fetch(owmConfig({ showAirQuality: true }), enCtx);
+    const result = await openWeatherMapSubProvider.fetch(
+      owmConfig({ showAirQuality: true }),
+      enCtx,
+    );
 
     // Fetch still succeeds and returns full core weather.
     expect(result.airQuality).toBeUndefined();
@@ -155,7 +179,9 @@ describe('metNoSubProvider air quality', () => {
 
     expect(result.airQuality).toBeUndefined();
     // MET issued no air-pollution request.
-    const calledAirPollution = mockFn.mock.calls.some(([url]) => String(url).includes('/air_pollution?'));
+    const calledAirPollution = mockFn.mock.calls.some(([url]) =>
+      String(url).includes('/air_pollution?'),
+    );
     expect(calledAirPollution).toBe(false);
   });
 });
@@ -174,7 +200,9 @@ describe('weatherProvider.render air-quality badge', () => {
       condition: 'cloudy',
       icon: 'cloud',
       description: 'few clouds',
-      forecast: [{ date: '2025-07-16', tempMin: 18, tempMax: 24, condition: 'clear', icon: 'sunny' }],
+      forecast: [
+        { date: '2025-07-16', tempMin: 18, tempMax: 24, condition: 'clear', icon: 'sunny' },
+      ],
       unitSystem: 'metric',
       generatedAt: '2025-07-15T12:00:00Z',
       labels: {
@@ -254,8 +282,16 @@ describe('Feature: new-widgets, Property 6: Air-quality confinement and resilien
         responses.set('/air_pollution?', { list: [{ main: { aqi } }] });
         globalThis.fetch = mockFetchResponses(responses) as typeof globalThis.fetch;
 
-        const ctx: ProviderContext = { timezone: 'Europe/Rome', unitSystem: 'metric', language, locale: language };
-        const result = await openWeatherMapSubProvider.fetch(owmConfig({ showAirQuality: true }), ctx);
+        const ctx: ProviderContext = {
+          timezone: 'Europe/Rome',
+          unitSystem: 'metric',
+          language,
+          locale: language,
+        };
+        const result = await openWeatherMapSubProvider.fetch(
+          owmConfig({ showAirQuality: true }),
+          ctx,
+        );
 
         const expectedCategory = strings(language).weatherAqiCategories[aqi - 1];
         expect(result.airQuality).toEqual({ aqi, category: expectedCategory });
@@ -271,7 +307,9 @@ describe('Feature: new-widgets, Property 6: Air-quality confinement and resilien
     // succeed and airQuality must stay undefined.
     const badAirResponseArb = fc.oneof(
       // Non-2xx statuses.
-      fc.constantFrom(400, 401, 403, 404, 429, 500, 503).map((status) => ({ kind: 'status' as const, status })),
+      fc
+        .constantFrom(400, 401, 403, 404, 429, 500, 503)
+        .map((status) => ({ kind: 'status' as const, status })),
       // Malformed / non-JSON body with a 200 status.
       fc.constant({ kind: 'malformed' as const }),
       // Well-formed JSON but missing or out-of-range aqi.
@@ -284,9 +322,12 @@ describe('Feature: new-widgets, Property 6: Air-quality confinement and resilien
           fc.record({ list: fc.constant([{ main: { aqi: null } }]) }),
           fc.integer({ min: -5, max: 0 }).map((aqi) => ({ list: [{ main: { aqi } }] })),
           fc.integer({ min: 6, max: 100 }).map((aqi) => ({ list: [{ main: { aqi } }] })),
-          fc.double({ min: 1, max: 5, noNaN: true }).filter((n) => !Number.isInteger(n)).map((aqi) => ({
-            list: [{ main: { aqi } }],
-          })),
+          fc
+            .double({ min: 1, max: 5, noNaN: true })
+            .filter((n) => !Number.isInteger(n))
+            .map((aqi) => ({
+              list: [{ main: { aqi } }],
+            })),
         )
         .map((body) => ({ kind: 'json' as const, body })),
     );
@@ -294,7 +335,8 @@ describe('Feature: new-widgets, Property 6: Air-quality confinement and resilien
     return fc.assert(
       fc.asyncProperty(badAirResponseArb, languageArb, async (bad, language) => {
         globalThis.fetch = vi.fn(async (url: string | URL | Request) => {
-          const urlStr = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+          const urlStr =
+            typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
           if (urlStr.includes('/weather?')) {
             return new Response(JSON.stringify(owmCurrentFixture), {
               status: 200,
@@ -323,9 +365,17 @@ describe('Feature: new-widgets, Property 6: Air-quality confinement and resilien
           });
         }) as typeof globalThis.fetch;
 
-        const ctx: ProviderContext = { timezone: 'Europe/Rome', unitSystem: 'metric', language, locale: language };
+        const ctx: ProviderContext = {
+          timezone: 'Europe/Rome',
+          unitSystem: 'metric',
+          language,
+          locale: language,
+        };
         // Must not throw.
-        const result = await openWeatherMapSubProvider.fetch(owmConfig({ showAirQuality: true }), ctx);
+        const result = await openWeatherMapSubProvider.fetch(
+          owmConfig({ showAirQuality: true }),
+          ctx,
+        );
 
         // Core weather intact, airQuality undefined.
         expect(result.airQuality).toBeUndefined();

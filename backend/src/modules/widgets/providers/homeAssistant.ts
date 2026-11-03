@@ -403,14 +403,14 @@ function renderRow(entity: HAEntityState, unavailableLabel: string): string {
   const iconStyle = isBoolean
     ? `font-size:22px;flex:none;font-variation-settings:'FILL' ${active ? 1 : 0}`
     : `font-size:22px;flex:none`;
-  const iconHtml =
-    `<span class="material-symbols" style="${iconStyle}">${escapeHtml(entity.icon)}</span>`;
+  const iconHtml = `<span class="material-symbols" style="${iconStyle}">${escapeHtml(entity.icon)}</span>`;
 
   const nameHtml =
     `<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;` +
     `white-space:nowrap;font-size:14px">${escapeHtml(entity.name)}</span>`;
 
-  const valueHtml = `<span style="flex:none;font-size:14px;font-weight:bold;text-align:right">` +
+  const valueHtml =
+    `<span style="flex:none;font-size:14px;font-weight:bold;text-align:right">` +
     `${renderValue(entity, unavailableLabel)}</span>`;
 
   return (

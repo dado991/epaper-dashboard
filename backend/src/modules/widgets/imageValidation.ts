@@ -1,11 +1,6 @@
 import sharp from 'sharp';
 
-export const ACCEPTED_MIME_TYPES = [
-  'image/png',
-  'image/jpeg',
-  'image/gif',
-  'image/webp',
-] as const;
+export const ACCEPTED_MIME_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
 
 export type AcceptedMimeType = (typeof ACCEPTED_MIME_TYPES)[number];
 
@@ -35,17 +30,13 @@ export async function detectImageType(buffer: Buffer): Promise<string | null> {
  */
 export async function validateImage(buffer: Buffer): Promise<string> {
   if (buffer.length > MAX_IMAGE_BYTES) {
-    throw new Error(
-      `Image exceeds maximum size of ${MAX_IMAGE_BYTES / (1024 * 1024)} MB`,
-    );
+    throw new Error(`Image exceeds maximum size of ${MAX_IMAGE_BYTES / (1024 * 1024)} MB`);
   }
 
   const mimeType = await detectImageType(buffer);
 
   if (!mimeType) {
-    throw new Error(
-      `Unsupported image type. Accepted types: ${ACCEPTED_MIME_TYPES.join(', ')}`,
-    );
+    throw new Error(`Unsupported image type. Accepted types: ${ACCEPTED_MIME_TYPES.join(', ')}`);
   }
 
   return mimeType;

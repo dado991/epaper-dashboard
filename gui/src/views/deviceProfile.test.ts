@@ -80,10 +80,7 @@ describe('sensibleComboWarning', () => {
         if (isSensible) {
           expect(warning, `${colorModel} + ${algorithm} should be sensible`).toBeNull();
         } else {
-          expect(
-            warning,
-            `${colorModel} + ${algorithm} should warn`,
-          ).not.toBeNull();
+          expect(warning, `${colorModel} + ${algorithm} should warn`).not.toBeNull();
           expect(typeof warning).toBe('string');
           expect((warning as string).length).toBeGreaterThan(0);
         }
@@ -96,9 +93,7 @@ describe('sensibleComboWarning', () => {
   describe('SCREEN_TYPE_PRESETS invariant', () => {
     for (const [screenType, preset] of Object.entries(SCREEN_TYPE_PRESETS)) {
       it(`preset "${screenType}" (${preset.colorModel} + ${preset.conversionAlgorithm}) is sensible`, () => {
-        expect(
-          sensibleComboWarning(preset.colorModel, preset.conversionAlgorithm),
-        ).toBeNull();
+        expect(sensibleComboWarning(preset.colorModel, preset.conversionAlgorithm)).toBeNull();
       });
     }
   });

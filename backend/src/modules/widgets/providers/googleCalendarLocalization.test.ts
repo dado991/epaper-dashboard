@@ -243,7 +243,9 @@ describe('Feature: widget-dashboard-localization, Property 16: Calendar event da
             expect(data.labels.noEvents).toBe(s.calendarNoEvents);
 
             // Empty render must surface the localized no-events label.
-            const html = googleCalendarProvider.render(data, { icsUrl: 'https://example.com/cal.ics' });
+            const html = googleCalendarProvider.render(data, {
+              icsUrl: 'https://example.com/cal.ics',
+            });
             expect(html).toContain(s.calendarNoEvents);
           } finally {
             globalThis.fetch = originalFetch;

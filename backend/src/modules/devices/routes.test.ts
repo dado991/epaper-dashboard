@@ -38,10 +38,7 @@ async function insertDashboard(
   orientation: 'landscape' | 'portrait',
   name = 'Fixture Dashboard',
 ): Promise<number> {
-  const [row] = await db
-    .insert(schema.dashboards)
-    .values({ name, orientation })
-    .returning();
+  const [row] = await db.insert(schema.dashboards).values({ name, orientation }).returning();
   return row!.id;
 }
 

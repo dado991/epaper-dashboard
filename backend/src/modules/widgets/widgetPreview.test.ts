@@ -149,7 +149,12 @@ describe('Widget preview pipeline', () => {
       const widget = await seedWidget(db);
       const { fetcher, resolve, invokedPromise } = createDeferredFetcher();
       const options = makeOptions(fetcher);
-      const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
+      const ctx = {
+        timezone: 'UTC',
+        unitSystem: 'metric' as const,
+        language: 'en' as const,
+        locale: 'en' as const,
+      };
 
       // Fire two generate calls — both return promises
       const p1 = generateWidgetPreview(widget.id, 'static_text', { text: 'a' }, ctx, options);
@@ -234,7 +239,12 @@ describe('Widget preview pipeline', () => {
 
       const regenOptions = makeOptions(routingFetcher);
       const genOptions = makeOptions(routingFetcher);
-      const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
+      const ctx = {
+        timezone: 'UTC',
+        unitSystem: 'metric' as const,
+        language: 'en' as const,
+        locale: 'en' as const,
+      };
 
       // Start regenerate (fire-and-forget)
       regenerateWidgetPreview(db, widget.id, 'static_text', { text: 'hello' }, regenOptions);
@@ -327,10 +337,16 @@ describe('Widget preview pipeline', () => {
 
       const options = makeOptions(renderFetcher);
 
-      regenerateWidgetPreview(db, widget.id, 'static_image', {
-        imageSourceMode: 'url',
-        sourceUrl: 'http://example.com/image.png',
-      }, options);
+      regenerateWidgetPreview(
+        db,
+        widget.id,
+        'static_image',
+        {
+          imageSourceMode: 'url',
+          sourceUrl: 'http://example.com/image.png',
+        },
+        options,
+      );
 
       // Wait for the full pipeline to complete by awaiting the in-flight promise
       const inFlightPromise = _getRegenerateInFlight(widget.id);
@@ -366,7 +382,12 @@ describe('Widget preview pipeline', () => {
       const widget = await seedWidget(db);
       const fetcher: RenderFetcher = vi.fn(async () => FAKE_PNG);
       const options = makeOptions(fetcher);
-      const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
+      const ctx = {
+        timezone: 'UTC',
+        unitSystem: 'metric' as const,
+        language: 'en' as const,
+        locale: 'en' as const,
+      };
 
       const result = await generateWidgetPreview(
         widget.id,
@@ -399,15 +420,14 @@ describe('Widget preview pipeline', () => {
 
       const fetcher: RenderFetcher = vi.fn(async () => Buffer.from('ephemeral-result'));
       const options = makeOptions(fetcher);
-      const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
+      const ctx = {
+        timezone: 'UTC',
+        unitSystem: 'metric' as const,
+        language: 'en' as const,
+        locale: 'en' as const,
+      };
 
-      await generateWidgetPreview(
-        widget.id,
-        'static_text',
-        { text: 'unsaved' },
-        ctx,
-        options,
-      );
+      await generateWidgetPreview(widget.id, 'static_text', { text: 'unsaved' }, ctx, options);
 
       // The persisted preview should be UNCHANGED
       const preview = await db.query.widgetPreviews.findFirst({
@@ -517,10 +537,16 @@ describe('Widget preview pipeline', () => {
       const renderFetcher: RenderFetcher = vi.fn(async () => FAKE_PNG);
       const options = makeOptions(renderFetcher);
 
-      regenerateWidgetPreview(db, widget.id, 'static_image', {
-        imageSourceMode: 'upload',
-        src: '/some/path.png',
-      }, options);
+      regenerateWidgetPreview(
+        db,
+        widget.id,
+        'static_image',
+        {
+          imageSourceMode: 'upload',
+          src: '/some/path.png',
+        },
+        options,
+      );
       await new Promise((r) => setTimeout(r, 50));
 
       // No download
@@ -556,7 +582,12 @@ describe('Widget preview pipeline', () => {
       const widget = await seedWidget(db);
       const fetcher: RenderFetcher = vi.fn(async () => FAKE_PNG);
       const options = makeOptions(fetcher);
-      const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
+      const ctx = {
+        timezone: 'UTC',
+        unitSystem: 'metric' as const,
+        language: 'en' as const,
+        locale: 'en' as const,
+      };
       const overrideConfig = { text: 'unsaved value' };
 
       await generateWidgetPreview(widget.id, 'static_text', overrideConfig, ctx, options);
@@ -619,7 +650,12 @@ describe('Widget preview pipeline', () => {
       const widget = await seedWidget(db);
       const fetcher: RenderFetcher = vi.fn(async () => FAKE_PNG);
       const options = makeOptions(fetcher);
-      const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
+      const ctx = {
+        timezone: 'UTC',
+        unitSystem: 'metric' as const,
+        language: 'en' as const,
+        locale: 'en' as const,
+      };
 
       await generateWidgetPreview(widget.id, 'static_text', { text: 'x' }, ctx, options);
 
@@ -635,7 +671,12 @@ describe('Widget preview pipeline', () => {
       const widget = await seedWidget(db);
       const fetcher: RenderFetcher = vi.fn(async () => FAKE_PNG);
       const options = makeOptions(fetcher);
-      const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
+      const ctx = {
+        timezone: 'UTC',
+        unitSystem: 'metric' as const,
+        language: 'en' as const,
+        locale: 'en' as const,
+      };
 
       await generateWidgetPreview(widget.id, 'static_text', { text: 'x' }, ctx, options, 'large');
 
@@ -651,7 +692,12 @@ describe('Widget preview pipeline', () => {
       const widget = await seedWidget(db);
       const fetcher: RenderFetcher = vi.fn(async () => FAKE_PNG);
       const options = makeOptions(fetcher);
-      const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
+      const ctx = {
+        timezone: 'UTC',
+        unitSystem: 'metric' as const,
+        language: 'en' as const,
+        locale: 'en' as const,
+      };
 
       await generateWidgetPreview(widget.id, 'static_text', { text: 'x' }, ctx, options, 'small');
 
@@ -683,7 +729,9 @@ describe('Widget preview pipeline', () => {
           raw[idx + 2] = v;
         }
       }
-      return sharp(raw, { raw: { width: w, height: h, channels } }).png().toBuffer();
+      return sharp(raw, { raw: { width: w, height: h, channels } })
+        .png()
+        .toBuffer();
     }
 
     it('regenerateWidgetPreview stores the screenshot unconverted (full-colour)', async () => {
@@ -717,7 +765,12 @@ describe('Widget preview pipeline', () => {
       const widget = await seedWidget(db, { type: 'static_image' });
       const fetcher: RenderFetcher = vi.fn(async () => png);
       const options = makeOptions(fetcher);
-      const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
+      const ctx = {
+        timezone: 'UTC',
+        unitSystem: 'metric' as const,
+        language: 'en' as const,
+        locale: 'en' as const,
+      };
 
       const result = await generateWidgetPreview(
         widget.id,
@@ -735,7 +788,12 @@ describe('Widget preview pipeline', () => {
       const widget = await seedWidget(db, { type: 'static_image' });
       const fetcher: RenderFetcher = vi.fn(async () => png);
       const options = makeOptions(fetcher);
-      const ctx = { timezone: 'UTC', unitSystem: 'metric' as const, language: 'en' as const, locale: 'en' as const };
+      const ctx = {
+        timezone: 'UTC',
+        unitSystem: 'metric' as const,
+        language: 'en' as const,
+        locale: 'en' as const,
+      };
 
       const result = await generateWidgetPreview(
         widget.id,

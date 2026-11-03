@@ -28,7 +28,6 @@ import {
   type DeviceRenderProfile,
 } from '../render/pipeline.js';
 
-
 // Dashboard orientation doubles as the Device_Compatibility filter: 'landscape'
 // / 'portrait' lock the dashboard to a matching device, 'both' makes it
 // compatible with either. (Devices themselves stay strictly landscape/portrait.)
@@ -70,7 +69,11 @@ export interface DashboardRouteOptions {
  * Registers dashboard and dashboard-widget CRUD routes on the admin listener.
  * All routes are protected by the auth hook (they are not in PUBLIC_ADMIN_ROUTES).
  */
-export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, options?: DashboardRouteOptions): void {
+export function registerDashboardRoutes(
+  app: FastifyInstance,
+  db: DbClient,
+  options?: DashboardRouteOptions,
+): void {
   // ─── Layout template registry (public info, useful for the GUI) ─────────
 
   app.get('/api/layout-templates', async () => {
@@ -80,9 +83,16 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
   // ─── Dashboard CRUD ─────────────────────────────────────────────────────
 
   app.post<{ Body: CreateDashboardBody }>('/api/dashboards', async (request, reply) => {
-    const { name, layoutId, orientation,
-      boxBorderStyle, boxBorderWidth, boxBorderColor, boxBackground, refreshIntervalMinutes } =
-      request.body ?? {};
+    const {
+      name,
+      layoutId,
+      orientation,
+      boxBorderStyle,
+      boxBorderWidth,
+      boxBorderColor,
+      boxBackground,
+      refreshIntervalMinutes,
+    } = request.body ?? {};
 
     if (typeof name !== 'string' || name.trim().length === 0) {
       return reply.code(400).send({ error: 'name is required' });
@@ -91,23 +101,48 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
       return reply.code(400).send({ error: 'layoutId must be a number' });
     }
     if (typeof orientation !== 'string' || !VALID_ORIENTATIONS.has(orientation)) {
-      return reply.code(400).send({ error: "orientation must be 'landscape', 'portrait', or 'both'" });
+      return reply
+        .code(400)
+        .send({ error: "orientation must be 'landscape', 'portrait', or 'both'" });
     }
-    if (boxBorderStyle !== undefined && (typeof boxBorderStyle !== 'string' || !VALID_BOX_BORDER_STYLES.has(boxBorderStyle))) {
-      return reply.code(400).send({ error: "boxBorderStyle must be one of: none, solid, dashed, dotted" });
+    if (
+      boxBorderStyle !== undefined &&
+      (typeof boxBorderStyle !== 'string' || !VALID_BOX_BORDER_STYLES.has(boxBorderStyle))
+    ) {
+      return reply
+        .code(400)
+        .send({ error: 'boxBorderStyle must be one of: none, solid, dashed, dotted' });
     }
-    if (boxBorderWidth !== undefined && (typeof boxBorderWidth !== 'number' || boxBorderWidth < 0 || boxBorderWidth > 20)) {
+    if (
+      boxBorderWidth !== undefined &&
+      (typeof boxBorderWidth !== 'number' || boxBorderWidth < 0 || boxBorderWidth > 20)
+    ) {
       return reply.code(400).send({ error: 'boxBorderWidth must be a number between 0 and 20' });
     }
-    if (boxBorderColor !== undefined && (typeof boxBorderColor !== 'string' || !HEX_COLOR_REGEX.test(boxBorderColor))) {
+    if (
+      boxBorderColor !== undefined &&
+      (typeof boxBorderColor !== 'string' || !HEX_COLOR_REGEX.test(boxBorderColor))
+    ) {
       return reply.code(400).send({ error: 'boxBorderColor must be a hex color (e.g. #000000)' });
     }
-    if (boxBackground !== undefined && boxBackground !== 'transparent' && (typeof boxBackground !== 'string' || !HEX_COLOR_REGEX.test(boxBackground))) {
-      return reply.code(400).send({ error: "boxBackground must be 'transparent' or a hex color (e.g. #ffffff)" });
+    if (
+      boxBackground !== undefined &&
+      boxBackground !== 'transparent' &&
+      (typeof boxBackground !== 'string' || !HEX_COLOR_REGEX.test(boxBackground))
+    ) {
+      return reply
+        .code(400)
+        .send({ error: "boxBackground must be 'transparent' or a hex color (e.g. #ffffff)" });
     }
     if (refreshIntervalMinutes !== undefined) {
-      if (typeof refreshIntervalMinutes !== 'number' || refreshIntervalMinutes < 15 || refreshIntervalMinutes > 1440) {
-        return reply.code(400).send({ error: 'refreshIntervalMinutes must be a number between 15 and 1440' });
+      if (
+        typeof refreshIntervalMinutes !== 'number' ||
+        refreshIntervalMinutes < 15 ||
+        refreshIntervalMinutes > 1440
+      ) {
+        return reply
+          .code(400)
+          .send({ error: 'refreshIntervalMinutes must be a number between 15 and 1440' });
       }
     }
 
@@ -120,7 +155,9 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
         ...(boxBorderWidth !== undefined && { boxBorderWidth }),
         ...(boxBorderColor !== undefined && { boxBorderColor }),
         ...(boxBackground !== undefined && { boxBackground: boxBackground as string }),
-        ...(refreshIntervalMinutes != null && { refreshIntervalSeconds: (refreshIntervalMinutes as number) * 60 }),
+        ...(refreshIntervalMinutes != null && {
+          refreshIntervalSeconds: (refreshIntervalMinutes as number) * 60,
+        }),
       });
 
       // Fire-and-forget: refresh the persisted list-thumbnail preview on the
@@ -167,9 +204,16 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
         return reply.code(400).send({ error: 'id must be a number' });
       }
 
-      const { name, layoutId, orientation,
-        boxBorderStyle, boxBorderWidth, boxBorderColor, boxBackground, refreshIntervalMinutes } =
-        request.body ?? {};
+      const {
+        name,
+        layoutId,
+        orientation,
+        boxBorderStyle,
+        boxBorderWidth,
+        boxBorderColor,
+        boxBackground,
+        refreshIntervalMinutes,
+      } = request.body ?? {};
 
       const updates: Record<string, unknown> = {};
 
@@ -187,37 +231,56 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
       }
       if (orientation !== undefined) {
         if (typeof orientation !== 'string' || !VALID_ORIENTATIONS.has(orientation)) {
-          return reply.code(400).send({ error: "orientation must be 'landscape', 'portrait', or 'both'" });
+          return reply
+            .code(400)
+            .send({ error: "orientation must be 'landscape', 'portrait', or 'both'" });
         }
         updates.orientation = orientation;
       }
       if (boxBorderStyle !== undefined) {
         if (typeof boxBorderStyle !== 'string' || !VALID_BOX_BORDER_STYLES.has(boxBorderStyle)) {
-          return reply.code(400).send({ error: "boxBorderStyle must be one of: none, solid, dashed, dotted" });
+          return reply
+            .code(400)
+            .send({ error: 'boxBorderStyle must be one of: none, solid, dashed, dotted' });
         }
         updates.boxBorderStyle = boxBorderStyle;
       }
       if (boxBorderWidth !== undefined) {
         if (typeof boxBorderWidth !== 'number' || boxBorderWidth < 0 || boxBorderWidth > 20) {
-          return reply.code(400).send({ error: 'boxBorderWidth must be a number between 0 and 20' });
+          return reply
+            .code(400)
+            .send({ error: 'boxBorderWidth must be a number between 0 and 20' });
         }
         updates.boxBorderWidth = boxBorderWidth;
       }
       if (boxBorderColor !== undefined) {
         if (typeof boxBorderColor !== 'string' || !HEX_COLOR_REGEX.test(boxBorderColor)) {
-          return reply.code(400).send({ error: 'boxBorderColor must be a hex color (e.g. #000000)' });
+          return reply
+            .code(400)
+            .send({ error: 'boxBorderColor must be a hex color (e.g. #000000)' });
         }
         updates.boxBorderColor = boxBorderColor;
       }
       if (boxBackground !== undefined) {
-        if (boxBackground !== 'transparent' && (typeof boxBackground !== 'string' || !HEX_COLOR_REGEX.test(boxBackground))) {
-          return reply.code(400).send({ error: "boxBackground must be 'transparent' or a hex color (e.g. #ffffff)" });
+        if (
+          boxBackground !== 'transparent' &&
+          (typeof boxBackground !== 'string' || !HEX_COLOR_REGEX.test(boxBackground))
+        ) {
+          return reply
+            .code(400)
+            .send({ error: "boxBackground must be 'transparent' or a hex color (e.g. #ffffff)" });
         }
         updates.boxBackground = boxBackground;
       }
       if (refreshIntervalMinutes !== undefined) {
-        if (typeof refreshIntervalMinutes !== 'number' || refreshIntervalMinutes < 15 || refreshIntervalMinutes > 1440) {
-          return reply.code(400).send({ error: 'refreshIntervalMinutes must be a number between 15 and 1440' });
+        if (
+          typeof refreshIntervalMinutes !== 'number' ||
+          refreshIntervalMinutes < 15 ||
+          refreshIntervalMinutes > 1440
+        ) {
+          return reply
+            .code(400)
+            .send({ error: 'refreshIntervalMinutes must be a number between 15 and 1440' });
         }
         updates.refreshIntervalSeconds = refreshIntervalMinutes * 60;
       }
@@ -298,24 +361,21 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
 
   // ─── Dashboard-widget slot assignment ───────────────────────────────────
 
-  app.get<{ Params: { id: string } }>(
-    '/api/dashboards/:id/widgets',
-    async (request, reply) => {
-      const id = Number(request.params.id);
-      if (!Number.isFinite(id)) {
-        return reply.code(400).send({ error: 'id must be a number' });
-      }
+  app.get<{ Params: { id: string } }>('/api/dashboards/:id/widgets', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isFinite(id)) {
+      return reply.code(400).send({ error: 'id must be a number' });
+    }
 
-      try {
-        return await listDashboardWidgets(db, id);
-      } catch (error) {
-        if (error instanceof DashboardNotFoundError) {
-          return reply.code(404).send({ error: error.message });
-        }
-        throw error;
+    try {
+      return await listDashboardWidgets(db, id);
+    } catch (error) {
+      if (error instanceof DashboardNotFoundError) {
+        return reply.code(404).send({ error: error.message });
       }
-    },
-  );
+      throw error;
+    }
+  });
 
   app.put<{ Params: { id: string; slotIndex: string }; Body: AssignWidgetBody }>(
     '/api/dashboards/:id/widgets/:slotIndex',
@@ -465,99 +525,90 @@ export function registerDashboardRoutes(app: FastifyInstance, db: DbClient, opti
   );
 
   // GET /api/dashboards/:id/preview.png — serve the last rendered image from cache
-  app.get<{ Params: { id: string } }>(
-    '/api/dashboards/:id/preview.png',
-    async (request, reply) => {
-      const id = Number(request.params.id);
-      if (!Number.isInteger(id) || id <= 0) {
-        return reply.code(400).send({ error: 'id must be a positive integer' });
-      }
+  app.get<{ Params: { id: string } }>('/api/dashboards/:id/preview.png', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return reply.code(400).send({ error: 'id must be a positive integer' });
+    }
 
-      // The persisted list-thumbnail preview is rendered on the generic preview
-      // device and stored in `dashboard_previews` (mirrors `widget_previews`),
-      // so it works even when no device is assigned and never reads the real
-      // per-(dashboard,device) `render_cache`.
-      const preview = await db.query.dashboardPreviews.findFirst({
-        where: eq(schema.dashboardPreviews.dashboardId, id),
-      });
+    // The persisted list-thumbnail preview is rendered on the generic preview
+    // device and stored in `dashboard_previews` (mirrors `widget_previews`),
+    // so it works even when no device is assigned and never reads the real
+    // per-(dashboard,device) `render_cache`.
+    const preview = await db.query.dashboardPreviews.findFirst({
+      where: eq(schema.dashboardPreviews.dashboardId, id),
+    });
 
-      if (!preview) {
-        return reply.code(404).send({ error: 'No preview available' });
-      }
+    if (!preview) {
+      return reply.code(404).send({ error: 'No preview available' });
+    }
 
-      return reply
-        .header('Content-Type', 'image/png')
-        .header('Cache-Control', 'public, max-age=60')
-        .send(preview.imageData);
-    },
-  );
+    return reply
+      .header('Content-Type', 'image/png')
+      .header('Cache-Control', 'public, max-age=60')
+      .send(preview.imageData);
+  });
 
   // POST /api/dashboards/:id/refresh — manually re-render a dashboard and update the cached preview
-  app.post<{ Params: { id: string } }>(
-    '/api/dashboards/:id/refresh',
-    async (request, reply) => {
-      const id = Number(request.params.id);
-      if (!Number.isInteger(id) || id <= 0) {
-        return reply.code(400).send({ error: 'Invalid dashboard ID' });
-      }
+  app.post<{ Params: { id: string } }>('/api/dashboards/:id/refresh', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return reply.code(400).send({ error: 'Invalid dashboard ID' });
+    }
 
-      const dashboard = await db.query.dashboards.findFirst({
-        where: eq(schema.dashboards.id, id),
-      });
-      if (!dashboard) {
-        return reply.code(404).send({ error: 'Dashboard not found' });
-      }
+    const dashboard = await db.query.dashboards.findFirst({
+      where: eq(schema.dashboards.id, id),
+    });
+    if (!dashboard) {
+      return reply.code(404).send({ error: 'Dashboard not found' });
+    }
 
-      if (!options?.renderer) {
-        return reply.code(503).send({ error: 'Render service not available' });
-      }
+    if (!options?.renderer) {
+      return reply.code(503).send({ error: 'Render service not available' });
+    }
 
-      // Renders are device-scoped (the Device_Profile drives resolution and
-      // conversion). Re-render the dashboard for every device that references
-      // it through one of its pages — either as a page default
-      // (`device_pages.defaultDashboardId`) or via a page schedule
-      // (`schedules.dashboardId` on one of the device's pages). Phase 2: the
-      // per-device `activeDashboardId` is gone; targets are resolved via pages.
-      const defaultPages = await db.query.devicePages.findMany({
-        where: eq(schema.devicePages.defaultDashboardId, id),
-      });
-      const scheduleRows = await db
-        .select({ deviceId: schema.devicePages.deviceId })
-        .from(schema.schedules)
-        .innerJoin(schema.devicePages, eq(schema.schedules.pageId, schema.devicePages.id))
-        .where(eq(schema.schedules.dashboardId, id));
+    // Renders are device-scoped (the Device_Profile drives resolution and
+    // conversion). Re-render the dashboard for every device that references
+    // it through one of its pages — either as a page default
+    // (`device_pages.defaultDashboardId`) or via a page schedule
+    // (`schedules.dashboardId` on one of the device's pages). Phase 2: the
+    // per-device `activeDashboardId` is gone; targets are resolved via pages.
+    const defaultPages = await db.query.devicePages.findMany({
+      where: eq(schema.devicePages.defaultDashboardId, id),
+    });
+    const scheduleRows = await db
+      .select({ deviceId: schema.devicePages.deviceId })
+      .from(schema.schedules)
+      .innerJoin(schema.devicePages, eq(schema.schedules.pageId, schema.devicePages.id))
+      .where(eq(schema.schedules.dashboardId, id));
 
-      const targetDeviceIds = [
-        ...new Set<number>([
-          ...defaultPages.map((p) => p.deviceId),
-          ...scheduleRows.map((r) => r.deviceId),
-        ]),
-      ];
+    const targetDeviceIds = [
+      ...new Set<number>([
+        ...defaultPages.map((p) => p.deviceId),
+        ...scheduleRows.map((r) => r.deviceId),
+      ]),
+    ];
 
-      if (targetDeviceIds.length === 0) {
-        return reply
-          .code(409)
-          .send({ error: 'Dashboard is not assigned to any device' });
-      }
+    if (targetDeviceIds.length === 0) {
+      return reply.code(409).send({ error: 'Dashboard is not assigned to any device' });
+    }
 
-      try {
-        const results = await Promise.all(
-          targetDeviceIds.map((deviceId) => options.renderer!.renderNow(id, deviceId)),
-        );
-        if (results.some((result) => !result)) {
-          return reply.code(503).send({ error: 'Render failed' });
-        }
-
-        return {
-          id: dashboard.id,
-          name: dashboard.name,
-          renderedAt: new Date().toISOString(),
-        };
-      } catch (err) {
-        request.log.error(`Dashboard refresh render failed: ${err}`);
+    try {
+      const results = await Promise.all(
+        targetDeviceIds.map((deviceId) => options.renderer!.renderNow(id, deviceId)),
+      );
+      if (results.some((result) => !result)) {
         return reply.code(503).send({ error: 'Render failed' });
       }
-    },
-  );
 
+      return {
+        id: dashboard.id,
+        name: dashboard.name,
+        renderedAt: new Date().toISOString(),
+      };
+    } catch (err) {
+      request.log.error(`Dashboard refresh render failed: ${err}`);
+      return reply.code(503).send({ error: 'Render failed' });
+    }
+  });
 }

@@ -93,12 +93,19 @@ export const countdownProvider: WidgetProvider<CountdownConfig, CountdownData> =
       throw new Error(`Invalid targetDate: ${config.targetDate}`);
     }
 
-    return computeCountdown(now, target, config.label ?? '', strings(ctx.language).countdownEventPassed);
+    return computeCountdown(
+      now,
+      target,
+      config.label ?? '',
+      strings(ctx.language).countdownEventPassed,
+    );
   },
 
   render(data: CountdownData, config: CountdownConfig): HtmlFragment {
     const css = typographyToCss(config);
-    const labelHtml = data.label ? `<div style="font-size:14px;margin-bottom:4px">${escapeHtml(data.label)}</div>` : '';
+    const labelHtml = data.label
+      ? `<div style="font-size:14px;margin-bottom:4px">${escapeHtml(data.label)}</div>`
+      : '';
     if (data.isPast) {
       // Fall back to the English message for stale cached data predating this field.
       const pastMessage = data.pastMessage ?? strings('en').countdownEventPassed;

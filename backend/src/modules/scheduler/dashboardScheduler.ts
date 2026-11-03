@@ -101,7 +101,10 @@ export function isDashboardDue(
  * floor alone).
  */
 export function isTargetDue(
-  cacheRow: Pick<typeof schema.renderCache.$inferSelect, 'stale' | 'checkedAt' | 'generatedAt'> | null | undefined,
+  cacheRow:
+    | Pick<typeof schema.renderCache.$inferSelect, 'stale' | 'checkedAt' | 'generatedAt'>
+    | null
+    | undefined,
   intervalSeconds: number,
   now: Date = new Date(),
 ): boolean {

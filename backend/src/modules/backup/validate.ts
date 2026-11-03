@@ -252,9 +252,7 @@ export function validateArchive(zip: Buffer, opts: ValidationOptions): Validatio
       appConfig: parseRows(entries, DATA_FILE_PATHS.appConfig),
       // `layouts` is absent in a v1 archive; default to [] so the shape is
       // uniform. The transform chain synthesizes the built-ins on upgrade.
-      layouts: entries[DATA_FILE_PATHS.layouts]
-        ? parseRows(entries, DATA_FILE_PATHS.layouts)
-        : [],
+      layouts: entries[DATA_FILE_PATHS.layouts] ? parseRows(entries, DATA_FILE_PATHS.layouts) : [],
       dashboards: parseRows(entries, DATA_FILE_PATHS.dashboards),
       widgets: parseRows(entries, DATA_FILE_PATHS.widgets),
       devices: parseRows(entries, DATA_FILE_PATHS.devices),
@@ -341,9 +339,7 @@ function checkReferentialIntegrity(data: LogicalData, version: number): string[]
       if (dashboard.layoutId === null) {
         errors.push(`dashboard ${dashboard.id} has no layout assigned.`);
       } else if (!layoutIds.has(dashboard.layoutId)) {
-        errors.push(
-          `dashboard ${dashboard.id} references missing layout ${dashboard.layoutId}.`,
-        );
+        errors.push(`dashboard ${dashboard.id} references missing layout ${dashboard.layoutId}.`);
       }
     }
   }

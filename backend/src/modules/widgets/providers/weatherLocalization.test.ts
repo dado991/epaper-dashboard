@@ -34,7 +34,15 @@ function weatherDataArb(language: Language): fc.Arbitrary<WeatherData> {
     windSpeed: fc.double({ min: 0, max: 200, noNaN: true }).map((n) => Math.round(n * 10) / 10),
     windDirection: fc.integer({ min: 0, max: 359 }),
     condition: fc.constantFrom('clear', 'cloudy', 'rain', 'drizzle', 'snow', 'thunderstorm', 'fog'),
-    icon: fc.constantFrom('sunny', 'cloud', 'rainy', 'grain', 'weather_snowy', 'thunderstorm', 'foggy'),
+    icon: fc.constantFrom(
+      'sunny',
+      'cloud',
+      'rainy',
+      'grain',
+      'weather_snowy',
+      'thunderstorm',
+      'foggy',
+    ),
     description: fc.string({ maxLength: 20 }),
     forecast: fc.array(
       fc.record({
@@ -149,9 +157,12 @@ describe('Feature: widget-dashboard-localization, Property 7: Weather numeric re
         // numeric/unit-driven; the results must be identical across languages.
         const stripLabels = (html: string, s: typeof sA): string =>
           html
-            .split(s.weatherFeelsLike).join('§FEELS§')
-            .split(s.weatherHumidity).join('§HUM§')
-            .split(s.weatherWind).join('§WIND§');
+            .split(s.weatherFeelsLike)
+            .join('§FEELS§')
+            .split(s.weatherHumidity)
+            .join('§HUM§')
+            .split(s.weatherWind)
+            .join('§WIND§');
 
         expect(stripLabels(htmlA, sA)).toBe(stripLabels(htmlB, sB));
       }),
@@ -195,7 +206,11 @@ describe('Feature: widget-dashboard-localization, Property 12: OpenWeatherMap re
         const urls: string[] = [];
         globalThis.fetch = vi.fn(async (url: string | URL | Request) => {
           const urlStr =
-            typeof url === 'string' ? url : url instanceof URL ? url.toString() : (url as Request).url;
+            typeof url === 'string'
+              ? url
+              : url instanceof URL
+                ? url.toString()
+                : (url as Request).url;
           urls.push(urlStr);
           const body = urlStr.includes('/weather?') ? minimalCurrent : minimalForecast;
           return new Response(JSON.stringify(body), {
@@ -210,7 +225,12 @@ describe('Feature: widget-dashboard-localization, Property 12: OpenWeatherMap re
           lon: 11.25,
           apiKey: 'test-key',
         };
-        const ctx: ProviderContext = { timezone: 'Europe/Rome', unitSystem, language, locale: language };
+        const ctx: ProviderContext = {
+          timezone: 'Europe/Rome',
+          unitSystem,
+          language,
+          locale: language,
+        };
 
         await openWeatherMapSubProvider.fetch(config, ctx);
 

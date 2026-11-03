@@ -242,9 +242,7 @@ export const financeProvider: WidgetProvider<FinanceConfig, FinanceData> = {
     if (contributing.length > 0) {
       walletTotal = contributing.reduce((sum, q) => sum + q.quantity! * q.price!, 0);
       const currencies = new Set(
-        contributing
-          .map((q) => q.currency)
-          .filter((c): c is string => typeof c === 'string'),
+        contributing.map((q) => q.currency).filter((c): c is string => typeof c === 'string'),
       );
       if (currencies.size > 1) {
         walletMixedCurrency = true;
@@ -407,9 +405,7 @@ function renderRow(quote: QuoteData, unavailableLabel: string): string {
     right = renderPrice(quote) + renderChange(quote);
   }
 
-  return (
-    `<div style="display:flex;align-items:center;gap:8px">` + nameHtml + right + `</div>`
-  );
+  return `<div style="display:flex;align-items:center;gap:8px">` + nameHtml + right + `</div>`;
 }
 
 /**
@@ -451,10 +447,7 @@ function renderWalletFooter(data: FinanceData, labels: FinanceLabels): string {
  *   (label ?? shortName/longName ?? symbol, Req 4.4); `value = quantity * price`
  *   when both are known (Req 5.3).
  */
-function resolveHolding(
-  holding: HoldingConfig,
-  result: FinanceQuoteResult | undefined,
-): QuoteData {
+function resolveHolding(holding: HoldingConfig, result: FinanceQuoteResult | undefined): QuoteData {
   if (!result) {
     const quote: QuoteData = {
       symbol: holding.symbol,

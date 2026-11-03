@@ -11,18 +11,7 @@
     "2026-09-16T08:00:00Z",
     "2026-09-16T09:00:00Z"
   ],
-  "paramlist": [
-    "2t",
-    "r",
-    "pmsl",
-    "tpp",
-    "wdir",
-    "wcar",
-    "wspd",
-    "wkmh",
-    "2tf",
-    "icon"
-  ],
+  "paramlist": ["2t", "r", "pmsl", "tpp", "wdir", "wcar", "wspd", "wkmh", "2tf", "icon"],
   "datasets": {
     "0": {
       "0": {

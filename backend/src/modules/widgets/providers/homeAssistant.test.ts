@@ -48,9 +48,7 @@ describe('resolveConnection', () => {
   });
 
   it('throws naming baseUrl when it is missing', () => {
-    expect(() =>
-      resolveConnection({ baseUrl: '', token: 'abc', entities: [] }),
-    ).toThrow(/baseUrl/);
+    expect(() => resolveConnection({ baseUrl: '', token: 'abc', entities: [] })).toThrow(/baseUrl/);
   });
 
   it('throws naming token when it is missing', () => {
@@ -60,9 +58,7 @@ describe('resolveConnection', () => {
   });
 
   it('throws (naming baseUrl first) when both are missing', () => {
-    expect(() => resolveConnection({ baseUrl: '', token: '', entities: [] })).toThrow(
-      /baseUrl/,
-    );
+    expect(() => resolveConnection({ baseUrl: '', token: '', entities: [] })).toThrow(/baseUrl/);
   });
 });
 
@@ -235,8 +231,8 @@ describe('homeAssistantProvider.fetch', () => {
   });
 
   it('throws on a non-404 non-2xx status', async () => {
-    globalThis.fetch = vi.fn(async () =>
-      new Response('nope', { status: 500, statusText: 'Server Error' }),
+    globalThis.fetch = vi.fn(
+      async () => new Response('nope', { status: 500, statusText: 'Server Error' }),
     ) as unknown as typeof globalThis.fetch;
 
     await expect(
@@ -448,9 +444,7 @@ describe('Feature: new-widgets, Property 2: One failing item does not fail the w
 
   // An entity that either responds ok (200) or is missing (404).
   const entityArb = fc.record({
-    id: fc
-      .stringMatching(/^[a-z_]{1,10}\.[a-z0-9_]{1,12}$/)
-      .filter((s) => s.includes('.')),
+    id: fc.stringMatching(/^[a-z_]{1,10}\.[a-z0-9_]{1,12}$/).filter((s) => s.includes('.')),
     ok: fc.boolean(),
   });
 

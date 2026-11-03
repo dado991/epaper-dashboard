@@ -28,10 +28,7 @@ import * as schema from '../../db/schema.js';
  * Marks every cache row for the given dashboards stale. An empty list is a
  * no-op (SQLite would reject an empty `IN ()` and there is nothing to mark).
  */
-export async function markStaleForDashboards(
-  db: DbClient,
-  dashboardIds: number[],
-): Promise<void> {
+export async function markStaleForDashboards(db: DbClient, dashboardIds: number[]): Promise<void> {
   if (dashboardIds.length === 0) return;
   await db
     .update(schema.renderCache)

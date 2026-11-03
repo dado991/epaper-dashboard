@@ -164,9 +164,9 @@ describe('createLayout/updateLayout — Property 9: invalid base preset rejected
     });
 
     // A different valid preset is still a base-preset change -> rejected.
-    await expect(
-      updateLayout(db, created.id, { basePresetKey: '2x2' }),
-    ).rejects.toBeInstanceOf(InvalidBasePresetError);
+    await expect(updateLayout(db, created.id, { basePresetKey: '2x2' })).rejects.toBeInstanceOf(
+      InvalidBasePresetError,
+    );
 
     const readBack = await getLayout(db, created.id);
     expect(readBack.basePresetKey).toBe('2x1');
@@ -231,22 +231,19 @@ describe('createLayout/updateLayout — Property 10: invalid name rejected', () 
 describe('createLayout/updateLayout — Property 11: axis-sum violations rejected', () => {
   it('rejects a create whose axis does not sum to 100 and creates no row', async () => {
     await fc.assert(
-      fc.asyncProperty(
-        fc.double({ min: 11, max: 80, noNaN: true }),
-        async (second) => {
-          // columnSizes [60, second] only sums to 100 when second === 40.
-          fc.pre(Math.abs(60 + second - 100) > 0.05);
-          const before = (await listLayouts(db)).length;
-          await expect(
-            createLayout(db, {
-              name: 'x',
-              basePresetKey: '2x1',
-              dividerPercentages: { columnSizes: [60, second], rowSizes: [100] },
-            }),
-          ).rejects.toBeInstanceOf(InvalidDividerPercentagesError);
-          expect((await listLayouts(db)).length).toBe(before);
-        },
-      ),
+      fc.asyncProperty(fc.double({ min: 11, max: 80, noNaN: true }), async (second) => {
+        // columnSizes [60, second] only sums to 100 when second === 40.
+        fc.pre(Math.abs(60 + second - 100) > 0.05);
+        const before = (await listLayouts(db)).length;
+        await expect(
+          createLayout(db, {
+            name: 'x',
+            basePresetKey: '2x1',
+            dividerPercentages: { columnSizes: [60, second], rowSizes: [100] },
+          }),
+        ).rejects.toBeInstanceOf(InvalidDividerPercentagesError);
+        expect((await listLayouts(db)).length).toBe(before);
+      }),
       { numRuns: NUM_RUNS },
     );
   });
@@ -434,55 +431,52 @@ describe('listLayouts — Property 15: built-ins by key, then customs by ascendi
 describe('getLayoutReferences — Property 16: equals the referencing-dashboard set', () => {
   it('returns exactly the {id,name} of referencing dashboards, ascending by id, [] when none', async () => {
     await fc.assert(
-      fc.asyncProperty(
-        fc.array(nameArb, { minLength: 0, maxLength: 5 }),
-        async (dashNames) => {
-          const created = createTestDb();
-          const localDb = created.db;
-          try {
-            const layout = await createLayout(localDb, {
-              name: 'target',
-              basePresetKey: '2x1',
-              dividerPercentages: { columnSizes: [60, 40], rowSizes: [100] },
-            });
-            const other = await createLayout(localDb, {
-              name: 'other',
-              basePresetKey: '2x1',
-              dividerPercentages: { columnSizes: [70, 30], rowSizes: [100] },
-            });
+      fc.asyncProperty(fc.array(nameArb, { minLength: 0, maxLength: 5 }), async (dashNames) => {
+        const created = createTestDb();
+        const localDb = created.db;
+        try {
+          const layout = await createLayout(localDb, {
+            name: 'target',
+            basePresetKey: '2x1',
+            dividerPercentages: { columnSizes: [60, 40], rowSizes: [100] },
+          });
+          const other = await createLayout(localDb, {
+            name: 'other',
+            basePresetKey: '2x1',
+            dividerPercentages: { columnSizes: [70, 30], rowSizes: [100] },
+          });
 
-            const expected: { id: number; name: string }[] = [];
-            for (const name of dashNames) {
-              const [row] = await localDb
-                .insert(schema.dashboards)
-                .values({ name, orientation: 'portrait', layoutId: layout.id })
-                .returning();
-              expected.push({ id: row!.id, name });
-            }
-            // A dashboard pointing at a different layout must not appear.
-            await localDb
+          const expected: { id: number; name: string }[] = [];
+          for (const name of dashNames) {
+            const [row] = await localDb
               .insert(schema.dashboards)
-              .values({ name: 'noise', orientation: 'portrait', layoutId: other.id })
+              .values({ name, orientation: 'portrait', layoutId: layout.id })
               .returning();
-
-            const refs = await getLayoutReferences(localDb, layout.id);
-            expect(refs).toEqual([...expected].sort((a, b) => a.id - b.id));
-
-            // The in-use delete error carries the same complete set.
-            if (expected.length > 0) {
-              try {
-                await deleteLayout(localDb, layout.id);
-                throw new Error('expected LayoutInUseError');
-              } catch (err) {
-                expect(err).toBeInstanceOf(LayoutInUseError);
-                expect((err as LayoutInUseError).references).toEqual(refs);
-              }
-            }
-          } finally {
-            created.cleanup();
+            expected.push({ id: row!.id, name });
           }
-        },
-      ),
+          // A dashboard pointing at a different layout must not appear.
+          await localDb
+            .insert(schema.dashboards)
+            .values({ name: 'noise', orientation: 'portrait', layoutId: other.id })
+            .returning();
+
+          const refs = await getLayoutReferences(localDb, layout.id);
+          expect(refs).toEqual([...expected].sort((a, b) => a.id - b.id));
+
+          // The in-use delete error carries the same complete set.
+          if (expected.length > 0) {
+            try {
+              await deleteLayout(localDb, layout.id);
+              throw new Error('expected LayoutInUseError');
+            } catch (err) {
+              expect(err).toBeInstanceOf(LayoutInUseError);
+              expect((err as LayoutInUseError).references).toEqual(refs);
+            }
+          }
+        } finally {
+          created.cleanup();
+        }
+      }),
       { numRuns: 50 },
     );
   }, 20_000);
@@ -635,7 +629,7 @@ describe('updateLayout/deleteLayout/getLayout — example 4.3/8.5: not-found', (
 // ---------------------------------------------------------------------------
 
 describe('updateLayout — example 10.2/10.3: no render, no cache invalidation', () => {
-  it('leaves every referencing dashboard\'s cached image in place on a divider update', async () => {
+  it("leaves every referencing dashboard's cached image in place on a divider update", async () => {
     // Build a layout referenced by a dashboard, give that dashboard a device +
     // a cached render, then update the layout's dividers and assert the cache
     // row is untouched (no invalidation, no re-render at edit time).

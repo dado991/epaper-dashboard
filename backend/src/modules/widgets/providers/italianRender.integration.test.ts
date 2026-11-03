@@ -38,8 +38,9 @@ const italianCtx: ProviderContext = {
 
 /** Minimal single-URL fetch stub returning the given body as an OK Response. */
 function stubFetchOnce(body: string) {
-  return vi.fn(async () =>
-    new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } }),
+  return vi.fn(
+    async () =>
+      new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } }),
   );
 }
 
@@ -73,7 +74,9 @@ describe('Italian end-to-end render (weather, countdown, Google Calendar)', () =
     vi.setSystemTime(new Date('2025-08-20T08:00:00Z'));
 
     // ── Weather (MET Norway) ──────────────────────────────────────────────
-    globalThis.fetch = stubFetchOnce(JSON.stringify(metnoForecastFixture)) as typeof globalThis.fetch;
+    globalThis.fetch = stubFetchOnce(
+      JSON.stringify(metnoForecastFixture),
+    ) as typeof globalThis.fetch;
     const weatherConfig: WeatherConfig = {
       provider: 'metno',
       lat: 43.77,

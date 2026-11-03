@@ -161,7 +161,9 @@ describe('Feature: widget-dashboard-localization, scope boundary: admin API is u
     expect(italianSnapshot['GET /api/widgets/types']).toEqual(
       englishSnapshot['GET /api/widgets/types'],
     );
-    expect(italianSnapshot['GET /api/widgets/:id']).toEqual(englishSnapshot['GET /api/widgets/:id']);
+    expect(italianSnapshot['GET /api/widgets/:id']).toEqual(
+      englishSnapshot['GET /api/widgets/:id'],
+    );
 
     // The widget name/type/config stay in their stored English form; the
     // Italian setting does not translate or reformat admin payloads.

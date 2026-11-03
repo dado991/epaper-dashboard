@@ -655,9 +655,7 @@ export function registerWidgetRoutes(
       let size: PreviewSize = 'small';
       if (previewSize !== undefined) {
         if (previewSize !== 'small' && previewSize !== 'large') {
-          return reply
-            .code(400)
-            .send({ error: "previewSize must be 'small' or 'large'" });
+          return reply.code(400).send({ error: "previewSize must be 'small' or 'large'" });
         }
         size = previewSize;
       }

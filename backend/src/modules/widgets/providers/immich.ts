@@ -156,11 +156,7 @@ export interface ImmichHttpClient {
   /** GET request returning JSON */
   getJson<T>(url: string, headers: Record<string, string>): Promise<T>;
   /** POST request with a JSON body returning JSON */
-  postJson<T>(
-    url: string,
-    headers: Record<string, string>,
-    body: unknown,
-  ): Promise<T>;
+  postJson<T>(url: string, headers: Record<string, string>, body: unknown): Promise<T>;
   /** GET request returning binary data */
   getBinary(
     url: string,
@@ -199,11 +195,7 @@ export const defaultHttpClient: ImmichHttpClient = {
     return (await res.json()) as T;
   },
 
-  async postJson<T>(
-    url: string,
-    headers: Record<string, string>,
-    body: unknown,
-  ): Promise<T> {
+  async postJson<T>(url: string, headers: Record<string, string>, body: unknown): Promise<T> {
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...headers },
@@ -696,9 +688,7 @@ export async function selectCandidates(
   const photos = filterCandidates(raw, config);
 
   if (photos.length === 0) {
-    throw new Error(
-      `Immich provider: no suitable image found (source: ${config.source})`,
-    );
+    throw new Error(`Immich provider: no suitable image found (source: ${config.source})`);
   }
 
   return photos;
@@ -916,8 +906,8 @@ export function assembleLocation(exifInfo?: ImmichExifInfo): string | undefined 
   if (!exifInfo) {
     return undefined;
   }
-  const parts = [exifInfo.city, exifInfo.state, exifInfo.country].filter(
-    (part): part is string => Boolean(part && part.trim()),
+  const parts = [exifInfo.city, exifInfo.state, exifInfo.country].filter((part): part is string =>
+    Boolean(part && part.trim()),
   );
   return parts.length > 0 ? parts.join(', ') : undefined;
 }
@@ -990,10 +980,7 @@ async function backfillExif(
  * this so the two returns stay in sync; callers add `images` (and, for the
  * placeholder, `emptyMessage`).
  */
-function buildBaseData(
-  config: ImmichConfig,
-  ctx: ProviderContext,
-): Omit<ImmichData, 'images'> {
+function buildBaseData(config: ImmichConfig, ctx: ProviderContext): Omit<ImmichData, 'images'> {
   return {
     layout: config.layout ?? 'single',
     fitMode: config.fitMode ?? 'cover',
@@ -1292,8 +1279,7 @@ function renderOverlayBand(
   )}`;
 
   const style =
-    'position:absolute;left:0;right:0;bottom:0;padding:4px 8px;' +
-    `${background};${textStyle}`;
+    'position:absolute;left:0;right:0;bottom:0;padding:4px 8px;' + `${background};${textStyle}`;
 
   return `<div style="${escapeAttr(style)}">${escapeHtml(text)}</div>`;
 }

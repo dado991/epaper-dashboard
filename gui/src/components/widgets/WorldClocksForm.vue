@@ -247,7 +247,11 @@ defineExpose({ buildConfig });
         Add clock
       </button>
 
-      <p v-if="validationError" class="validation-error" data-testid="widget-cfg-wc-validation-error">
+      <p
+        v-if="validationError"
+        class="validation-error"
+        data-testid="widget-cfg-wc-validation-error"
+      >
         {{ validationError }}
       </p>
     </div>

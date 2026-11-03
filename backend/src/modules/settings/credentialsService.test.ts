@@ -5,11 +5,7 @@ import type { DbClient } from '../../db/client.js';
 import { createTestDb } from '../../db/testHelpers.js';
 import * as schema from '../../db/schema.js';
 import { hashPassword } from './passwordHash.js';
-import {
-  MIN_PASSWORD_LENGTH,
-  updateCredentials,
-  verifyCredentials,
-} from './service.js';
+import { MIN_PASSWORD_LENGTH, updateCredentials, verifyCredentials } from './service.js';
 
 /**
  * DB-backed property tests for the credentials surface of the settings service

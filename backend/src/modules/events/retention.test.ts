@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 
-import {
-  RETENTION_HOURS_OPTIONS,
-  isValidRetention,
-  type RetentionHours,
-} from './retention.js';
+import { RETENTION_HOURS_OPTIONS, isValidRetention, type RetentionHours } from './retention.js';
 
 // The fixed selectable set as a plain array for membership checks.
 const options: readonly number[] = RETENTION_HOURS_OPTIONS;
@@ -26,9 +22,7 @@ describe(
     });
 
     it('accepts exactly the members of the fixed set (in-set → true)', () => {
-      const memberArb: fc.Arbitrary<RetentionHours> = fc.constantFrom(
-        ...RETENTION_HOURS_OPTIONS,
-      );
+      const memberArb: fc.Arbitrary<RetentionHours> = fc.constantFrom(...RETENTION_HOURS_OPTIONS);
       fc.assert(
         fc.property(memberArb, (hours) => {
           expect(isValidRetention(hours)).toBe(true);
@@ -43,9 +37,7 @@ describe(
     it('rejects any integer that is not a member of the fixed set (out-of-set → false)', () => {
       // Arbitrary integers filtered to those outside the selectable set,
       // including values inside [12, 168] that are not exact members.
-      const outOfSetArb = fc
-        .integer({ min: -1000, max: 1000 })
-        .filter((n) => !options.includes(n));
+      const outOfSetArb = fc.integer({ min: -1000, max: 1000 }).filter((n) => !options.includes(n));
       fc.assert(
         fc.property(outOfSetArb, (hours) => {
           expect(isValidRetention(hours)).toBe(false);

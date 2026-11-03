@@ -191,8 +191,8 @@ defineExpose({ buildConfig });
     <div class="form-group">
       <label for="cfg-weather-city">Find by City</label>
       <p class="help-text">
-        Search a city name to fill latitude/longitude automatically. Powered by
-        OpenStreetMap Nominatim.
+        Search a city name to fill latitude/longitude automatically. Powered by OpenStreetMap
+        Nominatim.
       </p>
       <div class="city-search">
         <input
@@ -318,9 +318,8 @@ defineExpose({ buildConfig });
           />
         </div>
         <p class="help-text">
-          The detailed panel spreads metrics, a wind compass and a trend graph across
-          the slot. Intended for large slots (half or full screen); it looks cramped in
-          a small quarter-slot.
+          The detailed panel spreads metrics, a wind compass and a trend graph across the slot.
+          Intended for large slots (half or full screen); it looks cramped in a small quarter-slot.
         </p>
       </div>
 
@@ -365,12 +364,11 @@ defineExpose({ buildConfig });
         <label for="cfg-weather-location">Location Label</label>
         <p class="help-text">
           <template v-if="needsManualLocation">
-            This provider doesn't return a place name, so set one here (the city search
-            fills it in for you).
+            This provider doesn't return a place name, so set one here (the city search fills it in
+            for you).
           </template>
           <template v-else>
-            Optional. Leave blank to use the name the provider returns; set a value to
-            override it.
+            Optional. Leave blank to use the name the provider returns; set a value to override it.
           </template>
         </p>
         <input
@@ -384,26 +382,26 @@ defineExpose({ buildConfig });
 
       <p class="provider-note" data-testid="widget-cfg-weather-provider-note">
         <template v-if="isMetno">
-          <strong>MET Norway supplies:</strong> current conditions, humidity, wind,
-          pressure and the daily forecast. It does <strong>not</strong> supply a location
-          name or sunrise/sunset (those sections stay hidden).
+          <strong>MET Norway supplies:</strong> current conditions, humidity, wind, pressure and the
+          daily forecast. It does <strong>not</strong> supply a location name or sunrise/sunset
+          (those sections stay hidden).
         </template>
         <template v-else-if="isOpenMeteo">
-          <strong>Open-Meteo supplies:</strong> current conditions, humidity, wind,
-          pressure, sunrise/sunset and the daily forecast. No API key is required. It does
-          <strong>not</strong> supply a location name (that section stays hidden). Free
-          for non-commercial use.
+          <strong>Open-Meteo supplies:</strong> current conditions, humidity, wind, pressure,
+          sunrise/sunset and the daily forecast. No API key is required. It does
+          <strong>not</strong> supply a location name (that section stays hidden). Free for
+          non-commercial use.
         </template>
         <template v-else-if="isMeteoAm">
-          <strong>MeteoAM (Aeronautica Militare) supplies:</strong> current conditions,
-          humidity, wind, pressure and the daily forecast, with Italy-focused coverage. No
-          API key is required. It does <strong>not</strong> supply a location name or
-          sunrise/sunset (those sections stay hidden).
+          <strong>MeteoAM (Aeronautica Militare) supplies:</strong> current conditions, humidity,
+          wind, pressure and the daily forecast, with Italy-focused coverage. No API key is
+          required. It does <strong>not</strong> supply a location name or sunrise/sunset (those
+          sections stay hidden).
         </template>
         <template v-else>
-          <strong>OpenWeatherMap supplies:</strong> current conditions, humidity, wind,
-          pressure, sunrise/sunset, a location name and the daily forecast. UV index and
-          visibility aren't available on this API tier.
+          <strong>OpenWeatherMap supplies:</strong> current conditions, humidity, wind, pressure,
+          sunrise/sunset, a location name and the daily forecast. UV index and visibility aren't
+          available on this API tier.
         </template>
       </p>
     </AppCollapsible>

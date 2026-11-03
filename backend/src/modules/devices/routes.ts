@@ -28,7 +28,10 @@ import type {
 // Color_Model and Conversion_Algorithm value sets have a single source of truth
 // in the render pipeline (Req 9.6); build the route validators from those
 // authoritative arrays rather than re-listing the members here.
-import { COLOR_MODELS as COLOR_MODEL_VALUES, CONVERSION_ALGORITHMS as CONVERSION_ALGORITHM_VALUES } from '../render/pipeline.js';
+import {
+  COLOR_MODELS as COLOR_MODEL_VALUES,
+  CONVERSION_ALGORITHMS as CONVERSION_ALGORITHM_VALUES,
+} from '../render/pipeline.js';
 import {
   assertOrientationMatch,
   createScheduleEntry,
@@ -101,7 +104,10 @@ function validateCadenceFields(
   renderMode: unknown,
   minRenderIntervalSeconds: unknown,
 ): boolean {
-  if (renderMode !== undefined && (typeof renderMode !== 'string' || !RENDER_MODES.has(renderMode))) {
+  if (
+    renderMode !== undefined &&
+    (typeof renderMode !== 'string' || !RENDER_MODES.has(renderMode))
+  ) {
     reply.code(400).send({ error: "renderMode must be 'lazy' or 'scheduled'" });
     return false;
   }
@@ -166,10 +172,18 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
     if (typeof name !== 'string' || name.trim().length === 0) {
       return reply.code(400).send({ error: 'name is required' });
     }
-    if (typeof resolutionWidth !== 'number' || !Number.isInteger(resolutionWidth) || resolutionWidth <= 0) {
+    if (
+      typeof resolutionWidth !== 'number' ||
+      !Number.isInteger(resolutionWidth) ||
+      resolutionWidth <= 0
+    ) {
       return reply.code(400).send({ error: 'resolutionWidth must be a positive integer' });
     }
-    if (typeof resolutionHeight !== 'number' || !Number.isInteger(resolutionHeight) || resolutionHeight <= 0) {
+    if (
+      typeof resolutionHeight !== 'number' ||
+      !Number.isInteger(resolutionHeight) ||
+      resolutionHeight <= 0
+    ) {
       return reply.code(400).send({ error: 'resolutionHeight must be a positive integer' });
     }
     if (typeof orientation !== 'string' || !ORIENTATIONS.has(orientation)) {
@@ -178,16 +192,22 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
     // Device_Profile fields are optional on create — Screen_Type_Preset defaults
     // (or the epaper fallback) fill any that are omitted. Validate any that are
     // provided against the allowed enum sets.
-    if (colorModel !== undefined && (typeof colorModel !== 'string' || !COLOR_MODELS.has(colorModel))) {
-      return reply
-        .code(400)
-        .send({ error: "colorModel must be one of '1bit-mono', 'gray-4', 'gray-16', '7-color', 'full-color'" });
+    if (
+      colorModel !== undefined &&
+      (typeof colorModel !== 'string' || !COLOR_MODELS.has(colorModel))
+    ) {
+      return reply.code(400).send({
+        error:
+          "colorModel must be one of '1bit-mono', 'gray-4', 'gray-16', '7-color', 'full-color'",
+      });
     }
     if (
       conversionAlgorithm !== undefined &&
       (typeof conversionAlgorithm !== 'string' || !CONVERSION_ALGORITHMS.has(conversionAlgorithm))
     ) {
-      return reply.code(400).send({ error: 'conversionAlgorithm must be a valid conversion algorithm' });
+      return reply
+        .code(400)
+        .send({ error: 'conversionAlgorithm must be a valid conversion algorithm' });
     }
     if (
       conversionThreshold !== undefined &&
@@ -196,13 +216,25 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
         conversionThreshold < 0 ||
         conversionThreshold > 255)
     ) {
-      return reply.code(400).send({ error: 'conversionThreshold must be an integer between 0 and 255' });
+      return reply
+        .code(400)
+        .send({ error: 'conversionThreshold must be an integer between 0 and 255' });
     }
-    if (imageFormat !== undefined && (typeof imageFormat !== 'string' || !IMAGE_FORMATS.has(imageFormat))) {
-      return reply.code(400).send({ error: "imageFormat must be one of 'png', 'bmp', 'jpeg', 'raw'" });
+    if (
+      imageFormat !== undefined &&
+      (typeof imageFormat !== 'string' || !IMAGE_FORMATS.has(imageFormat))
+    ) {
+      return reply
+        .code(400)
+        .send({ error: "imageFormat must be one of 'png', 'bmp', 'jpeg', 'raw'" });
     }
-    if (screenType !== undefined && (typeof screenType !== 'string' || !SCREEN_TYPES.has(screenType))) {
-      return reply.code(400).send({ error: "screenType must be one of 'epaper', 'eink', 'oled', 'lcd'" });
+    if (
+      screenType !== undefined &&
+      (typeof screenType !== 'string' || !SCREEN_TYPES.has(screenType))
+    ) {
+      return reply
+        .code(400)
+        .send({ error: "screenType must be one of 'epaper', 'eink', 'oled', 'lcd'" });
     }
     // Render cadence (Phase 3, Req 3.1 / 3.2.1) — optional on create.
     if (!validateCadenceFields(reply, renderMode, minRenderIntervalSeconds)) {
@@ -275,25 +307,44 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
       if (name !== undefined && (typeof name !== 'string' || name.trim().length === 0)) {
         return reply.code(400).send({ error: 'name must be a non-empty string' });
       }
-      if (resolutionWidth !== undefined && (typeof resolutionWidth !== 'number' || !Number.isInteger(resolutionWidth) || resolutionWidth <= 0)) {
+      if (
+        resolutionWidth !== undefined &&
+        (typeof resolutionWidth !== 'number' ||
+          !Number.isInteger(resolutionWidth) ||
+          resolutionWidth <= 0)
+      ) {
         return reply.code(400).send({ error: 'resolutionWidth must be a positive integer' });
       }
-      if (resolutionHeight !== undefined && (typeof resolutionHeight !== 'number' || !Number.isInteger(resolutionHeight) || resolutionHeight <= 0)) {
+      if (
+        resolutionHeight !== undefined &&
+        (typeof resolutionHeight !== 'number' ||
+          !Number.isInteger(resolutionHeight) ||
+          resolutionHeight <= 0)
+      ) {
         return reply.code(400).send({ error: 'resolutionHeight must be a positive integer' });
       }
-      if (orientation !== undefined && (typeof orientation !== 'string' || !ORIENTATIONS.has(orientation))) {
+      if (
+        orientation !== undefined &&
+        (typeof orientation !== 'string' || !ORIENTATIONS.has(orientation))
+      ) {
         return reply.code(400).send({ error: "orientation must be 'landscape' or 'portrait'" });
       }
-      if (colorModel !== undefined && (typeof colorModel !== 'string' || !COLOR_MODELS.has(colorModel))) {
-        return reply
-          .code(400)
-          .send({ error: "colorModel must be one of '1bit-mono', 'gray-4', 'gray-16', '7-color', 'full-color'" });
+      if (
+        colorModel !== undefined &&
+        (typeof colorModel !== 'string' || !COLOR_MODELS.has(colorModel))
+      ) {
+        return reply.code(400).send({
+          error:
+            "colorModel must be one of '1bit-mono', 'gray-4', 'gray-16', '7-color', 'full-color'",
+        });
       }
       if (
         conversionAlgorithm !== undefined &&
         (typeof conversionAlgorithm !== 'string' || !CONVERSION_ALGORITHMS.has(conversionAlgorithm))
       ) {
-        return reply.code(400).send({ error: 'conversionAlgorithm must be a valid conversion algorithm' });
+        return reply
+          .code(400)
+          .send({ error: 'conversionAlgorithm must be a valid conversion algorithm' });
       }
       if (
         conversionThreshold !== undefined &&
@@ -302,13 +353,25 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
           conversionThreshold < 0 ||
           conversionThreshold > 255)
       ) {
-        return reply.code(400).send({ error: 'conversionThreshold must be an integer between 0 and 255' });
+        return reply
+          .code(400)
+          .send({ error: 'conversionThreshold must be an integer between 0 and 255' });
       }
-      if (imageFormat !== undefined && (typeof imageFormat !== 'string' || !IMAGE_FORMATS.has(imageFormat))) {
-        return reply.code(400).send({ error: "imageFormat must be one of 'png', 'bmp', 'jpeg', 'raw'" });
+      if (
+        imageFormat !== undefined &&
+        (typeof imageFormat !== 'string' || !IMAGE_FORMATS.has(imageFormat))
+      ) {
+        return reply
+          .code(400)
+          .send({ error: "imageFormat must be one of 'png', 'bmp', 'jpeg', 'raw'" });
       }
-      if (screenType !== undefined && (typeof screenType !== 'string' || !SCREEN_TYPES.has(screenType))) {
-        return reply.code(400).send({ error: "screenType must be one of 'epaper', 'eink', 'oled', 'lcd'" });
+      if (
+        screenType !== undefined &&
+        (typeof screenType !== 'string' || !SCREEN_TYPES.has(screenType))
+      ) {
+        return reply
+          .code(400)
+          .send({ error: "screenType must be one of 'epaper', 'eink', 'oled', 'lcd'" });
       }
       // Render cadence (Phase 3, Req 3.1 / 3.2.1).
       if (!validateCadenceFields(reply, renderMode, minRenderIntervalSeconds)) {
@@ -353,22 +416,19 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
   });
 
   // Regenerate a device's token (Requirement 1.6: old token immediately invalid)
-  app.post<{ Params: IdParams }>(
-    '/api/devices/:id/regenerate-key',
-    async (request, reply) => {
-      const id = Number(request.params.id);
-      if (!Number.isInteger(id) || id <= 0) {
-        return reply.code(400).send({ error: 'Invalid device id' });
-      }
+  app.post<{ Params: IdParams }>('/api/devices/:id/regenerate-key', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return reply.code(400).send({ error: 'Invalid device id' });
+    }
 
-      const result = await regenerateDeviceToken(db, id);
-      if (!result) {
-        return reply.code(404).send({ error: 'Device not found' });
-      }
+    const result = await regenerateDeviceToken(db, id);
+    if (!result) {
+      return reply.code(404).send({ error: 'Device not found' });
+    }
 
-      return result;
-    },
-  );
+    return result;
+  });
 
   // ─── Device page management (Phase 2, Req 2.1 / 2.2 / 1.6) ──────────────
 
@@ -554,45 +614,118 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
   app.post<{
     Params: { id?: string; pageOrder?: string };
     Body: { dashboardId?: unknown; startTime?: unknown; endTime?: unknown };
-  }>(
-    '/api/devices/:id/pages/:pageOrder/schedules',
-    async (request, reply) => {
-      const id = Number(request.params.id);
-      const pageOrder = Number(request.params.pageOrder);
-      if (!Number.isInteger(id) || id <= 0) {
-        return reply.code(400).send({ error: 'Invalid device id' });
-      }
-      if (!Number.isInteger(pageOrder) || pageOrder < 0) {
-        return reply.code(400).send({ error: 'Invalid page order' });
-      }
+  }>('/api/devices/:id/pages/:pageOrder/schedules', async (request, reply) => {
+    const id = Number(request.params.id);
+    const pageOrder = Number(request.params.pageOrder);
+    if (!Number.isInteger(id) || id <= 0) {
+      return reply.code(400).send({ error: 'Invalid device id' });
+    }
+    if (!Number.isInteger(pageOrder) || pageOrder < 0) {
+      return reply.code(400).send({ error: 'Invalid page order' });
+    }
 
-      const device = await getDevice(db, id);
-      if (!device) {
-        return reply.code(404).send({ error: 'Device not found' });
-      }
-      const pageId = await resolvePageId(id, pageOrder);
-      if (pageId === null) {
-        return reply.code(404).send({ error: 'Page not found' });
-      }
+    const device = await getDevice(db, id);
+    if (!device) {
+      return reply.code(404).send({ error: 'Device not found' });
+    }
+    const pageId = await resolvePageId(id, pageOrder);
+    if (pageId === null) {
+      return reply.code(404).send({ error: 'Page not found' });
+    }
 
-      const { dashboardId, startTime, endTime } = request.body ?? {};
+    const { dashboardId, startTime, endTime } = request.body ?? {};
 
-      // Validate dashboardId
+    // Validate dashboardId
+    if (typeof dashboardId !== 'number' || !Number.isInteger(dashboardId) || dashboardId <= 0) {
+      return reply.code(400).send({ error: 'dashboardId must be a positive integer' });
+    }
+
+    // Validate times
+    if (typeof startTime !== 'string' || !isValid15MinTime(startTime)) {
+      return reply
+        .code(400)
+        .send({ error: 'startTime must be a valid HH:MM time on a 15-minute boundary' });
+    }
+    if (typeof endTime !== 'string' || !isValid15MinTime(endTime)) {
+      return reply
+        .code(400)
+        .send({ error: 'endTime must be a valid HH:MM time on a 15-minute boundary' });
+    }
+    if (startTime >= endTime) {
+      return reply.code(400).send({ error: 'startTime must be before endTime' });
+    }
+
+    // Verify dashboard exists and is compatible
+    const dashboard = await db.query.dashboards.findFirst({
+      where: eq(schema.dashboards.id, dashboardId),
+    });
+    if (!dashboard) {
+      return reply.code(404).send({ error: 'Dashboard not found' });
+    }
+    // Orientation-only compatibility (Requirement 1.6).
+    try {
+      assertOrientationMatch(dashboard.orientation, device.orientation);
+    } catch (err) {
+      if (err instanceof OrientationMismatchError) {
+        return reply.code(400).send({ error: err.message });
+      }
+      throw err;
+    }
+
+    try {
+      const entry = await createScheduleEntry(db, pageId, dashboardId, startTime, endTime);
+      return reply.code(201).send(entry);
+    } catch (err) {
+      if (err instanceof ScheduleOverlapError) {
+        return reply.code(409).send({ error: err.message });
+      }
+      throw err;
+    }
+  });
+
+  // Update a schedule entry belonging to a page.
+  app.patch<{
+    Params: { id?: string; pageOrder?: string; scheduleId?: string };
+    Body: { dashboardId?: unknown; startTime?: unknown; endTime?: unknown };
+  }>('/api/devices/:id/pages/:pageOrder/schedules/:scheduleId', async (request, reply) => {
+    const deviceId = Number(request.params.id);
+    const pageOrder = Number(request.params.pageOrder);
+    const scheduleId = Number(request.params.scheduleId);
+    if (!Number.isInteger(deviceId) || deviceId <= 0) {
+      return reply.code(400).send({ error: 'Invalid device id' });
+    }
+    if (!Number.isInteger(pageOrder) || pageOrder < 0) {
+      return reply.code(400).send({ error: 'Invalid page order' });
+    }
+    if (!Number.isInteger(scheduleId) || scheduleId <= 0) {
+      return reply.code(400).send({ error: 'Invalid schedule id' });
+    }
+
+    const device = await getDevice(db, deviceId);
+    if (!device) {
+      return reply.code(404).send({ error: 'Device not found' });
+    }
+    const pageId = await resolvePageId(deviceId, pageOrder);
+    if (pageId === null) {
+      return reply.code(404).send({ error: 'Page not found' });
+    }
+
+    // Verify the schedule entry exists and belongs to THIS page
+    const existing = await db.query.schedules.findFirst({
+      where: eq(schema.schedules.id, scheduleId),
+    });
+    if (!existing || existing.pageId !== pageId) {
+      return reply.code(404).send({ error: 'Schedule entry not found' });
+    }
+
+    const { dashboardId, startTime, endTime } = request.body ?? {};
+    const updates: { dashboardId?: number; startTime?: string; endTime?: string } = {};
+
+    // Validate optional fields
+    if (dashboardId !== undefined) {
       if (typeof dashboardId !== 'number' || !Number.isInteger(dashboardId) || dashboardId <= 0) {
         return reply.code(400).send({ error: 'dashboardId must be a positive integer' });
       }
-
-      // Validate times
-      if (typeof startTime !== 'string' || !isValid15MinTime(startTime)) {
-        return reply.code(400).send({ error: 'startTime must be a valid HH:MM time on a 15-minute boundary' });
-      }
-      if (typeof endTime !== 'string' || !isValid15MinTime(endTime)) {
-        return reply.code(400).send({ error: 'endTime must be a valid HH:MM time on a 15-minute boundary' });
-      }
-      if (startTime >= endTime) {
-        return reply.code(400).send({ error: 'startTime must be before endTime' });
-      }
-
       // Verify dashboard exists and is compatible
       const dashboard = await db.query.dashboards.findFirst({
         where: eq(schema.dashboards.id, dashboardId),
@@ -609,118 +742,47 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
         }
         throw err;
       }
+      updates.dashboardId = dashboardId;
+    }
 
-      try {
-        const entry = await createScheduleEntry(db, pageId, dashboardId, startTime, endTime);
-        return reply.code(201).send(entry);
-      } catch (err) {
-        if (err instanceof ScheduleOverlapError) {
-          return reply.code(409).send({ error: err.message });
-        }
-        throw err;
+    if (startTime !== undefined) {
+      if (typeof startTime !== 'string' || !isValid15MinTime(startTime)) {
+        return reply
+          .code(400)
+          .send({ error: 'startTime must be a valid HH:MM time on a 15-minute boundary' });
       }
-    },
-  );
+      updates.startTime = startTime;
+    }
 
-  // Update a schedule entry belonging to a page.
-  app.patch<{
-    Params: { id?: string; pageOrder?: string; scheduleId?: string };
-    Body: { dashboardId?: unknown; startTime?: unknown; endTime?: unknown };
-  }>(
-    '/api/devices/:id/pages/:pageOrder/schedules/:scheduleId',
-    async (request, reply) => {
-      const deviceId = Number(request.params.id);
-      const pageOrder = Number(request.params.pageOrder);
-      const scheduleId = Number(request.params.scheduleId);
-      if (!Number.isInteger(deviceId) || deviceId <= 0) {
-        return reply.code(400).send({ error: 'Invalid device id' });
+    if (endTime !== undefined) {
+      if (typeof endTime !== 'string' || !isValid15MinTime(endTime)) {
+        return reply
+          .code(400)
+          .send({ error: 'endTime must be a valid HH:MM time on a 15-minute boundary' });
       }
-      if (!Number.isInteger(pageOrder) || pageOrder < 0) {
-        return reply.code(400).send({ error: 'Invalid page order' });
-      }
-      if (!Number.isInteger(scheduleId) || scheduleId <= 0) {
-        return reply.code(400).send({ error: 'Invalid schedule id' });
-      }
+      updates.endTime = endTime;
+    }
 
-      const device = await getDevice(db, deviceId);
-      if (!device) {
-        return reply.code(404).send({ error: 'Device not found' });
-      }
-      const pageId = await resolvePageId(deviceId, pageOrder);
-      if (pageId === null) {
-        return reply.code(404).send({ error: 'Page not found' });
-      }
+    // Validate startTime < endTime when both are provided or one is changing
+    const finalStart = updates.startTime ?? existing.startTime!;
+    const finalEnd = updates.endTime ?? existing.endTime!;
+    if (finalStart >= finalEnd) {
+      return reply.code(400).send({ error: 'startTime must be before endTime' });
+    }
 
-      // Verify the schedule entry exists and belongs to THIS page
-      const existing = await db.query.schedules.findFirst({
-        where: eq(schema.schedules.id, scheduleId),
-      });
-      if (!existing || existing.pageId !== pageId) {
+    try {
+      const updated = await updateScheduleEntry(db, scheduleId, updates);
+      if (!updated) {
         return reply.code(404).send({ error: 'Schedule entry not found' });
       }
-
-      const { dashboardId, startTime, endTime } = request.body ?? {};
-      const updates: { dashboardId?: number; startTime?: string; endTime?: string } = {};
-
-      // Validate optional fields
-      if (dashboardId !== undefined) {
-        if (typeof dashboardId !== 'number' || !Number.isInteger(dashboardId) || dashboardId <= 0) {
-          return reply.code(400).send({ error: 'dashboardId must be a positive integer' });
-        }
-        // Verify dashboard exists and is compatible
-        const dashboard = await db.query.dashboards.findFirst({
-          where: eq(schema.dashboards.id, dashboardId),
-        });
-        if (!dashboard) {
-          return reply.code(404).send({ error: 'Dashboard not found' });
-        }
-        // Orientation-only compatibility (Requirement 1.6).
-        try {
-          assertOrientationMatch(dashboard.orientation, device.orientation);
-        } catch (err) {
-          if (err instanceof OrientationMismatchError) {
-            return reply.code(400).send({ error: err.message });
-          }
-          throw err;
-        }
-        updates.dashboardId = dashboardId;
+      return updated;
+    } catch (err) {
+      if (err instanceof ScheduleOverlapError) {
+        return reply.code(409).send({ error: err.message });
       }
-
-      if (startTime !== undefined) {
-        if (typeof startTime !== 'string' || !isValid15MinTime(startTime)) {
-          return reply.code(400).send({ error: 'startTime must be a valid HH:MM time on a 15-minute boundary' });
-        }
-        updates.startTime = startTime;
-      }
-
-      if (endTime !== undefined) {
-        if (typeof endTime !== 'string' || !isValid15MinTime(endTime)) {
-          return reply.code(400).send({ error: 'endTime must be a valid HH:MM time on a 15-minute boundary' });
-        }
-        updates.endTime = endTime;
-      }
-
-      // Validate startTime < endTime when both are provided or one is changing
-      const finalStart = updates.startTime ?? existing.startTime!;
-      const finalEnd = updates.endTime ?? existing.endTime!;
-      if (finalStart >= finalEnd) {
-        return reply.code(400).send({ error: 'startTime must be before endTime' });
-      }
-
-      try {
-        const updated = await updateScheduleEntry(db, scheduleId, updates);
-        if (!updated) {
-          return reply.code(404).send({ error: 'Schedule entry not found' });
-        }
-        return updated;
-      } catch (err) {
-        if (err instanceof ScheduleOverlapError) {
-          return reply.code(409).send({ error: err.message });
-        }
-        throw err;
-      }
-    },
-  );
+      throw err;
+    }
+  });
 
   // Delete a schedule entry belonging to a page.
   app.delete<{ Params: { id?: string; pageOrder?: string; scheduleId?: string } }>(

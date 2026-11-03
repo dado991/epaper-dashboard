@@ -296,7 +296,15 @@ export const googleCalendarProvider: WidgetProvider<GoogleCalendarConfig, Google
       ...(config.timeFormat ? { timeFormat: config.timeFormat } : {}),
       ...(config.dateHeaderFormat ? { dateHeaderFormat: config.dateHeaderFormat } : {}),
     };
-    const events = extractEvents(icsData, ctx.timezone, maxEvents, daysAhead, ctx, undefined, formatOptions);
+    const events = extractEvents(
+      icsData,
+      ctx.timezone,
+      maxEvents,
+      daysAhead,
+      ctx,
+      undefined,
+      formatOptions,
+    );
     const s = strings(ctx.language);
 
     return {
@@ -383,9 +391,7 @@ export const googleCalendarProvider: WidgetProvider<GoogleCalendarConfig, Google
       }
 
       const showTime = display.showTime && display.timePosition !== 'hidden';
-      const timeHtml = showTime
-        ? `<span style="${timeStyle}">${escapeHtml(timeStr)}</span>`
-        : '';
+      const timeHtml = showTime ? `<span style="${timeStyle}">${escapeHtml(timeStr)}</span>` : '';
       const summaryHtml = `<span style="${eventStyle}">${escapeHtml(event.summary)}</span>`;
       const locationHtml =
         display.showLocation && event.location

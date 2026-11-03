@@ -381,8 +381,7 @@ describe('cache invalidation matrix (service-driven, Req 5.2–5.4)', () => {
       vi.stubGlobal(
         'fetch',
         vi.fn(
-          async () =>
-            new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } }),
+          async () => new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } }),
         ),
       );
       try {
@@ -588,20 +587,21 @@ describe('cache invalidation matrix (service-driven, Req 5.2–5.4)', () => {
       expect(await staleKeys(db)).toEqual([`${dashA}:${dev1}`, `${dashB}:${dev2}`].sort());
     });
 
-    it.each([['language', { language: 'it' as const }], ['locale', { locale: 'it' as const }], ['unitSystem', { unitSystem: 'imperial' as const }]])(
-      'updateSettings %s change marks ALL cache rows',
-      async (_field, update) => {
-        await seedSettings();
-        const layoutId = await seedLayout(db);
-        const dash = await seedDashboard(db, layoutId);
-        const dev = await seedDevice(db, 'd1');
-        await seedCacheRow(db, dash, dev);
+    it.each([
+      ['language', { language: 'it' as const }],
+      ['locale', { locale: 'it' as const }],
+      ['unitSystem', { unitSystem: 'imperial' as const }],
+    ])('updateSettings %s change marks ALL cache rows', async (_field, update) => {
+      await seedSettings();
+      const layoutId = await seedLayout(db);
+      const dash = await seedDashboard(db, layoutId);
+      const dev = await seedDevice(db, 'd1');
+      await seedCacheRow(db, dash, dev);
 
-        await updateSettings(db, update);
+      await updateSettings(db, update);
 
-        expect(await staleKeys(db)).toEqual([`${dash}:${dev}`]);
-      },
-    );
+      expect(await staleKeys(db)).toEqual([`${dash}:${dev}`]);
+    });
 
     it('updateSettings theme-only is a NO-OP (admin UI only) (Req 5.4)', async () => {
       await seedSettings();

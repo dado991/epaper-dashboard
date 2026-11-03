@@ -51,20 +51,20 @@
 
 substitutions:
   device_name: reterminal-e1001-dash-old
-  friendly_name: "reTerminal_E1001_Dashboard_OLD"
+  friendly_name: 'reTerminal_E1001_Dashboard_OLD'
 
   # --- Wake schedule (24h clock, local time from RTC) ---
-  wake_start_hour: "7"    # 07:00 — first daytime wake
-  wake_end_hour: "23"     # 23:00 — after this, sleep until wake_start_hour
-  wake_interval_hours: "3"
+  wake_start_hour: '7' # 07:00 — first daytime wake
+  wake_end_hour: '23' # 23:00 — after this, sleep until wake_start_hour
+  wake_interval_hours: '3'
 
   # Safety timeout: if the image download neither finishes nor errors within
   # this window, sleep anyway so the device never stays awake draining battery.
-  download_timeout_s: "60s"
+  download_timeout_s: '60s'
 
   # Retry sleep after a failed download (short, so a transient backend outage
   # recovers quickly without waiting a full interval).
-  retry_sleep_minutes: "15"
+  retry_sleep_minutes: '15'
 
   # OTA grace window: before entering scheduled sleep, stay awake this long to
   # give a queued OTA push a chance to connect and start. The device is only
@@ -75,7 +75,7 @@ substitutions:
   # regardless of this value. OTA is non-urgent and simply rides the normal
   # wake schedule — press KEY0 (or wait for a timer wake), push the firmware,
   # and it installs during that wake's grace window.
-  ota_grace_seconds: "8s"
+  ota_grace_seconds: '8s'
 
 esphome:
   name: ${device_name}
@@ -104,7 +104,7 @@ esphome:
       # complete DHCP; firing the fetch immediately fails with
       # "Not connected to network". If Wi-Fi never comes up within the window,
       # fall through and let on_error / the safety timeout handle sleep.
-      - logger.log: "Waiting for Wi-Fi connection..."
+      - logger.log: 'Waiting for Wi-Fi connection...'
       - wait_until:
           condition:
             wifi.connected:
@@ -114,7 +114,7 @@ esphome:
             not:
               wifi.connected:
           then:
-            - logger.log: "Wi-Fi did not connect in time — sleeping to retry."
+            - logger.log: 'Wi-Fi did not connect in time — sleeping to retry.'
             - lambda: 'id(last_download_failed) = true;'
             - component.update: epaper_display
             - lambda: 'id(refresh_done) = true;'
@@ -130,7 +130,7 @@ esphome:
       # sleep (see wait_for_rtc_if_invalid), giving HA a bounded window to sync.
       # Kick off the dashboard image download. The rest of the flow (draw +
       # sleep) is driven by online_image's on_download_finished / on_error.
-      - logger.log: "Requesting dashboard image..."
+      - logger.log: 'Requesting dashboard image...'
       - online_image.set_url:
           id: dashboard_image
           url: !secret reterminal_e1001__image_url
@@ -141,7 +141,7 @@ esphome:
           condition:
             lambda: 'return !id(refresh_done);'
           then:
-            - logger.log: "Download timed out — sleeping to protect battery."
+            - logger.log: 'Download timed out — sleeping to protect battery.'
             - script.execute: enter_scheduled_sleep
 
 esp32:
@@ -169,44 +169,44 @@ globals:
   - id: woke_manually
     type: bool
     restore_value: no
-    initial_value: "false"
+    initial_value: 'false'
   # Set once the display has been refreshed (image or error) so the safety
   # timeout doesn't double-trigger sleep.
   - id: refresh_done
     type: bool
     restore_value: no
-    initial_value: "false"
+    initial_value: 'false'
   # Set true when the most recent download failed, so the status bar can note it.
   - id: last_download_failed
     type: bool
     restore_value: no
-    initial_value: "false"
+    initial_value: 'false'
   # True while the jingle script is running (so we can wait for it to finish
   # before sleeping on a manual wake).
   - id: jingle_playing
     type: bool
     restore_value: no
-    initial_value: "false"
+    initial_value: 'false'
   # True from the moment an OTA update begins until it ends/errors. While set,
   # the device must not enter deep sleep (deep_sleep.prevent handles the actual
   # hold; this flag lets the sleep path detect and wait out an in-flight OTA).
   - id: ota_in_progress
     type: bool
     restore_value: no
-    initial_value: "false"
+    initial_value: 'false'
   # "Last refresh" time, captured from the RTC when the download completed.
   - id: last_refresh_valid
     type: bool
     restore_value: no
-    initial_value: "false"
+    initial_value: 'false'
   - id: last_refresh_hour
     type: int
     restore_value: no
-    initial_value: "0"
+    initial_value: '0'
   - id: last_refresh_minute
     type: int
     restore_value: no
-    initial_value: "0"
+    initial_value: '0'
 
 # =============================================================================
 # Fonts
@@ -216,7 +216,7 @@ font:
   # fixed pixel grid thresholds cleanly to 1-bit e-paper (no anti-alias fuzz),
   # and being monospaced the battery/temp/humidity/time values line up like a
   # real LCD readout. Rendered at 18px to fit inside the ~20px status band.
-  - file: "gfonts://VT323"
+  - file: 'gfonts://VT323'
     id: font_status
     size: 18
 
@@ -264,7 +264,7 @@ image:
     # URL is set at runtime in on_boot from the full-URL secret so the admin
     # can copy/paste it straight from the software's device menu. set_url with
     # the default update:true triggers the download immediately.
-    url: "http://127.0.0.1/placeholder"
+    url: 'http://127.0.0.1/placeholder'
     format: PNG
     # 1-bit output on this stable driver: BINARY keeps the buffer small and
     # matches the 1-bit B/W panel. (The dev/gray build uses GRAYSCALE instead.)
@@ -273,7 +273,7 @@ image:
     update_interval: never # we drive downloads manually on each wake
     on_download_finished:
       then:
-        - logger.log: "Dashboard image downloaded — refreshing display."
+        - logger.log: 'Dashboard image downloaded — refreshing display.'
         - lambda: 'id(last_download_failed) = false;'
         # Capture the refresh time BEFORE drawing so the status bar shows it in
         # a single ePaper refresh (full refreshes are slow — avoid doing two).
@@ -299,13 +299,13 @@ image:
         - script.execute: enter_scheduled_sleep
     on_error:
       then:
-        - logger.log: "Dashboard image download FAILED."
+        - logger.log: 'Dashboard image download FAILED.'
         - lambda: 'id(last_download_failed) = true;'
         - component.update: epaper_display
         - lambda: 'id(refresh_done) = true;'
         # Wi-Fi is up here, so an OTA push could still be queued even though the
         # image fetch failed. Give it the same grace window before sleeping.
-        - logger.log: "Grace window: waiting briefly for a possible OTA push..."
+        - logger.log: 'Grace window: waiting briefly for a possible OTA push...'
         - wait_until:
             condition:
               lambda: 'return id(ota_in_progress);'
@@ -314,7 +314,7 @@ image:
             condition:
               lambda: 'return id(ota_in_progress);'
             then:
-              - logger.log: "OTA in progress — deferring sleep until it finishes."
+              - logger.log: 'OTA in progress — deferring sleep until it finishes.'
               - wait_until:
                   condition:
                     lambda: 'return !id(ota_in_progress);'
@@ -327,19 +327,19 @@ sensor:
   # --- Battery voltage (ADC on GPIO1) ---
   - platform: adc
     pin: GPIO1
-    name: "Battery Voltage"
+    name: 'Battery Voltage'
     id: battery_voltage
     update_interval: never
     attenuation: 12db
     filters:
-      - multiply: 2.0     # compensate for the 1:2 onboard divider
+      - multiply: 2.0 # compensate for the 1:2 onboard divider
 
   # --- Battery level (percentage) ---
   - platform: template
-    name: "Battery Level"
+    name: 'Battery Level'
     id: battery_level
-    unit_of_measurement: "%"
-    icon: "mdi:battery"
+    unit_of_measurement: '%'
+    icon: 'mdi:battery'
     device_class: battery
     state_class: measurement
     lambda: 'return id(battery_voltage).state;'
@@ -366,10 +366,10 @@ sensor:
   - platform: sht4x
     id: sht4x_sensor
     temperature:
-      name: "Temperature"
+      name: 'Temperature'
       id: temp_sensor
     humidity:
-      name: "Relative Humidity"
+      name: 'Relative Humidity'
       id: hum_sensor
     update_interval: never
 
@@ -382,13 +382,13 @@ binary_sensor:
       mode: INPUT
       inverted: true
     id: button_1
-    name: "KEY0 Right Green Button"
+    name: 'KEY0 Right Green Button'
     filters:
       - delayed_on: 20ms
       - delayed_off: 20ms
     on_press:
       then:
-        - logger.log: "KEY0 (GPIO3) pressed"
+        - logger.log: 'KEY0 (GPIO3) pressed'
 
   # KEY1 (GPIO4) — reserved for future multi-page dashboard navigation.
   - platform: gpio
@@ -397,13 +397,13 @@ binary_sensor:
       mode: INPUT
       inverted: true
     id: button_2
-    name: "KEY1 Middle Button"
+    name: 'KEY1 Middle Button'
     filters:
       - delayed_on: 20ms
       - delayed_off: 20ms
     on_press:
       then:
-        - logger.log: "KEY1 (GPIO4) pressed"
+        - logger.log: 'KEY1 (GPIO4) pressed'
 
   # KEY2 (GPIO5) — reserved for future multi-page dashboard navigation.
   - platform: gpio
@@ -412,24 +412,24 @@ binary_sensor:
       mode: INPUT
       inverted: true
     id: button_3
-    name: "KEY2 Left Button"
+    name: 'KEY2 Left Button'
     filters:
       - delayed_on: 20ms
       - delayed_off: 20ms
     on_press:
       then:
-        - logger.log: "KEY2 (GPIO5) pressed"
+        - logger.log: 'KEY2 (GPIO5) pressed'
 
 light:
   - platform: binary
-    name: "Onboard LED"
+    name: 'Onboard LED'
     output: bsp_led
     id: onboard_led
 
   # Buzzer wrapped as a monochromatic "light": brightness = volume.
   - platform: monochromatic
     output: buzzer_pwm
-    name: "Buzzer"
+    name: 'Buzzer'
     id: buzzer
     default_transition_length: 0s
 
@@ -450,7 +450,7 @@ time:
     id: ha_time
     on_time_sync:
       then:
-        - logger.log: "Time synced from Home Assistant — writing RTC."
+        - logger.log: 'Time synced from Home Assistant — writing RTC.'
         - pcf8563.write_time:
 
 # Home Assistant native API.
@@ -478,23 +478,23 @@ ota:
     password: !secret reterminal_e1001__ota_password
     on_begin:
       then:
-        - logger.log: "OTA update started — preventing deep sleep until it completes."
+        - logger.log: 'OTA update started — preventing deep sleep until it completes.'
         - lambda: 'id(ota_in_progress) = true;'
         - deep_sleep.prevent: deep_sleep_1
     on_progress:
       then:
         - logger.log:
-            format: "OTA progress %0.1f%%"
-            args: ["x"]
+            format: 'OTA progress %0.1f%%'
+            args: ['x']
     on_end:
       then:
-        - logger.log: "OTA update complete — device will reboot into new firmware."
+        - logger.log: 'OTA update complete — device will reboot into new firmware.'
         - lambda: 'id(ota_in_progress) = false;'
     on_error:
       then:
         - logger.log:
-            format: "OTA update failed (error %d) — allowing scheduled sleep."
-            args: ["x"]
+            format: 'OTA update failed (error %d) — allowing scheduled sleep.'
+            args: ['x']
         - lambda: 'id(ota_in_progress) = false;'
         # Re-allow sleep and drop back onto the normal schedule; the update can
         # be retried on a later wake.
@@ -506,8 +506,8 @@ wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   ap:
-    ssid: "reTerminal-E1001-old"
-    password: "ChangeMe123"
+    ssid: 'reTerminal-E1001-old'
+    password: 'ChangeMe123'
 
 captive_portal:
 
@@ -517,7 +517,7 @@ captive_portal:
 display:
   - platform: waveshare_epaper
     id: epaper_display
-    model: 7.50inv2          # stable 1-bit black/white
+    model: 7.50inv2 # stable 1-bit black/white
     cs_pin: GPIO10
     dc_pin: GPIO11
     reset_pin:
@@ -527,7 +527,7 @@ display:
       number: GPIO13
       inverted: true
     reset_duration: 200ms
-    update_interval: never   # refreshed explicitly after each download
+    update_interval: never # refreshed explicitly after each download
     lambda: |-
       // ---- Full-screen dashboard image ----
       // The image is drawn 1:1. On this 1-bit driver, gray pixels are
@@ -641,7 +641,7 @@ script:
       # whole transfer (a successful OTA reboots the device, so this wait simply
       # ends when the update does). If no OTA starts within the window, we fall
       # through and sleep as normal.
-      - logger.log: "Grace window: waiting briefly for a possible OTA push..."
+      - logger.log: 'Grace window: waiting briefly for a possible OTA push...'
       - wait_until:
           condition:
             lambda: 'return id(ota_in_progress);'
@@ -650,7 +650,7 @@ script:
           condition:
             lambda: 'return id(ota_in_progress);'
           then:
-            - logger.log: "OTA in progress — deferring sleep until it finishes."
+            - logger.log: 'OTA in progress — deferring sleep until it finishes.'
             - wait_until:
                 condition:
                   lambda: 'return !id(ota_in_progress);'
@@ -667,7 +667,7 @@ script:
           condition:
             lambda: 'return !id(rtc_time).now().is_valid();'
           then:
-            - logger.log: "RTC invalid — waiting for Home Assistant time sync before sleep..."
+            - logger.log: 'RTC invalid — waiting for Home Assistant time sync before sleep...'
             - wait_until:
                 condition:
                   lambda: 'return id(ha_time).now().is_valid();'
@@ -677,9 +677,9 @@ script:
                   lambda: 'return id(ha_time).now().is_valid();'
                 then:
                   - pcf8563.read_time:
-                  - logger.log: "RTC set from Home Assistant."
+                  - logger.log: 'RTC set from Home Assistant.'
                 else:
-                  - logger.log: "HA time did not sync; sleeping on interval fallback."
+                  - logger.log: 'HA time did not sync; sleeping on interval fallback.'
       - lambda: |-
           const int start_h = ${wake_start_hour};
           const int end_h = ${wake_end_hour};
