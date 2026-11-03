@@ -1,26 +1,20 @@
 import { test, expect, type Page } from '@playwright/test';
+import { ensureAuthenticated } from './helpers';
 
 /**
- * E2E test for the Flexible Layouts divider-editor flow (Task 13, optional):
- * Setup -> Login -> Layouts -> create a custom layout from a multi-track base
- * preset (`2x1`) -> drag a column divider and assert the track percentages /
- * preview update with 5% snapping held within [10, 90] -> enter a numeric
- * percentage and assert the complementary track updates -> Save -> assert the
- * layout appears in the layouts list as a custom layout.
+ * E2E test for the Flexible Layouts divider-editor flow:
+ * Layouts list (built-ins, no customs yet) -> "+ New Layout" -> pick the `2x1`
+ * base preset on the preset page -> drag the column divider and assert the
+ * track percentages / preview update with 5% snapping held within [10, 90] ->
+ * enter a numeric percentage and assert the complementary track updates ->
+ * Create -> the layout is listed as a custom layout with Edit/Delete actions.
  *
  * Requirements: 5.3 (drag updates tracks + preview), 5.5 (snap to 5% steps),
  * 5.7 (held within the [10, 90] Minimum_Region_Size bounds), plus the numeric
  * complement behaviour.
- *
- * Prerequisites (same as the other e2e specs): the backend (port 8080) and the
- * Vite dev server (port 5173, proxying /api) must be running — handled by the
- * playwright.config.ts webServer configuration against a fresh test DB. The
- * full stack must be up for this spec to execute.
  */
 
 test.describe('Admin GUI - Layout Divider Editor', () => {
-  const ADMIN_USERNAME = 'admin';
-  const ADMIN_PASSWORD = 'TestPass123!';
   const LAYOUT_NAME = 'E2E Custom 2-Column Layout';
 
   /** The `2x1` base preset is 2 columns x 1 row, so it has exactly one
@@ -34,49 +28,23 @@ test.describe('Admin GUI - Layout Divider Editor', () => {
     return Number(value);
   }
 
-  async function ensureAuthenticated(page: Page): Promise<void> {
-    await page.goto('/');
-
-    // Wait for setup, login, or the authenticated device list to appear.
-    await Promise.race([
-      page.getByTestId('setup-username').waitFor({ state: 'visible', timeout: 15_000 }),
-      page.getByTestId('login-username').waitFor({ state: 'visible', timeout: 15_000 }),
-      page.getByTestId('create-device-btn').waitFor({ state: 'visible', timeout: 15_000 }),
-    ]);
-
-    if (await page.getByTestId('setup-username').isVisible().catch(() => false)) {
-      await page.getByTestId('setup-username').fill(ADMIN_USERNAME);
-      await page.getByTestId('setup-password').fill(ADMIN_PASSWORD);
-      await page.getByTestId('setup-password-confirm').fill(ADMIN_PASSWORD);
-      await page.getByTestId('setup-submit').click();
-      await page.getByTestId('login-username').waitFor({ state: 'visible', timeout: 10_000 });
-    }
-
-    if (await page.getByTestId('login-username').isVisible().catch(() => false)) {
-      await page.getByTestId('login-username').fill(ADMIN_USERNAME);
-      await page.getByTestId('login-password').fill(ADMIN_PASSWORD);
-      await page.getByTestId('login-submit').click();
-    }
-
-    await expect(page.getByTestId('create-device-btn')).toBeVisible({ timeout: 10_000 });
-  }
-
   test('create custom layout: drag divider snaps, numeric entry complements, save lists it', async ({
     page,
   }) => {
     // --- 1. Authenticate (setup wizard on a fresh DB, then login) ---
     await ensureAuthenticated(page);
 
-    // --- 2. Open the layouts section and start a new custom layout ---
+    // --- 2. Layouts list: seeded built-ins, no custom layouts yet ---
     await page.goto('/layouts');
-    await expect(page.getByTestId('builtin-section')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('layouts-table')).toBeVisible({ timeout: 10_000 });
+    expect(await page.getByTestId('builtin-badge').count()).toBeGreaterThan(0);
 
-    await page.goto('/layouts/new');
+    // --- 3. New layout: choose the multi-track base preset ---
+    await page.getByTestId('create-layout-btn').click();
+    await page.getByTestId(`preset-choice-${BASE_PRESET}`).click();
+    await expect(page).toHaveURL(new RegExp(`/layouts/new/${BASE_PRESET}$`));
     await expect(page.getByTestId('divider-editor')).toBeVisible({ timeout: 10_000 });
-
-    // Choose the multi-track base preset. The AppSelect renders a native
-    // <select> carrying the test id, so option values are the preset keys.
-    await page.getByTestId('layout-base-preset').selectOption(BASE_PRESET);
+    await expect(page.getByTestId('layout-base-preset-label')).toHaveText('2 Columns');
 
     // The `2x1` preset exposes a single column divider and two column inputs.
     await expect(page.getByTestId('column-divider-0')).toBeVisible({ timeout: 5_000 });
@@ -90,7 +58,7 @@ test.describe('Admin GUI - Layout Divider Editor', () => {
     // saved layout is easy to find in the list.
     await page.getByTestId('layout-name').fill(LAYOUT_NAME);
 
-    // --- 3. Drag the column divider and assert snapping + bounds (5.3/5.5/5.7) ---
+    // --- 4. Drag the column divider and assert snapping + bounds (5.3/5.5/5.7) ---
     const handle = page.getByTestId('column-divider-0');
     const previewRect = page.getByTestId('preview-rect');
     const slot0 = page.getByTestId('preview-slot-0');
@@ -99,10 +67,13 @@ test.describe('Admin GUI - Layout Divider Editor', () => {
     await expect(slot0).toBeVisible();
     await expect(slot1).toBeVisible();
 
+    // The drag is measured against the column bar that holds the handle (the
+    // preview sits elsewhere — beside the controls on wide screens).
+    const columnBar = page.getByTestId('axis-column').locator('.de-axis__bar');
     const handleBox = await handle.boundingBox();
-    const rectBox = await previewRect.boundingBox();
-    if (!handleBox || !rectBox) {
-      throw new Error('divider handle / preview rect not laid out');
+    const barBox = await columnBar.boundingBox();
+    if (!handleBox || !barBox) {
+      throw new Error('divider handle / column bar not laid out');
     }
 
     // Record the preview's first slot width before dragging so we can assert
@@ -113,12 +84,9 @@ test.describe('Admin GUI - Layout Divider Editor', () => {
     // The exact landing percentage depends on the bar width, so we assert the
     // *invariants* the requirements guarantee rather than a hard-coded value:
     // snapped to a 5% step and held within [10, 90].
-    await page.mouse.move(
-      handleBox.x + handleBox.width / 2,
-      handleBox.y + handleBox.height / 2,
-    );
+    await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
     await page.mouse.down();
-    await page.mouse.move(rectBox.x + rectBox.width * 0.25, handleBox.y + handleBox.height / 2, {
+    await page.mouse.move(barBox.x + barBox.width * 0.25, handleBox.y + handleBox.height / 2, {
       steps: 10,
     });
     await page.mouse.up();
@@ -145,7 +113,7 @@ test.describe('Admin GUI - Layout Divider Editor', () => {
       expect(slot0After.width).toBeLessThan(slot0Before.width);
     }
 
-    // --- 4. Enter a numeric percentage and assert the complement updates ---
+    // --- 5. Enter a numeric percentage and assert the complement updates ---
     const input0 = page.getByTestId('column-input-0');
     await input0.fill('70');
     await input0.blur();
@@ -154,22 +122,19 @@ test.describe('Admin GUI - Layout Divider Editor', () => {
     // The complementary track is 100 − 70 = 30 (Req 5.4 / complement).
     await expect(page.getByTestId('column-input-1')).toHaveValue('30');
 
-    // --- 5. Save the layout ---
+    // --- 6. Save the layout: back on the list, as a custom layout ---
     await page.getByTestId('layout-create-submit').click();
+    await expect(page).toHaveURL(/\/layouts$/, { timeout: 10_000 });
 
-    // On success the create view routes back to /layouts.
-    await expect(page.getByTestId('custom-section')).toBeVisible({ timeout: 10_000 });
-
-    // --- 6. The new layout appears in the custom layouts list ---
-    const customSection = page.getByTestId('custom-section');
-    await expect(customSection.getByText(LAYOUT_NAME, { exact: true })).toBeVisible({
-      timeout: 10_000,
-    });
-    // And it is a custom layout (no built-in badge within its card).
-    const customCard = customSection.locator('.card', { hasText: LAYOUT_NAME });
-    await expect(customCard).toBeVisible();
-    await expect(customCard.getByTestId('builtin-badge')).toHaveCount(0);
+    const row = page
+      .getByTestId('layouts-table')
+      .getByRole('row', { name: new RegExp(LAYOUT_NAME) });
+    await expect(row).toBeVisible({ timeout: 10_000 });
+    await expect(row).toContainText('Custom');
+    await expect(row.getByTestId('builtin-badge')).toHaveCount(0);
     // Custom layouts expose Edit + Delete affordances.
-    await expect(customCard.locator('text=Edit')).toBeVisible();
+    await expect(row.locator('[data-testid^="layout-edit-"]')).toBeVisible();
+    await expect(row.locator('[data-testid^="layout-delete-"]')).toBeVisible();
+    await expect(page.getByTestId('custom-empty')).toHaveCount(0);
   });
 });

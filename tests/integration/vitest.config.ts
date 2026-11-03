@@ -8,8 +8,8 @@ export default defineConfig({
     // Building images + waiting for health checks is slow compared to unit tests.
     testTimeout: 120_000,
     hookTimeout: 180_000,
-    // These tests spin up the real docker-compose stack; run them one file at a
-    // time to avoid two suites fighting over the same container names/ports.
+    // All files share one isolated agent stack (see composeHarness.ts) and its
+    // single admin account/DB; run them one at a time so they don't interleave.
     fileParallelism: false,
   },
 });

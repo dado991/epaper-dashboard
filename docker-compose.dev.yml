@@ -1,15 +1,27 @@
-# Development docker-compose — builds images from local source.
-# Auth is disabled for convenience. Do NOT use this in production.
+# User testing — builds both images from local source, data in a named volume.
+# Auth is disabled and logs are verbose. Do NOT use this in production.
 #
-# Usage:
-#   docker compose -f docker-compose.dev.yml up --build
+#   docker compose -f docker-compose.dev.yml up --build -d
+#   docker compose -f docker-compose.dev.yml logs -f
+#   docker compose -f docker-compose.dev.yml down        # keeps the data volume
+#
+# Data lives in the named volume `epaper-dashboard-dev_data`, separate from the
+# production (`epaper-dashboard_data`) and agent (`./.agent-data/`) stacks.
+#
+# No fixed container_name: `-p <other-project>` gives a fully isolated copy
+# (containers, networks and volume). The integration suite relies on this.
+#
+# Optional overrides:
+#   DEV_ADMIN_PORT / DEV_IMAGE_PORT   host ports (default: 8080 / 8081)
+#   DISABLE_AUTH                      default true; the integration suite sets false
+#   LOG_LEVEL                         default debug
+name: epaper-dashboard-dev
 
 services:
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    container_name: epaper-backend-dev
     environment:
       HOST: 0.0.0.0
       ADMIN_PORT: 8080
@@ -18,27 +30,27 @@ services:
       DB_PATH: /data/db.sqlite
       IMMICH_CACHE_DIR: /data/immich-cache
       WIDGET_IMAGE_DIR: /data/widget-images
+      BACKUPS_DIR: /data/backups
       RENDER_SERVICE_URL: http://render:9090
       INTERNAL_RENDER_BASE_URL: http://backend:8082
       SCHEDULER_INTERVAL_MS: 60000
-      LOG_LEVEL: debug
-      # Overridable so the integration suite can run with auth enabled.
-      # Normal dev usage keeps auth disabled (the default).
-      DISABLE_AUTH: "${DISABLE_AUTH:-true}"
-      IMAGE_BASE_URL: ""
+      LOG_LEVEL: ${LOG_LEVEL:-debug}
+      DISABLE_AUTH: '${DISABLE_AUTH:-true}'
+      IMAGE_BASE_URL: ${IMAGE_BASE_URL:-}
     ports:
-      - "8080:8080"
-      - "8081:8081"
+      - '${DEV_ADMIN_PORT:-8080}:8080'
+      - '${DEV_IMAGE_PORT:-8081}:8081'
     networks:
       - internal-net
       - external-net
     volumes:
-      - db-data:/data
+      - data:/data
     depends_on:
       render:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://localhost:8080/health').then(r=>{if(!r.ok)throw 1})"]
+      test:
+        ['CMD', 'node', '-e', "fetch('http://localhost:8080/health').then(r=>{if(!r.ok)throw 1})"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -49,15 +61,16 @@ services:
     build:
       context: .
       dockerfile: render/Dockerfile
-    container_name: epaper-render-dev
     environment:
       HOST: 0.0.0.0
       RENDER_PORT: 9090
       BROWSER_IDLE_TIMEOUT_MS: 600000
+    # internal-net only: the render service has no internet access by design.
     networks:
       - internal-net
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://localhost:9090/health').then(r=>{if(!r.ok)throw 1})"]
+      test:
+        ['CMD', 'node', '-e', "fetch('http://localhost:9090/health').then(r=>{if(!r.ok)throw 1})"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -70,4 +83,4 @@ networks:
   external-net: {}
 
 volumes:
-  db-data: {}
+  data: {}

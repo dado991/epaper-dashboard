@@ -1,0 +1,96 @@
+# Agent / automated testing & debugging — builds from local source and keeps
+# all runtime data in a host folder (`./.agent-data/`) so the SQLite DB, widget
+# images, Immich cache and pre-restore snapshots can be inspected directly.
+#
+# Runs side by side with the dev stack (different project, ports and data):
+#
+#   npm run agent:up      # mkdir .agent-data + build + start detached
+#   npm run agent:seed    # optional: copy the dev volume's data into .agent-data
+#   npm run agent:logs
+#   npm run agent:down
+#
+# The backend runs as your host user (AGENT_UID/AGENT_GID, default 1000) so the
+# files it writes are owned by you, not root. The data folder must exist before
+# `up` (otherwise Docker creates it root-owned) — `npm run agent:up` handles it.
+#
+# Host ports (loopback only — this stack has auth disabled):
+#   18080  admin GUI/API      (AGENT_ADMIN_PORT)
+#   18081  device image       (AGENT_IMAGE_PORT)
+#   18082  internal render-target HTML, for inspecting what the render
+#          service screenshots (AGENT_INTERNAL_PORT)
+#
+# Other overrides: AGENT_DATA_DIR (default ./.agent-data), DISABLE_AUTH
+# (default true), LOG_LEVEL (default debug), SCHEDULER_INTERVAL_MS (default 60000).
+name: epaper-dashboard-agent
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    user: '${AGENT_UID:-1000}:${AGENT_GID:-1000}'
+    environment:
+      HOST: 0.0.0.0
+      ADMIN_PORT: 8080
+      IMAGE_PORT: 8081
+      INTERNAL_PORT: 8082
+      DB_PATH: /data/db.sqlite
+      IMMICH_CACHE_DIR: /data/immich-cache
+      WIDGET_IMAGE_DIR: /data/widget-images
+      BACKUPS_DIR: /data/backups
+      RENDER_SERVICE_URL: http://render:9090
+      INTERNAL_RENDER_BASE_URL: http://backend:8082
+      SCHEDULER_INTERVAL_MS: ${SCHEDULER_INTERVAL_MS:-60000}
+      LOG_LEVEL: ${LOG_LEVEL:-debug}
+      DISABLE_AUTH: '${DISABLE_AUTH:-true}'
+      IMAGE_BASE_URL: ${IMAGE_BASE_URL:-}
+    ports:
+      - '127.0.0.1:${AGENT_ADMIN_PORT:-18080}:8080'
+      - '127.0.0.1:${AGENT_IMAGE_PORT:-18081}:8081'
+      - '127.0.0.1:${AGENT_INTERNAL_PORT:-18082}:8082'
+    networks:
+      - internal-net
+      - external-net
+    volumes:
+      - type: bind
+        source: ${AGENT_DATA_DIR:-./.agent-data}
+        target: /data
+        bind:
+          create_host_path: false
+    depends_on:
+      render:
+        condition: service_healthy
+    healthcheck:
+      test:
+        ['CMD', 'node', '-e', "fetch('http://localhost:8080/health').then(r=>{if(!r.ok)throw 1})"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    # Short-lived test stack: don't come back on its own after a reboot.
+    restart: 'no'
+
+  render:
+    build:
+      context: .
+      dockerfile: render/Dockerfile
+    environment:
+      HOST: 0.0.0.0
+      RENDER_PORT: 9090
+      BROWSER_IDLE_TIMEOUT_MS: 600000
+    # internal-net only: the render service has no internet access by design.
+    networks:
+      - internal-net
+    healthcheck:
+      test:
+        ['CMD', 'node', '-e', "fetch('http://localhost:9090/health').then(r=>{if(!r.ok)throw 1})"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: 'no'
+
+networks:
+  internal-net:
+    internal: true
+  external-net: {}

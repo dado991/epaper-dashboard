@@ -1,7 +1,7 @@
 /**
  * Backup & Restore end-to-end integration test.
  *
- * Runs against the real Docker Compose stack and exercises the full round-trip:
+ * Runs against the isolated integration stack and exercises the full round-trip:
  * 1. First-run setup (or login if the shared stack is already configured).
  * 2. Create baseline state: a device (with a default dashboard on page 0), a
  *    widget, a dashboard, and the widget assigned to a slot.
@@ -11,8 +11,9 @@
  * 5. Restore the downloaded archive via `POST /api/restore` (multipart), then
  *    poll `GET /api/restore/:jobId` until the job reaches a terminal state;
  *    assert `completed`.
- * 6. A successful restore invalidates the admin session (Req 11.1), so re-login
- *    with the credentials captured in the backup (the pre-mutation creds).
+ * 6. A successful restore invalidates the admin session (Req 11.1), and since
+ *    the admin password hash is never backed up, the wizard asks for
+ *    credentials again (`credentials-required`); re-run setup and log in.
  * 7. Assert the state reverted: the post-backup mutation is gone and the
  *    pre-backup entities (device/dashboard/widget) are present again with their
  *    original ids preserved (Req 10.1, 10.6).
@@ -23,96 +24,13 @@
  * Validates: Requirements 9.3, 10.1, 10.6, 11.3
  */
 
+import { readdirSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { ADMIN_BASE, DATA_DIR, IMAGE_BASE } from './composeHarness.js';
+import { AdminClient, expectPng, fetchImage } from './adminClient.js';
 
-const ADMIN_BASE = 'http://localhost:8080';
-const IMAGE_BASE = 'http://localhost:8081';
-
-/** Credentials used by this suite. These become the restored credentials too. */
-const ADMIN_USERNAME = 'admin';
-const ADMIN_PASSWORD = 'IntegrationTest123!';
-
-/** Stores the session cookie across requests. */
-let sessionCookie = '';
-
-/** Make an authenticated admin API request with JSON body handling. */
-async function adminFetch(method: string, path: string, body?: unknown): Promise<Response> {
-  const opts: RequestInit = {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(sessionCookie ? { Cookie: sessionCookie } : {}),
-    },
-    redirect: 'manual',
-  };
-  if (body !== undefined) {
-    opts.body = JSON.stringify(body);
-  }
-  return fetch(`${ADMIN_BASE}${path}`, opts);
-}
-
-/** Extract and store the set-cookie header for session persistence. */
-function saveCookie(response: Response): void {
-  const setCookie = response.headers.get('set-cookie');
-  if (setCookie) {
-    const cookie = setCookie.split(';')[0];
-    if (cookie) {
-      sessionCookie = cookie;
-    }
-  }
-}
-
-/** Log in with the suite credentials and persist the session cookie. */
-async function login(): Promise<void> {
-  const res = await adminFetch('POST', '/api/login', {
-    username: ADMIN_USERNAME,
-    password: ADMIN_PASSWORD,
-  });
-  expect(res.status).toBe(200);
-  saveCookie(res);
-}
-
-/**
- * Resolve the id of a seeded built-in Layout by its `builtinKey`. Flexible
- * Layouts replaced the old `layoutTemplate` string with a numeric `layoutId`
- * FK into the `layouts` table; migrations seed one read-only built-in per base
- * preset. Requires an authenticated session.
- */
-async function builtinLayoutId(builtinKey: string): Promise<number> {
-  const res = await adminFetch('GET', '/api/layouts');
-  expect(res.status).toBe(200);
-  const layouts = (await res.json()) as Array<{ id: number; builtinKey: string | null }>;
-  const match = layouts.find((l) => l.builtinKey === builtinKey);
-  expect(match, `seeded built-in layout "${builtinKey}"`).toBeDefined();
-  return match!.id;
-}
-
-/**
- * Ensure the shared stack is set up and this suite holds an authenticated
- * session. The integration suite runs files serially (fileParallelism: false)
- * but in an unspecified order, so another file may already have completed
- * first-run setup with the same credentials. Try setup; on 409 (already
- * configured) fall back to login.
- */
-async function ensureAuthenticated(): Promise<void> {
-  const setupRes = await adminFetch('POST', '/api/setup', {
-    username: ADMIN_USERNAME,
-    password: ADMIN_PASSWORD,
-    timezone: 'Europe/Rome',
-    unitSystem: 'metric',
-  });
-
-  if (setupRes.status === 201) {
-    saveCookie(setupRes);
-    // Setup leaves no authenticated session; log in to obtain one.
-    await login();
-    return;
-  }
-
-  // 409 → setup already completed by another suite; just log in.
-  expect(setupRes.status).toBe(409);
-  await login();
-}
+const api = new AdminClient();
 
 /**
  * Build a multipart/form-data body by hand containing the backup archive as a
@@ -177,11 +95,11 @@ async function pollRestoreUntilTerminal(
   // "the session was invalidated" and re-login rather than a hard failure.
   let reloggedIn = false;
   for (;;) {
-    const res = await adminFetch('GET', `/api/restore/${jobId}`);
+    const res = await api.fetch('GET', `/api/restore/${jobId}`);
     if (res.status === 401 && !reloggedIn) {
       reloggedIn = true;
-      sessionCookie = '';
-      await login();
+      // Credentials are not part of the backup: re-run setup, then log in.
+      await api.ensureAuthenticated();
       continue;
     }
     expect(res.status).toBe(200);
@@ -208,18 +126,18 @@ describe('backup & restore round-trip', () => {
 
   // --- 1. Setup / login ---
   it('authenticates against the shared stack (setup or login)', async () => {
-    await ensureAuthenticated();
+    await api.ensureAuthenticated();
     // Confirm the session works by hitting a protected route.
-    const res = await adminFetch('GET', '/api/devices');
+    const res = await api.fetch('GET', '/api/devices');
     expect(res.status).toBe(200);
   });
 
   // --- 2. Create baseline state ---
   it('creates a dashboard, widget, and device as baseline state', async () => {
     // Dashboard first so the device can reference it as its page-0 default.
-    const dashRes = await adminFetch('POST', '/api/dashboards', {
+    const dashRes = await api.fetch('POST', '/api/dashboards', {
       name: 'Backup Baseline Dashboard',
-      layoutId: await builtinLayoutId('single'),
+      layoutId: await api.builtinLayoutId('single'),
       orientation: 'landscape',
     });
     expect(dashRes.status).toBe(201);
@@ -227,11 +145,10 @@ describe('backup & restore round-trip', () => {
     expect(dashboard.id).toBeGreaterThan(0);
     dashboardId = dashboard.id;
 
-    const widgetRes = await adminFetch('POST', '/api/widgets', {
+    const widgetRes = await api.fetch('POST', '/api/widgets', {
       name: 'Backup Baseline Widget',
       type: 'static_text',
-      config: { text: 'Hello from backup/restore test!', conversionMode: 'threshold' },
-      refreshIntervalMinutes: 60,
+      config: { text: 'Hello from backup/restore test!' },
     });
     expect(widgetRes.status).toBe(201);
     const widget = (await widgetRes.json()) as { id: number };
@@ -239,7 +156,7 @@ describe('backup & restore round-trip', () => {
     widgetId = widget.id;
 
     // Assign the widget to slot 0 of the single-slot dashboard.
-    const assignRes = await adminFetch('PUT', `/api/dashboards/${dashboardId}/widgets/0`, {
+    const assignRes = await api.fetch('PUT', `/api/dashboards/${dashboardId}/widgets/0`, {
       widgetId,
     });
     expect(assignRes.status).toBe(204);
@@ -248,7 +165,7 @@ describe('backup & restore round-trip', () => {
     // uses the current Device_Profile model (colorModel / conversionAlgorithm)
     // and the page-0 defaultDashboardId contract — not the old assign-dashboard
     // endpoint.
-    const deviceRes = await adminFetch('POST', '/api/devices', {
+    const deviceRes = await api.fetch('POST', '/api/devices', {
       name: 'Backup Baseline Device',
       resolutionWidth: 800,
       resolutionHeight: 480,
@@ -268,7 +185,7 @@ describe('backup & restore round-trip', () => {
   // --- 3. Download a backup ---
   it('downloads a backup archive (ZIP bytes)', async () => {
     const res = await fetch(`${ADMIN_BASE}/api/backup`, {
-      headers: { Cookie: sessionCookie },
+      headers: { Cookie: api.cookie },
     });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('application/zip');
@@ -282,9 +199,9 @@ describe('backup & restore round-trip', () => {
 
   // --- 4. Mutate state after the backup ---
   it('mutates state after the backup (an extra dashboard)', async () => {
-    const res = await adminFetch('POST', '/api/dashboards', {
+    const res = await api.fetch('POST', '/api/dashboards', {
       name: 'Post-Backup Mutation Dashboard',
-      layoutId: await builtinLayoutId('single'),
+      layoutId: await api.builtinLayoutId('single'),
       orientation: 'landscape',
     });
     expect(res.status).toBe(201);
@@ -293,7 +210,7 @@ describe('backup & restore round-trip', () => {
     mutationDashboardId = dashboard.id;
 
     // Confirm the mutation is observable before the restore.
-    const listRes = await adminFetch('GET', '/api/dashboards');
+    const listRes = await api.fetch('GET', '/api/dashboards');
     expect(listRes.status).toBe(200);
     const dashboards = (await listRes.json()) as Array<{ id: number }>;
     expect(dashboards.some((d) => d.id === mutationDashboardId)).toBe(true);
@@ -307,7 +224,7 @@ describe('backup & restore round-trip', () => {
       method: 'POST',
       headers: {
         'Content-Type': contentType,
-        Cookie: sessionCookie,
+        Cookie: api.cookie,
       },
       body: new Uint8Array(body),
     });
@@ -317,25 +234,41 @@ describe('backup & restore round-trip', () => {
 
     const job = await pollRestoreUntilTerminal(jobId);
     expect(job.status).toBe('completed');
+
+    // The pre-restore safety snapshot is written to BACKUPS_DIR on the data
+    // volume (here the bind-mounted data folder), so it survives the container.
+    const snapshots = readdirSync(path.join(DATA_DIR, 'backups')).filter((f) =>
+      /^pre-restore-.*\.zip$/.test(f),
+    );
+    expect(snapshots.length).toBeGreaterThan(0);
   }, 120_000);
 
-  // --- 6. Re-login (restore invalidates the admin session, Req 11.1) ---
-  it('re-logs in with the restored (pre-mutation) credentials', async () => {
-    // The old session cookie is dead after a successful restore; the restored
-    // credentials are the ones captured in the backup, which match this suite's
-    // ADMIN_USERNAME/ADMIN_PASSWORD since the backup was taken while logged in
-    // with them.
-    sessionCookie = '';
-    await login();
+  // --- 6. Credentials after restore (Req 11.1 + secret policy) ---
+  it('requires first-run setup again: the backup never carries the admin password', async () => {
+    // The old session is invalidated by a successful restore.
+    const stale = await api.fetch('GET', '/api/devices');
+    expect(stale.status).toBe(401);
 
-    const res = await adminFetch('GET', '/api/devices');
+    // The password hash is blanked on export, so the restored settings row has
+    // no credentials and the wizard asks for them again.
+    const status = await api.json<{ setupComplete: boolean; reason?: string }>(
+      'GET',
+      '/api/setup/status',
+      undefined,
+      200,
+    );
+    expect(status.setupComplete).toBe(false);
+    expect(status.reason).toBe('credentials-required');
+
+    await api.ensureAuthenticated();
+    const res = await api.fetch('GET', '/api/devices');
     expect(res.status).toBe(200);
   });
 
   // --- 7. Assert state reverted (ids preserved, mutation gone) ---
   it('reverts to the pre-backup state with ids preserved', async () => {
     // The post-backup mutation dashboard must be gone (Req 10.1 full replace).
-    const dashRes = await adminFetch('GET', '/api/dashboards');
+    const dashRes = await api.fetch('GET', '/api/dashboards');
     expect(dashRes.status).toBe(200);
     const dashboards = (await dashRes.json()) as Array<{ id: number; name: string }>;
     expect(dashboards.some((d) => d.id === mutationDashboardId)).toBe(false);
@@ -346,7 +279,7 @@ describe('backup & restore round-trip', () => {
     expect(baseline?.name).toBe('Backup Baseline Dashboard');
 
     // The baseline widget must be present again with its original id.
-    const widgetRes = await adminFetch('GET', '/api/widgets');
+    const widgetRes = await api.fetch('GET', '/api/widgets');
     expect(widgetRes.status).toBe(200);
     const widgets = (await widgetRes.json()) as Array<{ id: number; name: string }>;
     const widget = widgets.find((w) => w.id === widgetId);
@@ -356,13 +289,13 @@ describe('backup & restore round-trip', () => {
     // The baseline device must be present again with its original id, and its
     // page-0 default dashboard must still point at the baseline dashboard
     // (Req 10.6 — restored references resolve).
-    const deviceRes = await adminFetch('GET', `/api/devices/${deviceId}`);
+    const deviceRes = await api.fetch('GET', `/api/devices/${deviceId}`);
     expect(deviceRes.status).toBe(200);
     const device = (await deviceRes.json()) as { id: number; name: string };
     expect(device.id).toBe(deviceId);
     expect(device.name).toBe('Backup Baseline Device');
 
-    const pagesRes = await adminFetch('GET', `/api/devices/${deviceId}/pages`);
+    const pagesRes = await api.fetch('GET', `/api/devices/${deviceId}/pages`);
     expect(pagesRes.status).toBe(200);
     const pages = (await pagesRes.json()) as Array<{
       pageOrder: number;
@@ -382,18 +315,11 @@ describe('backup & restore round-trip', () => {
     // gate suppresses renders while a restore is in progress.
     const deadline = Date.now() + 60_000;
     for (;;) {
-      const res = await fetch(
-        `${IMAGE_BASE}/image?device_token=${encodeURIComponent(deviceToken)}`,
-      );
+      const res = await fetchImage(IMAGE_BASE, deviceToken);
       if (res.status === 200) {
         expect(res.headers.get('content-type')).toBe('image/png');
-        const body = Buffer.from(await res.arrayBuffer());
-        expect(body.length).toBeGreaterThan(100);
-        // Verify PNG magic bytes — a complete, servable image.
-        expect(body[0]).toBe(0x89);
-        expect(body[1]).toBe(0x50); // P
-        expect(body[2]).toBe(0x4e); // N
-        expect(body[3]).toBe(0x47); // G
+        // A complete, servable image.
+        expectPng(Buffer.from(await res.arrayBuffer()));
         return;
       }
       // 503 is acceptable transiently while a fresh render is still pending; any

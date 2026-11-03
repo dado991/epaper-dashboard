@@ -17,7 +17,15 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "npm run test --workspace=backend && npm run test --workspace=render",
-    "test:integration": "npm run test --workspace=tests/integration"
+    "test:integration": "npm run test --workspace=tests/integration",
+    "test:e2e": "npm run test:e2e --workspace=gui",
+    "dev:up": "docker compose -f docker-compose.dev.yml up --build -d",
+    "dev:down": "docker compose -f docker-compose.dev.yml down",
+    "dev:logs": "docker compose -f docker-compose.dev.yml logs -f",
+    "agent:up": "mkdir -p .agent-data && docker compose -f docker-compose.agent.yml up --build -d --wait",
+    "agent:down": "docker compose -f docker-compose.agent.yml down",
+    "agent:logs": "docker compose -f docker-compose.agent.yml logs -f",
+    "agent:seed": "bash scripts/agent-seed.sh"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

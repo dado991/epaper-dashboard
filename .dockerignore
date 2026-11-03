@@ -11,6 +11,9 @@ coverage
 render/.cache
 *.sqlite
 *.sqlite3
+.agent*-data
+backend/data
+*.zip
 .env
 .env.*
 !.env.example

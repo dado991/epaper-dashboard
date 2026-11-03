@@ -1,10 +1,23 @@
-# Production docker-compose — pulls pre-built images from GHCR.
-# Works out of the box with:
+# Production — pulls the pre-built multi-arch images published to GHCR.
+#
 #   docker compose up -d
+#
+# Data lives in the named volume `epaper-dashboard_data` (project name is pinned
+# below so it does not depend on the folder you cloned into, and never collides
+# with the dev or agent stacks).
+#
+# Optional overrides (shell env or a `.env` file next to this file):
+#   EPAPER_TAG        image tag to run (default: latest; e.g. 0.1.0, or a commit sha)
+#   ADMIN_HOST_PORT   host binding for the admin GUI/API   (default: 8080)
+#   IMAGE_HOST_PORT   host binding for the device endpoint (default: 8081)
+#                     e.g. IMAGE_HOST_PORT=192.168.1.50:8081 to bind the LAN NIC only
+#   IMAGE_BASE_URL    URL devices use to reach the image endpoint (shown in the GUI)
+#   LOG_LEVEL         error | warn | info | debug (default: info)
+name: epaper-dashboard
 
 services:
   backend:
-    image: ghcr.io/dado991/epaper-dashboard/backend:latest
+    image: ghcr.io/dado991/epaper-dashboard/backend:${EPAPER_TAG:-latest}
     container_name: epaper-backend
     environment:
       HOST: 0.0.0.0
@@ -14,25 +27,27 @@ services:
       DB_PATH: /data/db.sqlite
       IMMICH_CACHE_DIR: /data/immich-cache
       WIDGET_IMAGE_DIR: /data/widget-images
+      BACKUPS_DIR: /data/backups
       RENDER_SERVICE_URL: http://render:9090
       INTERNAL_RENDER_BASE_URL: http://backend:8082
       SCHEDULER_INTERVAL_MS: 60000
-      LOG_LEVEL: info
-      DISABLE_AUTH: "false"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DISABLE_AUTH: 'false'
       IMAGE_BASE_URL: ${IMAGE_BASE_URL:-}
     ports:
-      - "8080:8080"
-      - "8081:8081"
+      - '${ADMIN_HOST_PORT:-8080}:8080'
+      - '${IMAGE_HOST_PORT:-8081}:8081'
     networks:
       - internal-net
       - external-net
     volumes:
-      - db-data:/data
+      - data:/data
     depends_on:
       render:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://localhost:8080/health').then(r=>{if(!r.ok)throw 1})"]
+      test:
+        ['CMD', 'node', '-e', "fetch('http://localhost:8080/health').then(r=>{if(!r.ok)throw 1})"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -40,16 +55,18 @@ services:
     restart: unless-stopped
 
   render:
-    image: ghcr.io/dado991/epaper-dashboard/render:latest
+    image: ghcr.io/dado991/epaper-dashboard/render:${EPAPER_TAG:-latest}
     container_name: epaper-render
     environment:
       HOST: 0.0.0.0
       RENDER_PORT: 9090
       BROWSER_IDLE_TIMEOUT_MS: 600000
+    # internal-net only: the render service has no internet access by design.
     networks:
       - internal-net
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://localhost:9090/health').then(r=>{if(!r.ok)throw 1})"]
+      test:
+        ['CMD', 'node', '-e', "fetch('http://localhost:9090/health').then(r=>{if(!r.ok)throw 1})"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -62,4 +79,4 @@ networks:
   external-net: {}
 
 volumes:
-  db-data: {}
+  data: {}

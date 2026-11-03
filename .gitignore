@@ -25,6 +25,9 @@ pnpm-debug.log*
 data/
 render/.cache/
 backend/data/
+# Agent stack bind-mounted data folders (docker-compose.agent.yml):
+# .agent-data (sandbox), .agent-it-data (integration), .agent-e2e-data (Playwright)
+/.agent*-data/
 
 # --- Test / coverage ---
 coverage/

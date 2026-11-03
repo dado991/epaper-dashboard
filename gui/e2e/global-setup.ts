@@ -1,20 +1,12 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { EXTERNAL_STACK, startStack, stopStack } from './stack';
 
 /**
- * Global setup for Playwright E2E tests.
- * Removes the test database so each test run starts fresh.
+ * Global setup for the Playwright e2e suite: starts a fresh, isolated agent
+ * stack (empty data folder → the first spec sees the setup wizard) and returns
+ * the teardown that stops it again.
  */
-export default function globalSetup() {
-  const dbPath = path.resolve(__dirname, '.test-db.sqlite');
-  for (const suffix of ['', '-wal', '-shm']) {
-    try {
-      fs.unlinkSync(dbPath + suffix);
-    } catch {
-      // File doesn't exist, that's fine
-    }
-  }
+export default function globalSetup(): (() => void) | undefined {
+  if (EXTERNAL_STACK) return undefined;
+  startStack();
+  return () => stopStack();
 }

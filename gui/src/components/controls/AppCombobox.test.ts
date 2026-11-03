@@ -247,7 +247,9 @@ describe('AppCombobox', () => {
       ),
       { numRuns: 120 },
     );
-  });
+    // Mounts the component once per run (120); allow headroom over the 5s
+    // default when the suite runs with parallel workers.
+  }, 30000);
 
   // Property 4: Control value contract round-trips.
   // Validates: Requirements 6.5, 7.3
@@ -291,5 +293,6 @@ describe('AppCombobox', () => {
       ),
       { numRuns: 100 },
     );
-  });
+    // Two mounts per run (200 total); same headroom as Property 3.
+  }, 30000);
 });

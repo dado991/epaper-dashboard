@@ -22,11 +22,10 @@
  * Requirements: 4.1, 4.3, 4.4 (blocking scroll model), 3.3, 3.4 (advisory contrast).
  *
  * Prerequisites:
- *   - The dev stack must be running (docker-compose.dev.yml, auth disabled),
- *     serving the built GUI at http://localhost:8080 (override with BASE_URL).
- *   - Playwright (with Chromium) must be resolvable. In this repo Playwright is
- *     installed at the workspace root, so run from the repo root or set NODE_PATH
- *     to the root node_modules. Example:
+ *   - The agent stack must be running (`npm run agent:up` from the repo root,
+ *     auth disabled), serving the built GUI at http://127.0.0.1:18080. Seed it
+ *     (`npm run agent:seed`) so the edit views have entities to open. Override
+ *     the target with BASE_URL, e.g. the dev stack:
  *       BASE_URL=http://localhost:8080 node gui/e2e/responsive-scroll.harness.mjs
  *
  * Usage: `npm run verify:responsive` (from the gui workspace).
@@ -34,7 +33,7 @@
 
 import { chromium } from 'playwright';
 
-const BASE_URL = process.env.BASE_URL ?? 'http://localhost:8080';
+const BASE_URL = process.env.BASE_URL ?? 'http://127.0.0.1:18080';
 
 const VIEWPORTS = [
   { name: 'phone', width: 375, height: 667 },
@@ -42,7 +41,7 @@ const VIEWPORTS = [
   { name: 'desktop', width: 1280, height: 800 },
 ];
 
-// Static routes that always exist (auth is disabled in the dev stack). Note the
+// Static routes that always exist (auth is disabled in the agent stack). Note the
 // device list lives at '/', matching gui/src/router.ts.
 const STATIC_ROUTES = ['/', '/widgets', '/dashboards', '/events', '/settings', '/setup', '/login'];
 

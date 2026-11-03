@@ -80,13 +80,32 @@ ghcr.io/dado991/epaper-dashboard/backend:latest
 ghcr.io/dado991/epaper-dashboard/render:latest
 ```
 
-#### Development
+To run a specific release instead of `latest`, set `EPAPER_TAG` (e.g. `EPAPER_TAG=0.1.0 docker compose up -d`).
 
-A separate compose file is provided for local development. It builds from source and disables authentication:
+#### Local stacks (development)
+
+Two more compose files build from local source. Each has its own Compose project name, so the three stacks never share containers, networks or data:
+
+| File | Purpose | Data | Host ports |
+|------|---------|------|-----------|
+| `docker-compose.yml` | Production, GHCR images | volume `epaper-dashboard_data` | 8080 / 8081 |
+| `docker-compose.dev.yml` | Manual testing, auth disabled, debug logs | volume `epaper-dashboard-dev_data` | 8080 / 8081 |
+| `docker-compose.agent.yml` | Automated/agent testing and debugging, auth disabled, debug logs | host folder `./.agent-data/` | 127.0.0.1:18080 / 18081 / 18082 |
 
 ```bash
-docker compose -f docker-compose.dev.yml up --build
+# Manual testing
+npm run dev:up        # build + start detached
+npm run dev:logs
+npm run dev:down      # keeps the volume
+
+# Agent testing / debugging (runs alongside the dev stack)
+npm run agent:seed    # optional: copy the dev volume into .agent-data
+npm run agent:up      # creates .agent-data, builds, starts, waits for healthy
+npm run agent:logs
+npm run agent:down
 ```
+
+The agent stack runs the backend as your host user (uid/gid 1000 by default, override with `AGENT_UID` / `AGENT_GID`), so the SQLite DB, widget images, Immich cache and restore snapshots in `.agent-data/` can be opened and removed without sudo. Port 18082 exposes the internal render-target HTML on loopback for inspecting what the render service screenshots.
 
 ### 2. Complete the setup wizard
 
@@ -119,24 +138,26 @@ See the [ESPHome Configuration](#esphome-configuration-reterminal-e1001) section
 
 All configuration is baked into the compose files with sensible defaults. The session signing secret is auto-generated on first startup and stored in the database.
 
-To customize any setting, edit the environment variables directly in `docker-compose.yml`:
+The variables marked *(env)* can be set in your shell or in a `.env` file next to `docker-compose.yml`; the others are fixed in the compose file (edit it to change them):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ADMIN_HOST_PORT` | `8080` | Host port for the admin GUI/API |
-| `IMAGE_HOST_PORT` | `8081` | Host port for the LAN-only device image endpoint |
-| `IMAGE_BASE_URL` | `http://localhost:<IMAGE_PORT>` | Public URL devices use to reach the image endpoint (shown in GUI) |
+| `EPAPER_TAG` *(env)* | `latest` | Image tag to run |
+| `ADMIN_HOST_PORT` *(env)* | `8080` | Host binding for the admin GUI/API |
+| `IMAGE_HOST_PORT` *(env)* | `8081` | Host binding for the LAN-only device image endpoint |
+| `IMAGE_BASE_URL` *(env)* | `http://localhost:<IMAGE_PORT>` | Public URL devices use to reach the image endpoint (shown in GUI) |
 | `DB_PATH` | `/data/db.sqlite` | Path to the SQLite database inside the container |
+| `BACKUPS_DIR` | `/data/backups` | Where pre-restore safety snapshots are written |
 | `SCHEDULER_INTERVAL_MS` | `60000` | How often (ms) the dashboard scheduler checks for due re-renders |
 | `BROWSER_IDLE_TIMEOUT_MS` | `600000` | How long (ms) Chromium stays alive after the render queue empties |
-| `LOG_LEVEL` | `info` | Minimum log level: `error`, `warn`, `info`, or `debug` |
+| `LOG_LEVEL` *(env)* | `info` | Minimum log level: `error`, `warn`, `info`, or `debug` |
 | `DISABLE_AUTH` | `false` | Set to `true` to bypass admin auth (dev/debug only, never in production) |
 
 ### Volumes
 
 | Volume | Mount Point | Purpose |
 |--------|-------------|---------|
-| `db-data` | `/data` | SQLite database + Immich image cache |
+| `data` (`epaper-dashboard_data`) | `/data` | SQLite database, widget images, Immich image cache, pre-restore snapshots |
 
 ### Networks
 
@@ -286,11 +307,13 @@ cd render && npm run dev
 # Unit + integration tests for backend and render
 npm test
 
-# Integration tests (requires Docker Compose running)
+# Integration tests (Docker required; starts and removes its own isolated
+# stack on ports 28080-28082, data in .agent-it-data/, IT_KEEP_DATA=1 keeps it)
 npm run test:integration
 
-# GUI end-to-end tests (requires the full stack running)
-cd gui && npm run test:e2e
+# GUI end-to-end tests (Docker + Playwright Chromium: `npx playwright install chromium`;
+# own isolated stack on ports 38080-38082, data in .agent-e2e-data/)
+npm run test:e2e
 ```
 
 ### Project structure
@@ -303,8 +326,10 @@ epaper-dashboard/
 ├── esphome/              Ready-to-flash ESPHome firmware for reTerminal E1001
 ├── tests/
 │   └── integration/      Integration test suite
-├── docker-compose.yml      Production (pulls GHCR images)
-├── docker-compose.dev.yml  Development (builds locally, auth disabled)
+├── docker-compose.yml        Production (pulls GHCR images)
+├── docker-compose.dev.yml    Manual testing (builds locally, auth disabled, named volume)
+├── docker-compose.agent.yml  Agent testing/debugging (builds locally, data in ./.agent-data)
+├── scripts/agent-seed.sh     Copies the dev volume into .agent-data
 └── .kiro/                Steering + specs (requirements, design, tasks)
 ```
 
