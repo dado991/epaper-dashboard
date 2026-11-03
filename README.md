@@ -2,16 +2,16 @@
 
 A self-hosted, dockerized system that generates and serves dashboard images for e-paper (and, in the future, color) IoT displays. Built with the [Seeed reTerminal E1001](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1001/) (800x480 monochrome, ESP32-S3, flashed with [ESPHome](https://esphome.io/)) as the primary target device.
 
-Design dashboards from a grid of reusable widgets (static text/images, date/time, countdowns, Google Calendar, [Immich](https://immich.app/) photos, weather) through a web GUI, assign a dashboard to a device, and let the device fetch a single ready-to-display image over the LAN. All data fetching, rendering, and image conversion (monochrome, grayscale, or color per the device profile) happen server-side — the device does no rendering itself.
+Design dashboards from a grid of reusable widgets (static text/images, date/time, countdowns, world clocks, Google Calendar, [Immich](https://immich.app/) photos, weather, finance, Home Assistant) through a web GUI, assign a dashboard to a device, and let the device fetch a single ready-to-display image over the LAN. All data fetching, rendering, and image conversion (monochrome, grayscale, or color per the device profile) happen server-side — the device does no rendering itself.
 
 ## Features
 
 - Web GUI to enroll devices, build widgets, and compose dashboards from flexible, reusable grid layouts
-- **Flexible Layouts**: reusable named grids built on seven base presets (single, 2x1, 1x3, 2x2, 1 large + 2 small, and more) with adjustable divider percentages. Dashboards reference a layout by id, so editing a layout updates every dashboard that uses it. Seven read-only built-ins are seeded; you can also create custom layouts.
-- Widget types: static text, static image, date/time, countdown, Google Calendar (via private `.ics` URL, no OAuth), Immich (memories/albums), weather (OpenWeatherMap or MET Norway)
-- Per-widget data refresh scheduling, independent of device polling interval
-- Server-side HTML rendering via an isolated, internet-less Puppeteer render service
-- Per-device **profiles** (color model + conversion algorithm) and conversion modes: `none`, threshold, Floyd-Steinberg `dither`, 4-level grayscale, and 7-color palette
+- **Flexible Layouts**: reusable named grids built on 13 base presets (single, 2x1, 1x3, 2x2, 1 large + 2 small, 3x3, and more) with adjustable divider percentages. Dashboards reference a layout by id, so editing a layout updates every dashboard that uses it. One read-only built-in per preset is seeded; you can also create custom layouts.
+- Widget types: static text, static image, date/time, countdown, world clocks, Google Calendar (via private `.ics` URL, no OAuth), Immich (memories/albums), weather (OpenWeatherMap or MET Norway), finance, and Home Assistant
+- Widgets fetch their data during a render; **remote** widgets (calendar, weather, Immich, finance, Home Assistant, URL images) honor a per-widget **minimum fetch interval** with retry/backoff, while **static** widgets (text, uploaded images) and **computed** widgets (date/time, countdown, world clocks) need no fetching
+- Server-side HTML rendering via an isolated, internet-less Puppeteer render service, with a render cache that re-renders only when inputs change (a fingerprint over the widget data and device profile) or go stale
+- Per-device **profiles** (color model + conversion algorithm): `none`, `threshold`, Floyd-Steinberg `dither`, and `grayscale4`/`dither4`/`grayscale16`/`dither16`/`palette7` (7-color)
 - **Multi-page devices**: each device owns one or more ordered pages, with per-page time-of-day schedules and a default-dashboard fallback
 - Per-device **render modes**: `lazy` (render on wake, bounded by a min-interval floor) or `scheduled` (scheduler pre-warms the cache)
 - Device authentication via per-device token on a LAN-only image endpoint
@@ -121,7 +121,7 @@ Open `http://<your-server-ip>:8080` in a browser. You'll be prompted to create a
 
 1. Go to **Widgets** and create widgets (static text, calendar, weather, etc.)
 2. (Optional) Go to **Layouts** to tweak a built-in grid's dividers or create a custom layout
-3. Go to **Dashboards**, create a new dashboard matching your device's resolution/orientation, pick a layout, and assign widgets to its slots
+3. Go to **Dashboards**, create a new dashboard matching your device's orientation, pick a layout, and assign widgets to its slots. Saving regenerates the dashboard's list thumbnail, and you can render an on-demand preview for any device profile
 4. Back in **Devices**, assign the dashboard to a device page (page 0 is the primary page)
 
 ### 5. Point the device at the image endpoint
@@ -252,7 +252,7 @@ The image URL uses a per-device **token** (`device_token=...`) issued when you e
 
 The dashboard firmware is built for battery use: it wakes on a schedule, refreshes once, and deep-sleeps. By default it wakes every 3h during an active window (07:00–23:00) and sleeps through the night until the next 07:00 to conserve battery. Press **KEY0** (the right green button) to wake and refresh manually at any time — a short jingle plays only on a manual wake.
 
-This on-device schedule is **completely independent** of the backend's per-widget data refresh schedules. The backend renders and caches images proactively; the device simply fetches the latest cached image when it wakes. Adjust the `wake_*` substitutions at the top of the file for a different cadence.
+This on-device schedule is **completely independent** of how the backend keeps images fresh. For a `scheduled` device the backend pre-warms the cache; for a `lazy` device it renders on demand when the image endpoint is hit, bounded by the device's minimum render interval. Either way the device simply fetches the latest image when it wakes. Adjust the `wake_*` substitutions at the top of the file for a different cadence.
 
 ### Restricted / offline networks
 
@@ -382,9 +382,10 @@ After deploying a fresh stack (`docker compose up` on empty volumes), walk throu
 ### 8. Network isolation (render container)
 - [ ] `docker compose exec render node -e "fetch('https://example.com').catch(e => console.log('BLOCKED:', e.cause?.code))"` — should fail/timeout, confirming no internet access
 
-### 9. Dashboard periodic refresh
-- [ ] Wait for the dashboard scheduler interval to elapse
-- [ ] Confirm the dashboard re-renders automatically (re-fetch the dashboard image and verify it has been updated)
+### 9. Automatic refresh after an edit
+- [ ] Edit the assigned widget (e.g. change the static_text content) — this marks the cached image stale
+- [ ] For a `lazy` device, re-fetch the image once the device's minimum render interval has elapsed and confirm it reflects the edit
+- [ ] For a `scheduled` device, wait one scheduler tick (`SCHEDULER_INTERVAL_MS`) and confirm the cache is re-rendered without a manual fetch
 
 ## Disclaimer
 
