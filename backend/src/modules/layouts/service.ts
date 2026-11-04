@@ -49,7 +49,7 @@ export class LayoutReadOnlyError extends Error {
 }
 
 /**
- * Base preset key is not one of the seven, or an update attempts to change the
+ * Base preset key is not one of the valid base presets, or an update attempts to change the
  * immutable base preset of an existing layout (-> 400).
  */
 export class InvalidBasePresetError extends Error {
@@ -245,7 +245,7 @@ export async function updateLayout(
   }
 
   if (input.dividerPercentages !== undefined) {
-    // The stored base preset is one of the seven (written by this service or
+    // The stored base preset is one of the valid base presets (written by this service or
     // the seed), so this narrows safely.
     const dividerResult = validateDividers(
       row.basePresetKey as LayoutTemplateKey,
