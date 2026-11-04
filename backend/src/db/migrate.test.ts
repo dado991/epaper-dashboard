@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { migrateAndOpen, runMigrations } from './migrate.js';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { migrateAndOpen, migrationsFolder, runMigrations } from './migrate.js';
 import { LAYOUT_TEMPLATE_KEYS } from '../modules/dashboards/layoutTemplates.js';
 
 /**
@@ -152,6 +155,151 @@ describe('runMigrations', () => {
     expect(layoutId!.notnull).toBe(0);
     // The former `layout_template` column never exists in the baseline schema.
     expect(columns.some((c) => c.name === 'layout_template')).toBe(false);
+  });
+});
+
+/**
+ * Incremental `0001` migration — `dashboard_previews.stale`.
+ *
+ * The baseline (`0000_sparkling_adam_destine`) created `dashboard_previews`
+ * WITHOUT `stale`; `0001_gigantic_iron_man` appends the column via
+ * `ALTER TABLE ... ADD`. These tests verify the column lands correctly in
+ * BOTH apply directions — a fresh install (baseline + 0001 together) and an
+ * existing DB that already has only the baseline applied — and that the
+ * incremental migration preserves existing rows. Everything runs against
+ * throwaway temp SQLite files (never the dev/prod volume).
+ */
+describe('migration 0001: dashboard_previews.stale', () => {
+  let dir: string;
+  let dbPath: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'epaper-dashboard-migrate-stale-'));
+    dbPath = path.join(dir, 'test.sqlite');
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('fresh DB: dashboard_previews has a stale column defaulting to 0', () => {
+    runMigrations(dbPath);
+
+    const sqlite = new Database(dbPath);
+    try {
+      const staleCol = (
+        sqlite.prepare(`PRAGMA table_info('dashboard_previews')`).all() as Array<{
+          name: string;
+          notnull: number;
+          dflt_value: string | null;
+        }>
+      ).find((c) => c.name === 'stale');
+      expect(staleCol).toBeDefined();
+      expect(staleCol!.notnull).toBe(1);
+
+      // A row inserted without specifying `stale` defaults to 0.
+      sqlite
+        .prepare(`INSERT INTO dashboards (name, orientation) VALUES (?, ?)`)
+        .run('D', 'landscape');
+      const dashId = (sqlite.prepare(`SELECT id FROM dashboards`).get() as { id: number }).id;
+      sqlite
+        .prepare(
+          `INSERT INTO dashboard_previews (dashboard_id, image_data, generated_at) VALUES (?, ?, ?)`,
+        )
+        .run(dashId, Buffer.from([1, 2, 3]), '2025-01-01T00:00:00.000Z');
+      const row = sqlite
+        .prepare(`SELECT stale FROM dashboard_previews WHERE dashboard_id = ?`)
+        .get(dashId) as { stale: number };
+      expect(row.stale).toBe(0);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('existing DB (baseline only): 0001 adds stale defaulting to 0 and preserves existing rows', () => {
+    // Simulate a pre-existing dev DB whose Drizzle journal already recorded
+    // only the original baseline. Stage that state faithfully by running
+    // Drizzle's own migrator against a migrations folder containing ONLY the
+    // baseline + a single-entry journal — this populates the
+    // `__drizzle_migrations` bookkeeping exactly as a real baseline-era DB has
+    // it, so the subsequent full run detects 0000 as applied and runs only
+    // the incremental 0001 (rather than trying to re-create existing tables).
+    const baselineFolder = path.join(dir, 'baseline-only');
+    const baselineMeta = path.join(baselineFolder, 'meta');
+    mkdirSync(baselineMeta, { recursive: true });
+    copyFileSync(
+      path.join(migrationsFolder, '0000_sparkling_adam_destine.sql'),
+      path.join(baselineFolder, '0000_sparkling_adam_destine.sql'),
+    );
+    copyFileSync(
+      path.join(migrationsFolder, 'meta', '0000_snapshot.json'),
+      path.join(baselineMeta, '0000_snapshot.json'),
+    );
+    // A journal listing only the baseline entry.
+    const fullJournal = JSON.parse(
+      readFileSync(path.join(migrationsFolder, 'meta', '_journal.json'), 'utf8'),
+    ) as { version: string; dialect: string; entries: Array<{ tag: string }> };
+    const baselineOnlyJournal = {
+      ...fullJournal,
+      entries: fullJournal.entries.filter((e) => e.tag === '0000_sparkling_adam_destine'),
+    };
+    writeFileSync(
+      path.join(baselineMeta, '_journal.json'),
+      JSON.stringify(baselineOnlyJournal, null, 2),
+    );
+
+    const preSqlite = new Database(dbPath);
+    const preDb = drizzle(preSqlite);
+    migrate(preDb, { migrationsFolder: baselineFolder });
+
+    // `dashboard_previews` must NOT yet have the stale column at this point.
+    const preCols = (
+      preSqlite.prepare(`PRAGMA table_info('dashboard_previews')`).all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(preCols).not.toContain('stale');
+
+    preSqlite
+      .prepare(`INSERT INTO dashboards (name, orientation) VALUES (?, ?)`)
+      .run('D', 'landscape');
+    const dashId = (preSqlite.prepare(`SELECT id FROM dashboards`).get() as { id: number }).id;
+    preSqlite
+      .prepare(
+        `INSERT INTO dashboard_previews (dashboard_id, image_data, generated_at) VALUES (?, ?, ?)`,
+      )
+      .run(dashId, Buffer.from([9, 9, 9]), '2024-06-01T00:00:00.000Z');
+    preSqlite.close();
+
+    // Now run the full migrator: Drizzle must detect 0000 as already applied
+    // (via its migrations journal) and apply ONLY the incremental 0001.
+    runMigrations(dbPath);
+
+    const sqlite = new Database(dbPath);
+    try {
+      const staleCol = (
+        sqlite.prepare(`PRAGMA table_info('dashboard_previews')`).all() as Array<{
+          name: string;
+          notnull: number;
+        }>
+      ).find((c) => c.name === 'stale');
+      expect(staleCol).toBeDefined();
+      expect(staleCol!.notnull).toBe(1);
+
+      // The pre-existing row survives and backfills stale = 0.
+      const row = sqlite
+        .prepare(`SELECT dashboard_id, image_data, generated_at, stale FROM dashboard_previews`)
+        .get() as {
+        dashboard_id: number;
+        image_data: Buffer;
+        generated_at: string;
+        stale: number;
+      };
+      expect(row.dashboard_id).toBe(dashId);
+      expect(Array.from(row.image_data)).toEqual([9, 9, 9]);
+      expect(row.generated_at).toBe('2024-06-01T00:00:00.000Z');
+      expect(row.stale).toBe(0);
+    } finally {
+      sqlite.close();
+    }
   });
 });
 

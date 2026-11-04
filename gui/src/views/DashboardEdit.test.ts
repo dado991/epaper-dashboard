@@ -158,6 +158,7 @@ function makeDashboard(overrides: Partial<Dashboard> = {}): Dashboard {
     boxBorderColor: '#000000',
     boxBackground: 'transparent',
     refreshIntervalMinutes: 180,
+    previewStale: false,
     ...overrides,
   };
 }

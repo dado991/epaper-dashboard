@@ -2,7 +2,10 @@ import { and, eq, inArray } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { recordEvent } from '../events/recorder.js';
-import { markStaleForDashboards } from '../render/cacheInvalidation.js';
+import {
+  markStaleForDashboards,
+  markThumbnailStaleForDashboards,
+} from '../render/cacheInvalidation.js';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
 import { PREVIEW_DEVICE_LARGE } from '../render/pipeline.js';
 import { getSlotCount } from './layoutTemplates.js';
@@ -168,7 +171,11 @@ export async function createDashboard(db: DbClient, input: CreateDashboardInput)
     dashboardId: inserted!.id,
   });
 
-  return formatDashboard(inserted!);
+  return {
+    ...formatDashboard(inserted!),
+    previewGeneratedAt: null as string | null,
+    previewStale: false,
+  };
 }
 
 export async function listDashboards(db: DbClient) {
@@ -176,6 +183,7 @@ export async function listDashboards(db: DbClient) {
     .select({
       dashboard: schema.dashboards,
       previewGeneratedAt: schema.dashboardPreviews.generatedAt,
+      previewStale: schema.dashboardPreviews.stale,
     })
     .from(schema.dashboards)
     .leftJoin(
@@ -186,6 +194,7 @@ export async function listDashboards(db: DbClient) {
   return rows.map((r) => ({
     ...formatDashboard(r.dashboard),
     previewGeneratedAt: r.previewGeneratedAt ?? null,
+    previewStale: (r.previewStale ?? 0) === 1,
   }));
 }
 
@@ -194,6 +203,7 @@ export async function getDashboard(db: DbClient, id: number) {
     .select({
       dashboard: schema.dashboards,
       previewGeneratedAt: schema.dashboardPreviews.generatedAt,
+      previewStale: schema.dashboardPreviews.stale,
     })
     .from(schema.dashboards)
     .leftJoin(
@@ -204,7 +214,11 @@ export async function getDashboard(db: DbClient, id: number) {
 
   const row = rows[0];
   if (!row) throw new DashboardNotFoundError(id);
-  return { ...formatDashboard(row.dashboard), previewGeneratedAt: row.previewGeneratedAt ?? null };
+  return {
+    ...formatDashboard(row.dashboard),
+    previewGeneratedAt: row.previewGeneratedAt ?? null,
+    previewStale: (row.previewStale ?? 0) === 1,
+  };
 }
 
 /**
@@ -220,7 +234,13 @@ export async function updateDashboard(
   db: DbClient,
   id: number,
   input: UpdateDashboardInput,
-): Promise<{ dashboard: ReturnType<typeof formatDashboard>; removedSlots: number[] }> {
+): Promise<{
+  dashboard: ReturnType<typeof formatDashboard> & {
+    previewGeneratedAt: string | null;
+    previewStale: boolean;
+  };
+  removedSlots: number[];
+}> {
   // Ensure the dashboard exists; keep the pre-update row so we can detect
   // whether a rendering-relevant field actually changed (cache invalidation).
   const before = await db.query.dashboards.findFirst({
@@ -256,7 +276,8 @@ export async function updateDashboard(
   // changed (Req 5.2). A name-only edit — or a refresh-interval-only edit,
   // which never alters the image, only scheduled cadence — marks nothing
   // (Req 5.4). `layoutId`, `orientation` and the box styles determine the
-  // rendered image.
+  // rendered image. The list thumbnail is flagged stale under the same guard
+  // (lazy regeneration on the next preview.png GET; no render here).
   const renderRelevantChanged =
     updated.layoutId !== before.layoutId ||
     updated.orientation !== before.orientation ||
@@ -266,6 +287,7 @@ export async function updateDashboard(
     updated.boxBackground !== before.boxBackground;
   if (renderRelevantChanged) {
     await markStaleForDashboards(db, [id]);
+    await markThumbnailStaleForDashboards(db, [id]);
   }
 
   let removedSlots: number[] = [];
@@ -294,7 +316,18 @@ export async function updateDashboard(
     }
   }
 
-  return { dashboard: formatDashboard(updated), removedSlots };
+  // Read the preview row last so a stale flag set above is reflected.
+  const preview = await db.query.dashboardPreviews.findFirst({
+    where: eq(schema.dashboardPreviews.dashboardId, id),
+  });
+  return {
+    dashboard: {
+      ...formatDashboard(updated),
+      previewGeneratedAt: preview?.generatedAt ?? null,
+      previewStale: preview?.stale === 1,
+    },
+    removedSlots,
+  };
 }
 
 /**
@@ -423,7 +456,11 @@ export async function cloneDashboard(db: DbClient, id: number) {
     dashboardId: newId,
   });
 
-  return formatDashboard(inserted!);
+  return {
+    ...formatDashboard(inserted!),
+    previewGeneratedAt: null as string | null,
+    previewStale: false,
+  };
 }
 
 // ─── Slot assignment ────────────────────────────────────────────────────────
@@ -607,10 +644,10 @@ export async function regenerateDashboardPreview(
       const generatedAt = new Date().toISOString();
       await db
         .insert(schema.dashboardPreviews)
-        .values({ dashboardId, imageData: image, generatedAt })
+        .values({ dashboardId, imageData: image, generatedAt, stale: 0 })
         .onConflictDoUpdate({
           target: schema.dashboardPreviews.dashboardId,
-          set: { imageData: image, generatedAt },
+          set: { imageData: image, generatedAt, stale: 0 },
         });
     } catch {
       // Fire-and-forget semantics: a persisted-preview failure must never break
@@ -623,6 +660,35 @@ export async function regenerateDashboardPreview(
 
   dashboardPreviewInFlight.set(dashboardId, work);
   return work;
+}
+
+/** Default bound on a regenerate-on-view render (mirrors the image endpoint's 30 s). */
+export const DASHBOARD_PREVIEW_REGEN_TIMEOUT_MS = 30_000;
+
+/**
+ * Runs {@link regenerateDashboardPreview} bounded by `timeoutMs`. Resolves
+ * `true` when the regeneration finished within the bound, `false` on timeout.
+ * On timeout the underlying render keeps running (and may still refresh the
+ * row later); the timer is always cleared so nothing leaks.
+ */
+export async function regenerateDashboardPreviewWithTimeout(
+  db: DbClient,
+  dashboardId: number,
+  renderer: DashboardRenderer,
+  timeoutMs: number = DASHBOARD_PREVIEW_REGEN_TIMEOUT_MS,
+): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), timeoutMs);
+  });
+  try {
+    return await Promise.race([
+      regenerateDashboardPreview(db, dashboardId, renderer).then(() => true as const),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

@@ -17,7 +17,7 @@ import {
   type WidgetPreviewRendererOptions,
 } from './service.js';
 import { fetchWidgetNow } from './fetchService.js';
-import { markStaleForWidget } from '../render/cacheInvalidation.js';
+import { markStaleForWidget, markThumbnailStaleForWidget } from '../render/cacheInvalidation.js';
 import { getRegisteredTypes } from './providers/index.js';
 import { classifyDataSource } from './dataSource.js';
 import type { ProviderContext } from './providers/types.js';
@@ -754,6 +754,7 @@ export function registerWidgetRoutes(
     // service wrapper — it is performed inline here — so the invalidation is
     // triggered at this write site rather than from a service method.
     await markStaleForWidget(db, id);
+    await markThumbnailStaleForWidget(db, id);
 
     return reply.code(200).send({ src: newPath });
   });

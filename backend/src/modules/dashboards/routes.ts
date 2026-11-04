@@ -13,6 +13,7 @@ import {
   LayoutReferenceNotFoundError,
   listDashboards,
   listDashboardWidgets,
+  regenerateDashboardPreviewWithTimeout,
   removeWidgetFromSlot,
   SlotIndexOutOfRangeError,
   triggerDashboardPreviewRegen,
@@ -63,6 +64,8 @@ interface AssignWidgetBody {
 
 export interface DashboardRouteOptions {
   renderer?: DashboardRenderer;
+  /** Bound for a regenerate-on-view thumbnail render (default: 30000 ms). */
+  previewRegenTimeoutMs?: number;
 }
 
 /**
@@ -543,10 +546,40 @@ export function registerDashboardRoutes(
       return reply.code(404).send({ error: 'No preview available' });
     }
 
+    let imageData = preview.imageData;
+    // The served bytes are fresh iff the (possibly re-read) row has stale = 0.
+    let fresh = preview.stale === 0;
+
+    // Regenerate-on-view: a stale thumbnail is re-rendered once (concurrent
+    // views coalesce in regenerateDashboardPreview). On timeout/failure, or
+    // with no renderer wired, the stale bytes are served and the flag stays
+    // set so the next view retries.
+    if (preview.stale === 1 && options?.renderer) {
+      await regenerateDashboardPreviewWithTimeout(
+        db,
+        id,
+        options.renderer,
+        options.previewRegenTimeoutMs,
+      );
+      // The re-read stale flag is the source of truth: a successful render
+      // leaves the row stale = 0 (fresh bytes); a timeout/failure leaves it
+      // stale = 1 (the old bytes we still serve).
+      const refreshed = await db.query.dashboardPreviews.findFirst({
+        where: eq(schema.dashboardPreviews.dashboardId, id),
+      });
+      if (refreshed) {
+        imageData = refreshed.imageData;
+        fresh = refreshed.stale === 0;
+      }
+    }
+
+    // Only let browsers cache fresh bytes. Stale/fallback bytes (render failed,
+    // timed out, or no renderer wired) are served with no-store so the next
+    // view retries the regeneration instead of reusing the stale image.
     return reply
       .header('Content-Type', 'image/png')
-      .header('Cache-Control', 'public, max-age=60')
-      .send(preview.imageData);
+      .header('Cache-Control', fresh ? 'public, max-age=60' : 'no-store')
+      .send(imageData);
   });
 
   // POST /api/dashboards/:id/refresh — manually re-render a dashboard and update the cached preview

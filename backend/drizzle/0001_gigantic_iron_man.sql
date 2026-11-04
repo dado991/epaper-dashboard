@@ -1,0 +1,1 @@
+ALTER TABLE `dashboard_previews` ADD `stale` integer DEFAULT 0 NOT NULL;

@@ -13,3 +13,6 @@ render/.cache
 # Pre-existing docs/spec files outside this task's scope
 .kiro/
 README.md
+
+# Drizzle-generated migrations + metadata (never hand-edit)
+backend/drizzle/

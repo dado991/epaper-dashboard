@@ -679,3 +679,68 @@ describe('updateLayout — example 10.2/10.3: no render, no cache invalidation',
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// dashboard-thumbnail-invalidation, task 5.2: updateLayout wiring site.
+// ---------------------------------------------------------------------------
+describe('updateLayout flags dashboard thumbnails stale', () => {
+  async function arrange() {
+    const created = createTestDb();
+    const { db: tdb, sqlite } = created;
+    const layout = await createLayout(tdb, {
+      name: 'Shared',
+      basePresetKey: '2x1',
+      dividerPercentages: { columnSizes: [50, 50], rowSizes: [100] },
+    });
+    const single = await tdb.query.layouts.findFirst({
+      where: eq(schema.layouts.builtinKey, 'single'),
+    });
+    const mk = async (name: string, layoutId: number) => {
+      const [d] = await tdb
+        .insert(schema.dashboards)
+        .values({ name, orientation: 'landscape', layoutId })
+        .returning();
+      await tdb
+        .insert(schema.dashboardPreviews)
+        .values({ dashboardId: d!.id, imageData: Buffer.from([1]), generatedAt: 'x' });
+      return d!.id;
+    };
+    const users = [await mk('A', layout.id), await mk('B', layout.id)];
+    const unrelated = await mk('C', single!.id);
+    const staleIds = () =>
+      (
+        sqlite
+          .prepare('SELECT dashboard_id AS id FROM dashboard_previews WHERE stale = 1')
+          .all() as { id: number }[]
+      )
+        .map((r) => r.id)
+        .sort((a, b) => a - b);
+    return { ...created, layout, users, unrelated, staleIds, db: tdb };
+  }
+
+  it('a divider edit flags every using dashboard and nothing else', async () => {
+    const t = await arrange();
+    try {
+      await updateLayout(t.db, t.layout.id, {
+        dividerPercentages: { columnSizes: [30, 70], rowSizes: [100] },
+      });
+      expect(t.staleIds()).toEqual(t.users);
+      expect(t.staleIds()).not.toContain(t.unrelated);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('name-only and no-op divider edits flag nothing', async () => {
+    const t = await arrange();
+    try {
+      await updateLayout(t.db, t.layout.id, { name: 'Renamed' });
+      await updateLayout(t.db, t.layout.id, {
+        dividerPercentages: { columnSizes: [50, 50], rowSizes: [100] },
+      });
+      expect(t.staleIds()).toEqual([]);
+    } finally {
+      t.cleanup();
+    }
+  });
+});

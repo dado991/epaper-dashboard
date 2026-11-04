@@ -534,6 +534,12 @@ export interface Dashboard {
    * widget list. Regenerated on save and by the post-restore regeneration pass.
    */
   previewGeneratedAt?: string | null;
+  /**
+   * True when the persisted thumbnail is out of date (a render-relevant edit
+   * happened since it was generated). The next `preview.png` GET regenerates
+   * it server-side. False when fresh or when no preview exists yet.
+   */
+  previewStale: boolean;
   widgets?: DashboardWidget[];
 }
 

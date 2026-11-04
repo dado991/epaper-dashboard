@@ -20,6 +20,9 @@ import {
   markStaleForDevice,
   markStaleForLayout,
   markStaleForWidget,
+  markThumbnailStaleForDashboards,
+  markThumbnailStaleForLayout,
+  markThumbnailStaleForWidget,
 } from './cacheInvalidation.js';
 
 // ─── Seeding helpers ──────────────────────────────────────────────────────────
@@ -96,6 +99,23 @@ async function isStale(db: DbClient, dashboardId: number, deviceId: number): Pro
     ),
   });
   return row?.stale === 1;
+}
+
+/** Inserts a non-stale dashboard_previews row so we can assert its stale flag. */
+async function seedPreviewRow(db: DbClient, dashboardId: number): Promise<void> {
+  await db.insert(schema.dashboardPreviews).values({
+    dashboardId,
+    imageData: Buffer.from([5, 6, 7, 8]),
+    generatedAt: new Date().toISOString(),
+  });
+}
+
+async function isThumbnailStale(db: DbClient, dashboardId: number): Promise<boolean | undefined> {
+  const row = await db.query.dashboardPreviews.findFirst({
+    where: eq(schema.dashboardPreviews.dashboardId, dashboardId),
+  });
+  if (!row) return undefined;
+  return row.stale === 1;
 }
 
 // ─── Tests ──────────────────────────────────────────────────────────────────
@@ -227,5 +247,99 @@ describe('cacheInvalidation', () => {
     expect(row!.stale).toBe(1);
     expect(Buffer.from(row!.imageData).equals(Buffer.from([1, 2, 3, 4]))).toBe(true);
     expect(row!.dataHash).toBe(`hash-${dash}-${device}`);
+  });
+
+  // ─── Thumbnail-stale fan-out (dashboard-thumbnail-invalidation bugfix) ──────
+
+  it('markThumbnailStaleForDashboards marks only the listed dashboards', async () => {
+    const layoutId = await seedLayout(db);
+    const dashA = await seedDashboard(db, layoutId);
+    const dashB = await seedDashboard(db, layoutId);
+    await seedPreviewRow(db, dashA);
+    await seedPreviewRow(db, dashB);
+
+    await markThumbnailStaleForDashboards(db, [dashA]);
+
+    expect(await isThumbnailStale(db, dashA)).toBe(true);
+    expect(await isThumbnailStale(db, dashB)).toBe(false);
+  });
+
+  it('markThumbnailStaleForDashboards with an empty list is a no-op', async () => {
+    const layoutId = await seedLayout(db);
+    const dash = await seedDashboard(db, layoutId);
+    await seedPreviewRow(db, dash);
+
+    await markThumbnailStaleForDashboards(db, []);
+
+    expect(await isThumbnailStale(db, dash)).toBe(false);
+  });
+
+  it('markThumbnailStaleForDashboards skips dashboards with no existing preview row (never inserts)', async () => {
+    const layoutId = await seedLayout(db);
+    const dash = await seedDashboard(db, layoutId);
+    // No seedPreviewRow call — the dashboard has no dashboard_previews row.
+
+    await markThumbnailStaleForDashboards(db, [dash]);
+
+    expect(await isThumbnailStale(db, dash)).toBeUndefined();
+    const row = await db.query.dashboardPreviews.findFirst({
+      where: eq(schema.dashboardPreviews.dashboardId, dash),
+    });
+    expect(row).toBeUndefined();
+  });
+
+  it('markThumbnailStaleForWidget marks every dashboard that places the widget', async () => {
+    const layoutId = await seedLayout(db);
+    const dashWith = await seedDashboard(db, layoutId);
+    const dashWithout = await seedDashboard(db, layoutId);
+    const widget = await seedWidget(db);
+    await placeWidget(db, dashWith, widget, 0);
+    await seedPreviewRow(db, dashWith);
+    await seedPreviewRow(db, dashWithout);
+
+    await markThumbnailStaleForWidget(db, widget);
+
+    expect(await isThumbnailStale(db, dashWith)).toBe(true);
+    expect(await isThumbnailStale(db, dashWithout)).toBe(false);
+  });
+
+  it('markThumbnailStaleForWidget marks nothing when the widget is unplaced', async () => {
+    const layoutId = await seedLayout(db);
+    const dash = await seedDashboard(db, layoutId);
+    const widget = await seedWidget(db);
+    await seedPreviewRow(db, dash);
+
+    await markThumbnailStaleForWidget(db, widget);
+
+    expect(await isThumbnailStale(db, dash)).toBe(false);
+  });
+
+  it('markThumbnailStaleForLayout marks every dashboard that references the layout', async () => {
+    const layoutUsed = await seedLayout(db);
+    const layoutOther = await seedLayout(db);
+    const dashUsed = await seedDashboard(db, layoutUsed);
+    const dashOther = await seedDashboard(db, layoutOther);
+    await seedPreviewRow(db, dashUsed);
+    await seedPreviewRow(db, dashOther);
+
+    await markThumbnailStaleForLayout(db, layoutUsed);
+
+    expect(await isThumbnailStale(db, dashUsed)).toBe(true);
+    expect(await isThumbnailStale(db, dashOther)).toBe(false);
+  });
+
+  it('marking the thumbnail stale preserves the cached image bytes', async () => {
+    const layoutId = await seedLayout(db);
+    const dash = await seedDashboard(db, layoutId);
+    await seedPreviewRow(db, dash);
+
+    await markThumbnailStaleForDashboards(db, [dash]);
+
+    const row = await db.query.dashboardPreviews.findFirst({
+      where: eq(schema.dashboardPreviews.dashboardId, dash),
+    });
+    expect(row).toBeDefined();
+    expect(row!.stale).toBe(1);
+    expect(Buffer.from(row!.imageData).equals(Buffer.from([5, 6, 7, 8]))).toBe(true);
   });
 });

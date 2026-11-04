@@ -264,6 +264,9 @@ export const dashboardPreviews = sqliteTable('dashboard_previews', {
     .references(() => dashboards.id, { onDelete: 'cascade' }),
   imageData: blob('image_data', { mode: 'buffer' }).notNull(),
   generatedAt: text('generated_at').notNull(),
+  // Boolean 0/1. Set to 1 when an edit affects this dashboard's thumbnail;
+  // cleared on the next successful regeneration. Default not-stale.
+  stale: integer('stale').notNull().default(0),
 });
 
 /**

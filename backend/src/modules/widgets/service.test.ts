@@ -199,3 +199,74 @@ describe('widget config has no conversion keys after save / normalisation (Req 9
     expect(after).not.toHaveProperty('thresholdValue');
   });
 });
+
+// ---------------------------------------------------------------------------
+// dashboard-thumbnail-invalidation, task 5.2: updateWidget wiring site.
+// (downloadWidgetImage / upload-image sites are covered in
+// dashboards/service.test.ts with a temp WIDGET_IMAGE_DIR.)
+// ---------------------------------------------------------------------------
+describe('updateWidget flags dashboard thumbnails stale', () => {
+  let cleanup: (() => void) | undefined;
+  afterEach(() => {
+    cleanup?.();
+    cleanup = undefined;
+  });
+
+  async function arrange() {
+    const created = createTestDb();
+    cleanup = created.cleanup;
+    const { db, sqlite } = created;
+    const single = await db.query.layouts.findFirst({
+      where: eq(schema.layouts.builtinKey, 'single'),
+    });
+    const mkWidget = (name: string) =>
+      createWidget(db, { name, type: 'static_text', config: { text: 'before' } });
+    const mkDash = async (name: string, widgetId: number) => {
+      const d = await createDashboard(db, {
+        name,
+        layoutId: single!.id,
+        orientation: 'landscape',
+      });
+      await assignWidgetToSlot(db, d.id, 0, widgetId);
+      await db
+        .insert(schema.dashboardPreviews)
+        .values({ dashboardId: d.id, imageData: Buffer.from([1]), generatedAt: 'x' })
+        .onConflictDoNothing();
+      return d.id;
+    };
+    const target = await mkWidget('Target');
+    const other = await mkWidget('Other');
+    const user = await mkDash('Uses target', target.id);
+    const unrelated = await mkDash('Uses other', other.id);
+    const unplaced = await mkWidget('Unplaced');
+    const staleIds = () =>
+      (
+        sqlite
+          .prepare('SELECT dashboard_id AS id FROM dashboard_previews WHERE stale = 1')
+          .all() as { id: number }[]
+      ).map((r) => r.id);
+    // assignWidgetToSlot may fire-and-forget a preview regen; reset to a known baseline.
+    sqlite.prepare('UPDATE dashboard_previews SET stale = 0').run();
+    return { db, target, unplaced, user, unrelated, staleIds };
+  }
+
+  it('a config edit flags only dashboards placing the widget', async () => {
+    const t = await arrange();
+    await updateWidget(t.db, t.target.id, { config: { text: 'after' } });
+    expect(t.staleIds()).toEqual([t.user]);
+  });
+
+  it('name-only, interval-only and no-op config edits flag nothing', async () => {
+    const t = await arrange();
+    await updateWidget(t.db, t.target.id, { name: 'Renamed' });
+    await updateWidget(t.db, t.target.id, { minFetchIntervalSeconds: 600 });
+    await updateWidget(t.db, t.target.id, { config: { text: 'before' } });
+    expect(t.staleIds()).toEqual([]);
+  });
+
+  it('editing an unplaced widget flags nothing', async () => {
+    const t = await arrange();
+    await updateWidget(t.db, t.unplaced.id, { config: { text: 'after' } });
+    expect(t.staleIds()).toEqual([]);
+  });
+});

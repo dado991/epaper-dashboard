@@ -24,7 +24,7 @@
 import { asc, eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
-import { markStaleForLayout } from '../render/cacheInvalidation.js';
+import { markStaleForLayout, markThumbnailStaleForLayout } from '../render/cacheInvalidation.js';
 import { isValidLayoutTemplate, type LayoutTemplateKey } from '../dashboards/layoutTemplates.js';
 import { parseDividerPercentages, validateDividers, type DividerPercentages } from './dividers.js';
 
@@ -285,6 +285,7 @@ export async function updateLayout(
     updates.dividerPercentages !== row.dividerPercentages
   ) {
     await markStaleForLayout(db, id);
+    await markThumbnailStaleForLayout(db, id);
   }
 
   return formatLayout(updated!);

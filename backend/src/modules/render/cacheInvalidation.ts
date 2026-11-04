@@ -18,6 +18,14 @@
  * New widget data fetched during a render must NOT go through here (Req 5.4):
  * the Render_Fingerprint (task 3.3) detects changed data on its own, so the
  * render-time fetch path never calls these helpers.
+ *
+ * `markThumbnailStaleFor*` (dashboard-thumbnail-invalidation bugfix, Req
+ * 2.1-2.4) are the analogous fan-out for the `dashboard_previews` list
+ * thumbnail: they reuse the SAME dashboard-resolution queries as their
+ * `markStaleFor*` counterparts above, but flip `dashboard_previews.stale`
+ * instead of `render_cache.stale`. They only flip existing rows — never
+ * insert a row, never render — the thumbnail is regenerated lazily on the
+ * next `preview.png` GET.
  */
 
 import { eq, inArray } from 'drizzle-orm';
@@ -83,4 +91,50 @@ export async function markStaleForDevice(db: DbClient, deviceId: number): Promis
  */
 export async function markAllStale(db: DbClient): Promise<void> {
   await db.update(schema.renderCache).set({ stale: 1 });
+}
+
+/**
+ * Marks the `dashboard_previews` row for each given dashboard stale. An empty
+ * list is a no-op (SQLite would reject an empty `IN ()` and there is nothing
+ * to mark). Only flips existing rows — never inserts a row and never renders.
+ */
+export async function markThumbnailStaleForDashboards(
+  db: DbClient,
+  dashboardIds: number[],
+): Promise<void> {
+  if (dashboardIds.length === 0) return;
+  await db
+    .update(schema.dashboardPreviews)
+    .set({ stale: 1 })
+    .where(inArray(schema.dashboardPreviews.dashboardId, dashboardIds));
+}
+
+/**
+ * Marks stale the `dashboard_previews` row for every dashboard that contains
+ * the given widget (joined through `dashboard_widgets`, same query as
+ * `markStaleForWidget`). A widget not placed in any dashboard marks nothing.
+ */
+export async function markThumbnailStaleForWidget(db: DbClient, widgetId: number): Promise<void> {
+  const placements = await db
+    .select({ dashboardId: schema.dashboardWidgets.dashboardId })
+    .from(schema.dashboardWidgets)
+    .where(eq(schema.dashboardWidgets.widgetId, widgetId));
+
+  const dashboardIds = [...new Set(placements.map((p) => p.dashboardId))];
+  await markThumbnailStaleForDashboards(db, dashboardIds);
+}
+
+/**
+ * Marks stale the `dashboard_previews` row for every dashboard that
+ * references the given layout (same query as `markStaleForLayout`). Editing a
+ * layout's dividers / base preset affects every dashboard using it.
+ */
+export async function markThumbnailStaleForLayout(db: DbClient, layoutId: number): Promise<void> {
+  const dashboards = await db
+    .select({ id: schema.dashboards.id })
+    .from(schema.dashboards)
+    .where(eq(schema.dashboards.layoutId, layoutId));
+
+  const dashboardIds = dashboards.map((d) => d.id);
+  await markThumbnailStaleForDashboards(db, dashboardIds);
 }
