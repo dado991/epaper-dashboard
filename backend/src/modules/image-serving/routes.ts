@@ -233,6 +233,16 @@ export function registerImageServingRoutes(
           ? !cacheRow
           : lazyShouldRender();
 
+      // Where the served bytes came from, exposed as `X-Render-Source` so
+      // observers (e.g. the soak harness) can attribute each response exactly:
+      //   cache          → served from render_cache, no render check triggered
+      //   rendered       → this request triggered a full render (new image)
+      //   render-skipped → this request triggered a render check, but the
+      //                    fingerprint matched so no screenshot was taken
+      //   cache-fallback → a render was attempted but failed; stale cache served
+      let renderSource: 'cache' | 'rendered' | 'render-skipped' | 'cache-fallback' = 'cache';
+      const generatedAtBefore = cacheRow?.generatedAt ?? null;
+
       if (shouldRender && renderer) {
         try {
           // Race the (coalesced) render against the configured timeout.
@@ -242,11 +252,19 @@ export function registerImageServingRoutes(
             setTimeout(() => reject(new Error('Render timeout')), renderTimeoutMs);
           });
 
-          await Promise.race([renderPromise, timeoutPromise]);
+          const renderResult = await Promise.race([renderPromise, timeoutPromise]);
 
           // Re-read the cache row (renderNow persists to render_cache internally).
           cacheRow = await readCacheRow();
+          // renderNow resolves null (rather than rejecting) on most failures.
+          renderSource =
+            renderResult === null
+              ? 'cache-fallback'
+              : cacheRow?.generatedAt !== generatedAtBefore
+                ? 'rendered'
+                : 'render-skipped';
         } catch (err) {
+          renderSource = 'cache-fallback';
           request.log.error(`On-demand render failed for dashboard ${dashboardId}: ${err}`);
           // Fall through. If a (stale) cache row still exists, we prefer serving
           // it over a 503 below — a stale image beats no image when a refresh
@@ -269,7 +287,7 @@ export function registerImageServingRoutes(
       const ifNoneMatch = request.headers['if-none-match'];
       if (ifNoneMatch && ifNoneMatch === etag) {
         traceImageDownload(304, `not modified (page ${pageOrder})`, device.id, dashboardId);
-        return reply.status(304).send();
+        return reply.status(304).header('X-Render-Source', renderSource).send();
       }
 
       const ifModifiedSince = request.headers['if-modified-since'];
@@ -278,7 +296,7 @@ export function registerImageServingRoutes(
         const serverDate = new Date(cacheRow.generatedAt).getTime();
         if (!isNaN(clientDate) && !isNaN(serverDate) && clientDate >= serverDate) {
           traceImageDownload(304, `not modified (page ${pageOrder})`, device.id, dashboardId);
-          return reply.status(304).send();
+          return reply.status(304).header('X-Render-Source', renderSource).send();
         }
       }
 
@@ -292,6 +310,7 @@ export function registerImageServingRoutes(
         .header('ETag', etag)
         .header('Last-Modified', lastModified)
         .header('Cache-Control', 'no-cache')
+        .header('X-Render-Source', renderSource)
         .send(cacheRow.imageData);
     },
   );

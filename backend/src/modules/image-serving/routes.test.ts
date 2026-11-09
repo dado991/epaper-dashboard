@@ -460,6 +460,7 @@ describe('image-serving endpoint (GET /image)', () => {
 
       expect(resp.statusCode).toBe(304);
       expect(resp.body).toBe('');
+      expect(resp.headers['x-render-source']).toBe('cache');
     });
 
     it('returns 200 when If-None-Match does not match', async () => {
@@ -759,6 +760,7 @@ describe('image-serving endpoint (GET /image)', () => {
       );
       expect(resp.statusCode).toBe(200);
       expect(resp.headers['content-type']).toBe('image/png');
+      expect(resp.headers['x-render-source']).toBe('rendered');
     });
 
     it('lazy, cache older than floor → renders fresh and serves the new render (Req 3.2.2)', async () => {
@@ -794,6 +796,7 @@ describe('image-serving endpoint (GET /image)', () => {
       expect(mockFetcher).not.toHaveBeenCalled();
       expect(resp.statusCode).toBe(200);
       expect(resp.headers['etag']).toBe('"within-floor-hash"');
+      expect(resp.headers['x-render-source']).toBe('cache');
       expect(Buffer.from(resp.rawPayload).equals(freshImage)).toBe(true);
     });
 
@@ -851,6 +854,7 @@ describe('image-serving endpoint (GET /image)', () => {
       expect(mockFetcher).toHaveBeenCalledTimes(1);
       expect(resp.statusCode).toBe(200);
       expect(resp.headers['etag']).toBe('"stale-fallback-hash"');
+      expect(resp.headers['x-render-source']).toBe('cache-fallback');
       expect(Buffer.from(resp.rawPayload).equals(staleImage)).toBe(true);
     });
 
