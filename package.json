@@ -19,6 +19,8 @@
     "test": "npm run test --workspace=backend && npm run test --workspace=render",
     "test:integration": "npm run test --workspace=tests/integration",
     "test:e2e": "npm run test:e2e --workspace=gui",
+    "soak": "tsx tests/soak/run.ts",
+    "soak:typecheck": "tsc -p tests/soak/tsconfig.json",
     "dev:up": "docker compose -f docker-compose.dev.yml up --build -d",
     "dev:down": "docker compose -f docker-compose.dev.yml down",
     "dev:logs": "docker compose -f docker-compose.dev.yml logs -f",

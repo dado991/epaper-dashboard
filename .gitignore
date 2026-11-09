@@ -28,6 +28,8 @@ backend/data/
 # Agent stack bind-mounted data folders (docker-compose.agent.yml):
 # .agent-data (sandbox), .agent-it-data (integration), .agent-e2e-data (Playwright)
 /.agent*-data/
+# Soak test reports (npm run soak)
+/.agents/soak/
 
 # --- Test / coverage ---
 coverage/
