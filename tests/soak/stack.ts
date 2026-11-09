@@ -14,6 +14,18 @@ import {
 
 const execFileAsync = promisify(execFile);
 
+let logLevel = 'debug';
+
+/** Backend log level for the stack (debug gives the most to diagnose with). */
+export function setLogLevel(level: string): void {
+  logLevel = level;
+}
+
+/** Removes device tokens from saved logs (the app logs request URLs). */
+export function redactLogs(text: string): string {
+  return text.replace(/device_token=[^&\s"\\]+/g, 'device_token=REDACTED');
+}
+
 function composeEnv(schedulerIntervalMs: number): NodeJS.ProcessEnv {
   return {
     ...process.env,
@@ -25,7 +37,7 @@ function composeEnv(schedulerIntervalMs: number): NodeJS.ProcessEnv {
     AGENT_GID: String(process.getgid?.() ?? 1000),
     DISABLE_AUTH: 'true',
     SCHEDULER_INTERVAL_MS: String(schedulerIntervalMs),
-    LOG_LEVEL: 'info',
+    LOG_LEVEL: logLevel,
   };
 }
 
@@ -70,7 +82,7 @@ export async function stackDown(
   for (const service of ['backend', 'render']) {
     try {
       const logs = await compose(['logs', '--no-color', service], schedulerIntervalMs);
-      writeFileSync(path.join(outDir, `${service}.log`), logs);
+      writeFileSync(path.join(outDir, `${service}.log`), redactLogs(logs));
     } catch {
       // Best effort: logs are a convenience, not a result.
     }

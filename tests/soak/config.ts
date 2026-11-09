@@ -21,6 +21,36 @@ export const DATA_DIR = process.env.SOAK_DATA_DIR ?? path.join(REPO_ROOT, '.agen
 export const DB_PATH = path.join(DATA_DIR, 'db.sqlite');
 export const REPORT_ROOT = path.join(REPO_ROOT, '.agents', 'soak');
 
+/**
+ * Refuses overrides that could point the harness at live data. The run creates
+ * and deletes records, tears a compose project down, and removes a data folder,
+ * so all three must be unmistakably the soak's own.
+ */
+export function assertSafeTarget(): void {
+  const protectedProjects = [
+    'epaper-dashboard',
+    'epaper-dashboard-dev',
+    'epaper-dashboard-agent',
+    'epaper-dashboard-it',
+    'epaper-dashboard-e2e',
+  ];
+  if (protectedProjects.includes(PROJECT) || !PROJECT.includes('soak')) {
+    throw new Error(`SOAK_PROJECT "${PROJECT}" must contain "soak" and not be an existing stack`);
+  }
+  const rel = path.relative(REPO_ROOT, DATA_DIR);
+  if (rel.startsWith('..') || path.isAbsolute(rel) || !path.basename(DATA_DIR).includes('soak')) {
+    throw new Error(
+      `SOAK_DATA_DIR "${DATA_DIR}" must be inside the repository and its folder name must contain "soak"`,
+    );
+  }
+  const livePorts = new Set([8080, 8081, 8082, 18080, 18081, 18082, 28080, 28081, 28082]);
+  for (const port of [ADMIN_PORT, IMAGE_PORT, INTERNAL_PORT]) {
+    if (livePorts.has(port)) {
+      throw new Error(`port ${port} belongs to another stack; pick a different SOAK_*_PORT`);
+    }
+  }
+}
+
 export const DEFAULT_SCHEDULER_INTERVAL_MS = 5_000;
 /** The image endpoint's on-demand render timeout (renderTimeoutMs default). */
 export const RENDER_TIMEOUT_MS = 30_000;

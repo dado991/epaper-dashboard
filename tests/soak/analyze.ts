@@ -25,6 +25,8 @@ export interface RunData {
   events: TraceEvent[];
   marks: TimelineMark[];
   burst?: { deviceKey: string; start: number; end: number; n: number };
+  /** Final DB state snapshot (secrets removed), written to state.json. */
+  state?: Record<string, unknown>;
 }
 
 export interface LatencyStats {

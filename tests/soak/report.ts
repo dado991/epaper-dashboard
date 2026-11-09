@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Analysis, LatencyStats, RunData } from './analyze.js';
 import { DASHBOARD_SPECS } from './config.js';
+import { renderHtml } from './reportHtml.js';
 
 const BLOCKS = '▁▂▃▄▅▆▇█';
 
@@ -282,7 +283,7 @@ export function renderMarkdown(run: RunData, a: Analysis, outDir: string): strin
   out.push('## Files');
   out.push('');
   out.push(
-    `Raw data in \`${outDir}\`: report.json, requests.csv, render-events.csv, resources.csv, backend.log, render.log.`,
+    `Raw data in \`${outDir}\`: report.html, report.json, requests.csv, events.csv, cache-transitions.csv, resources.csv, state.json, backend.log, render.log.`,
   );
   out.push('');
   return out.join('\n');
@@ -337,20 +338,32 @@ export function writeArtifacts(outDir: string, run: RunData, a: Analysis, md: st
       ]),
     ]),
   );
+  writeFileSync(path.join(outDir, 'report.html'), renderHtml(run, a, outDir));
+  writeFileSync(path.join(outDir, 'state.json'), JSON.stringify(run.state ?? {}, null, 2));
   writeFileSync(
-    path.join(outDir, 'render-events.csv'),
+    path.join(outDir, 'cache-transitions.csv'),
+    csv([
+      ['t_iso', 'dashboard_id', 'device_id', 'kind'],
+      ...run.transitions.map((x) => [
+        new Date(x.t).toISOString(),
+        x.dashboardId,
+        x.deviceId,
+        x.kind,
+      ]),
+    ]),
+  );
+  writeFileSync(
+    path.join(outDir, 'events.csv'),
     csv([
       ['t_iso', 'type', 'device_id', 'dashboard_id', 'widget_id', 'description'],
-      ...run.events
-        .filter((e) => e.type.startsWith('dashboard-render') || e.type.startsWith('widget-fetch'))
-        .map((e) => [
-          new Date(e.t).toISOString(),
-          e.type,
-          e.deviceId,
-          e.dashboardId,
-          e.widgetId,
-          e.description,
-        ]),
+      ...run.events.map((e) => [
+        new Date(e.t).toISOString(),
+        e.type,
+        e.deviceId,
+        e.dashboardId,
+        e.widgetId,
+        e.description,
+      ]),
     ]),
   );
   writeFileSync(

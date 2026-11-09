@@ -21,6 +21,7 @@ import { Api, sleep } from './api.js';
 import { analyze, type RunData } from './analyze.js';
 import {
   ADMIN_BASE,
+  assertSafeTarget,
   DB_PATH,
   DEFAULT_SCHEDULER_INTERVAL_MS,
   IMAGE_BASE,
@@ -30,7 +31,7 @@ import { renderMarkdown, writeArtifacts } from './report.js';
 import { setupScenario } from './scenario.js';
 import { Sampler } from './sampler.js';
 import { Simulator } from './simulator.js';
-import { containerNames, stackDown, stackUp } from './stack.js';
+import { containerNames, setLogLevel, stackDown, stackUp } from './stack.js';
 import type { TimelineMark } from './types.js';
 
 function parseDurationMs(s: string): number {
@@ -48,8 +49,11 @@ async function main(): Promise<number> {
       keep: { type: 'boolean', default: false },
       'scheduler-interval-ms': { type: 'string', default: String(DEFAULT_SCHEDULER_INTERVAL_MS) },
       'cache-p95-ms': { type: 'string', default: '500' },
+      'log-level': { type: 'string', default: 'debug' },
     },
   });
+  setLogLevel(values['log-level']);
+  assertSafeTarget();
   const durationMs = parseDurationMs(values.smoke ? '2m' : values.duration);
   if (!values.smoke && (durationMs < 60_000 || durationMs > 60 * 60_000)) {
     throw new Error('--duration must be between 1m and 60m');
@@ -152,6 +156,7 @@ async function main(): Promise<number> {
       events: sampler.readEvents(baselineEventId),
       marks,
       burst,
+      state: sampler.snapshotState(),
     };
     sampler.close();
     const analysis = analyze(run);
@@ -161,7 +166,7 @@ async function main(): Promise<number> {
     const failed = analysis.assertions.filter((a) => a.status === 'fail');
     console.log(md.split('\n').slice(0, 6).join('\n'));
     for (const a of failed) console.log(`[soak] FAIL ${a.title}: ${a.detail}`);
-    console.log(`[soak] report: ${path.join(outDir, 'report.md')}`);
+    console.log(`[soak] report: ${path.join(outDir, 'report.html')}`);
     exitCode = failed.length === 0 ? 0 : 1;
   } finally {
     if (managed) {

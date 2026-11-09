@@ -65,6 +65,52 @@ export class Sampler {
     this.pollCache();
   }
 
+  /**
+   * Final DB state for debugging: configuration tables and render_cache
+   * metadata. Image blobs are replaced by their size, and any column that looks
+   * like a credential (token, secret, password, api key) is dropped.
+   */
+  snapshotState(): Record<string, unknown> {
+    const SENSITIVE = /token|secret|password|api_?key/i;
+    const scrub = (rows: Array<Record<string, unknown>>): Array<Record<string, unknown>> =>
+      rows.map((row) => {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(row)) {
+          if (SENSITIVE.test(k)) continue;
+          out[k] = Buffer.isBuffer(v) ? `<blob ${v.length} bytes>` : v;
+        }
+        return out;
+      });
+    const state: Record<string, unknown> = {};
+    for (const table of [
+      'devices',
+      'device_pages',
+      'dashboards',
+      'dashboard_widgets',
+      'widgets',
+      'layouts',
+      'settings',
+    ]) {
+      try {
+        state[table] = scrub(
+          this.db.prepare(`SELECT * FROM ${table}`).all() as Array<Record<string, unknown>>,
+        );
+      } catch {
+        state[table] = 'unavailable';
+      }
+    }
+    try {
+      state.render_cache = this.db
+        .prepare(
+          'SELECT dashboard_id, device_id, data_hash, fingerprint, generated_at, checked_at, stale, length(image_data) AS image_bytes FROM render_cache',
+        )
+        .all();
+    } catch {
+      state.render_cache = 'unavailable';
+    }
+    return state;
+  }
+
   /** Releases the DB handle. Call after the last `readEvents`. */
   close(): void {
     this.db.close();

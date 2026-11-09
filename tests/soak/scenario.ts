@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { Api, sleep } from './api.js';
 import { DASHBOARD_SPECS, DB_PATH, DEVICE_SPECS, LUCCA, PICSUM_URL } from './config.js';
@@ -42,7 +43,8 @@ export async function setupScenario(api: Api): Promise<Scenario> {
   // First-run setup (sets the timezone used by schedule resolution and widgets).
   const setup = await api.raw('POST', '/api/setup', {
     username: 'soak',
-    password: 'SoakTest123!',
+    // Random per run: the stack is throwaway, and nothing secret-looking is committed.
+    password: `Soak-${randomBytes(12).toString('hex')}`,
     timezone: 'Europe/Rome',
     unitSystem: 'metric',
   });
