@@ -88,21 +88,26 @@ export class DashboardRenderer {
     // trigger (scheduler tick, manual refresh, or image-endpoint cache-miss
     // fallback), by attaching to the shared doRender promise. Recording is
     // fire-and-forget and never alters control flow (Req 12.1–12.6).
+    // Elapsed wall time of the whole render (widget refresh + snapshot +
+    // screenshot incl. any queue wait in the render service + conversion +
+    // persist), appended to the outcome events as `(<n> ms)`.
+    const startedAt = Date.now();
     const promise = this.doRender(dashboardId, deviceId)
       .then(async (result) => {
+        const elapsedMs = Date.now() - startedAt;
         const label = await this.describeRenderTarget(dashboardId, deviceId);
         recordEvent(
           this.db,
           result
             ? {
                 type: 'dashboard-render-success',
-                description: `Dashboard rendered: ${label}`,
+                description: `Dashboard rendered: ${label} (${elapsedMs} ms)`,
                 dashboardId,
                 deviceId,
               }
             : {
                 type: 'dashboard-render-error',
-                description: `Dashboard render failed: ${label}`,
+                description: `Dashboard render failed: ${label} (${elapsedMs} ms)`,
                 dashboardId,
                 deviceId,
               },
@@ -110,10 +115,11 @@ export class DashboardRenderer {
         return result;
       })
       .catch(async (err: unknown) => {
+        const elapsedMs = Date.now() - startedAt;
         const label = await this.describeRenderTarget(dashboardId, deviceId);
         recordEvent(this.db, {
           type: 'dashboard-render-error',
-          description: `Dashboard render failed: ${label} — ${String(err).slice(0, 200)}`,
+          description: `Dashboard render failed: ${label} (${elapsedMs} ms) — ${String(err).slice(0, 200)}`,
           dashboardId,
           deviceId,
         });
