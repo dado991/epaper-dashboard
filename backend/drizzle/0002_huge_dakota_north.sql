@@ -1,0 +1,1 @@
+ALTER TABLE `devices` ADD `jpeg_quality` integer DEFAULT 80 NOT NULL;

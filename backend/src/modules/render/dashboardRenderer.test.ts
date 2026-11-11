@@ -883,6 +883,7 @@ describe('DashboardRenderer', () => {
         conversionAlgorithm: 'threshold',
         conversionThreshold: 128,
         imageFormat: 'png',
+        jpegQuality: 80,
         resolutionWidth: device.resolutionWidth,
         resolutionHeight: device.resolutionHeight,
         orientation: device.orientation,

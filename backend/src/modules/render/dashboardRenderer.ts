@@ -328,6 +328,7 @@ export class DashboardRenderer {
       conversionAlgorithm: device.conversionAlgorithm as ConversionAlgorithm,
       conversionThreshold: device.conversionThreshold,
       imageFormat: device.imageFormat as ImageFormat,
+      jpegQuality: device.jpegQuality,
       resolutionWidth: device.resolutionWidth,
       resolutionHeight: device.resolutionHeight,
       orientation: device.orientation,

@@ -13,11 +13,10 @@ export type Orientation = 'landscape' | 'portrait';
 // re-declaring, so the device CRUD/validation layer can never drift from the
 // conversion pipeline. `render/pipeline.ts` is a leaf conversion module and does
 // not import the devices module, so this import introduces no cycle.
-export type { ColorModel, ConversionAlgorithm } from '../render/pipeline.js';
-import type { ColorModel, ConversionAlgorithm } from '../render/pipeline.js';
+export type { ColorModel, ConversionAlgorithm, ImageFormat } from '../render/pipeline.js';
+import { DEFAULT_JPEG_QUALITY } from '../render/pipeline.js';
+import type { ColorModel, ConversionAlgorithm, ImageFormat } from '../render/pipeline.js';
 
-/** Device_Profile: how the server converts and encodes the whole-screen render for this device. */
-export type ImageFormat = 'png' | 'bmp' | 'jpeg' | 'raw';
 export type ScreenType = 'epaper' | 'eink' | 'oled' | 'lcd';
 /** Render cadence (Phase 3, Req 3.1): 'lazy' renders on fetch past a floor; 'scheduled' is pre-warmed by the scheduler. */
 export type RenderMode = 'lazy' | 'scheduled';
@@ -52,6 +51,8 @@ export interface CreateDeviceInput {
   conversionAlgorithm?: ConversionAlgorithm;
   conversionThreshold?: number;
   imageFormat?: ImageFormat;
+  /** JPEG quality 1-100, used when imageFormat is 'jpeg'. Defaults to 80 on create. */
+  jpegQuality?: number;
   screenType?: ScreenType;
   /** Render cadence (Phase 3, Req 3.1). Defaults to 'lazy' when omitted. */
   renderMode?: RenderMode;
@@ -78,6 +79,8 @@ export interface UpdateDeviceInput {
   conversionAlgorithm?: ConversionAlgorithm;
   conversionThreshold?: number;
   imageFormat?: ImageFormat;
+  /** JPEG quality 1-100, used when imageFormat is 'jpeg'. Defaults to 80 on create. */
+  jpegQuality?: number;
   screenType?: ScreenType;
   /** Render cadence (Phase 3, Req 3.1). */
   renderMode?: RenderMode;
@@ -96,6 +99,8 @@ export interface DeviceRecord {
   conversionAlgorithm: string;
   conversionThreshold: number;
   imageFormat: string;
+  /** JPEG quality 1-100, used when imageFormat is 'jpeg'. */
+  jpegQuality: number;
   screenType: string | null;
   /** Render cadence (Phase 3, Req 3.2): 'lazy' renders on fetch past a floor; 'scheduled' is pre-warmed by the scheduler. */
   renderMode: string;
@@ -191,6 +196,7 @@ export async function createDevice(
     conversionAlgorithm: profile.conversionAlgorithm,
     conversionThreshold: profile.conversionThreshold,
     imageFormat: profile.imageFormat,
+    jpegQuality: input.jpegQuality ?? DEFAULT_JPEG_QUALITY,
     screenType: profile.screenType,
     // Render cadence (Phase 3, Req 3.1 / 3.2.1). Fall back to the design
     // defaults ('lazy' / 300s) when the caller omits them.
@@ -291,6 +297,7 @@ export async function updateDevice(
   if (input.conversionThreshold !== undefined)
     values.conversionThreshold = input.conversionThreshold;
   if (input.imageFormat !== undefined) values.imageFormat = input.imageFormat;
+  if (input.jpegQuality !== undefined) values.jpegQuality = input.jpegQuality;
 
   // Render cadence (Phase 3, Req 3.1 / 3.2.1).
   if (input.renderMode !== undefined) values.renderMode = input.renderMode;
@@ -322,7 +329,8 @@ export async function updateDevice(
 
     // Invalidate this device's cached images when a field that affects the
     // rendered image changed: resolution, orientation, or the render-profile
-    // fields (color model, conversion algorithm/threshold, image format)
+    // fields (color model, conversion algorithm/threshold, image format, JPEG
+    // quality)
     // (Req 5.2). A name-only edit — or a change confined to render cadence
     // (`renderMode` / `minRenderIntervalSeconds`), which does not alter the
     // image — marks nothing (Req 5.4). `screenType` is only a display hint; its
@@ -335,7 +343,8 @@ export async function updateDevice(
         updated.colorModel !== before.colorModel ||
         updated.conversionAlgorithm !== before.conversionAlgorithm ||
         updated.conversionThreshold !== before.conversionThreshold ||
-        updated.imageFormat !== before.imageFormat);
+        updated.imageFormat !== before.imageFormat ||
+        updated.jpegQuality !== before.jpegQuality);
     if (renderRelevantChanged) {
       await markStaleForDevice(db, id);
     }
@@ -480,6 +489,7 @@ function toDeviceRecord(row: typeof schema.devices.$inferSelect): DeviceRecord {
     conversionAlgorithm: row.conversionAlgorithm,
     conversionThreshold: row.conversionThreshold,
     imageFormat: row.imageFormat,
+    jpegQuality: row.jpegQuality,
     screenType: row.screenType,
     renderMode: row.renderMode,
     minRenderIntervalSeconds: row.minRenderIntervalSeconds,

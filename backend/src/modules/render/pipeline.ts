@@ -68,8 +68,33 @@ export const CONVERSION_ALGORITHMS = [
  */
 export type ConversionAlgorithm = (typeof CONVERSION_ALGORITHMS)[number];
 
+/**
+ * The output encodings a device can be served, as the single source of truth
+ * for the devices module and the image endpoint. Only standard, well
+ * documented formats, independent of the panel: any format works with any
+ * color model.
+ *
+ * - `png`   lossless; the default.
+ * - `jpeg`  baseline (never progressive) JPEG at the device's `jpegQuality`.
+ * - `bmp24` uncompressed 24-bit BMP.
+ * - `bmp8`  uncompressed 8-bit BMP with a color table of at most 256 entries.
+ *
+ * These are the variants embedded decoders such as ESPHome's `online_image`
+ * accept: its BMP decoder reads only uncompressed 1-, 8- and 24-bit files, and
+ * its JPEG decoder does not read progressive JPEG.
+ */
+export const IMAGE_FORMATS = ['png', 'jpeg', 'bmp24', 'bmp8'] as const;
+
 /** Output encoding for the converted raster. Sourced from `devices.imageFormat`. */
-export type ImageFormat = 'png' | 'jpeg' | 'bmp' | 'raw';
+export type ImageFormat = (typeof IMAGE_FORMATS)[number];
+
+/** Default and bounds of `devices.jpegQuality` (sharp's own default is 80). */
+export const DEFAULT_JPEG_QUALITY = 80;
+export const MIN_JPEG_QUALITY = 1;
+export const MAX_JPEG_QUALITY = 100;
+
+/** Most entries a `bmp8` color table can hold. */
+const BMP8_MAX_COLORS = 256;
 
 /**
  * The subset of a device's profile the render pipeline needs to convert and
@@ -82,6 +107,8 @@ export interface DeviceRenderProfile {
   /** Cutoff used only when the algorithm is 'threshold'. */
   conversionThreshold: number;
   imageFormat: ImageFormat;
+  /** JPEG quality 1-100, used only when `imageFormat` is 'jpeg'. */
+  jpegQuality: number;
   resolutionWidth: number;
   resolutionHeight: number;
   /** 'landscape' | 'portrait' — recorded on the profile; not used for conversion. */
@@ -104,6 +131,7 @@ export const PREVIEW_DEVICE_SMALL: DeviceRenderProfile = {
   conversionAlgorithm: 'none',
   conversionThreshold: 128,
   imageFormat: 'png',
+  jpegQuality: DEFAULT_JPEG_QUALITY,
   resolutionWidth: 400,
   resolutionHeight: 300,
   orientation: 'landscape',
@@ -114,6 +142,7 @@ export const PREVIEW_DEVICE_LARGE: DeviceRenderProfile = {
   conversionAlgorithm: 'none',
   conversionThreshold: 128,
   imageFormat: 'png',
+  jpegQuality: DEFAULT_JPEG_QUALITY,
   resolutionWidth: 800,
   resolutionHeight: 480,
   orientation: 'landscape',
@@ -223,35 +252,160 @@ export async function applyConversionPipeline(
 /**
  * Encodes a PNG raster buffer into the device's configured image format.
  *
- * - `png`  → returned unchanged (the raster is already a PNG).
- * - `jpeg` → re-encoded via sharp.
- * - `bmp`  → a small uncompressed BMP encoder (BITMAPINFOHEADER, 24-bit BGR,
- *            bottom-up rows padded to 4-byte boundaries).
- * - `raw`  → the decoded raw pixel bytes (3-channel RGB, row-major, no header).
+ * - `png`   → returned unchanged (the raster is already a PNG).
+ * - `jpeg`  → re-encoded via sharp as a baseline JPEG at `jpegQuality`
+ *             (progressive explicitly off: many embedded decoders reject it).
+ * - `bmp24` → uncompressed 24-bit BMP (BITMAPINFOHEADER, BGR, bottom-up rows
+ *             padded to 4-byte boundaries).
+ * - `bmp8`  → uncompressed 8-bit BMP with a color table. Exact when the
+ *             raster has at most 256 colors (every mono, gray and 7-color
+ *             conversion); otherwise the raster is first quantized to 256
+ *             colors.
  *
  * @param pngRaster - The converted image as a PNG buffer.
  * @param format - The target image format from the device profile.
+ * @param jpegQuality - JPEG quality 1-100 (used only for `jpeg`).
  * @returns The encoded image bytes in the requested format.
  */
-export async function encodeImage(pngRaster: Buffer, format: ImageFormat): Promise<Buffer> {
+export async function encodeImage(
+  pngRaster: Buffer,
+  format: ImageFormat,
+  jpegQuality: number = DEFAULT_JPEG_QUALITY,
+): Promise<Buffer> {
   switch (format) {
     case 'png':
       return pngRaster;
     case 'jpeg':
-      return sharp(pngRaster).jpeg().toBuffer();
-    case 'bmp': {
-      const { data, info } = await sharp(pngRaster)
-        .removeAlpha()
-        .toColorspace('srgb')
-        .raw()
-        .toBuffer({ resolveWithObject: true });
+      return sharp(pngRaster)
+        .jpeg({ quality: clampJpegQuality(jpegQuality), progressive: false })
+        .toBuffer();
+    case 'bmp24': {
+      const { data, info } = await decodeRgb(pngRaster);
       return encodeBmp(data, info.width, info.height);
     }
-    case 'raw':
-      return sharp(pngRaster).removeAlpha().toColorspace('srgb').raw().toBuffer();
+    case 'bmp8':
+      return encodeBmp8FromPng(pngRaster);
     default:
       return pngRaster;
   }
+}
+
+/** Clamps a JPEG quality into the valid 1-100 range (integer). */
+function clampJpegQuality(q: number): number {
+  if (!Number.isFinite(q)) return DEFAULT_JPEG_QUALITY;
+  return Math.min(MAX_JPEG_QUALITY, Math.max(MIN_JPEG_QUALITY, Math.round(q)));
+}
+
+/** Decodes any raster to row-major 3-channel sRGB pixels (alpha dropped). */
+function decodeRgb(raster: Buffer) {
+  return sharp(raster)
+    .removeAlpha()
+    .toColorspace('srgb')
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+}
+
+/**
+ * Indexes RGB pixels against their own distinct colors. Returns null as soon as
+ * more than `max` distinct colors are seen.
+ */
+function indexColors(rgb: Buffer, max: number): { palette: number[]; indices: Uint8Array } | null {
+  const lookup = new Map<number, number>();
+  const palette: number[] = [];
+  const indices = new Uint8Array(rgb.length / 3);
+  for (let p = 0, i = 0; i < rgb.length; i += 3, p++) {
+    const color = (rgb[i]! << 16) | (rgb[i + 1]! << 8) | rgb[i + 2]!;
+    let index = lookup.get(color);
+    if (index === undefined) {
+      if (palette.length === max) return null;
+      index = palette.length;
+      lookup.set(color, index);
+      palette.push(color);
+    }
+    indices[p] = index;
+  }
+  return { palette, indices };
+}
+
+/**
+ * Encodes a raster as an 8-bit BMP. A raster with more than 256 colors (a
+ * full-color screenshot) is quantized to a 256-color palette first, with
+ * dithering, via sharp's palette PNG encoder.
+ */
+async function encodeBmp8FromPng(pngRaster: Buffer): Promise<Buffer> {
+  let { data, info } = await decodeRgb(pngRaster);
+  let indexed = indexColors(data, BMP8_MAX_COLORS);
+  if (indexed === null) {
+    const quantized = await sharp(pngRaster)
+      .removeAlpha()
+      .png({ palette: true, colours: BMP8_MAX_COLORS, dither: 1 })
+      .toBuffer();
+    ({ data, info } = await decodeRgb(quantized));
+    indexed = indexColors(data, BMP8_MAX_COLORS);
+    if (indexed === null) {
+      throw new Error('bmp8: palette quantization left more than 256 colors');
+    }
+  }
+  return encodeBmp8(indexed.indices, indexed.palette, info.width, info.height);
+}
+
+/**
+ * Encodes palette indices as an uncompressed 8-bit BMP (BITMAPINFOHEADER,
+ * `biClrUsed` color table entries stored as B,G,R,0, bottom-up rows padded to
+ * a multiple of 4 bytes).
+ */
+export function encodeBmp8(
+  indices: Uint8Array,
+  palette: number[],
+  width: number,
+  height: number,
+): Buffer {
+  if (palette.length < 1 || palette.length > BMP8_MAX_COLORS) {
+    throw new Error(`bmp8: palette must have 1-${BMP8_MAX_COLORS} entries`);
+  }
+  const fileHeaderSize = 14;
+  const infoHeaderSize = 40;
+  const tableSize = palette.length * 4;
+  const rowStride = (width + 3) & ~3;
+  const pixelDataSize = rowStride * height;
+  const pixelDataOffset = fileHeaderSize + infoHeaderSize + tableSize;
+  const fileSize = pixelDataOffset + pixelDataSize;
+  const buffer = Buffer.alloc(fileSize);
+
+  // BITMAPFILEHEADER
+  buffer.write('BM', 0, 'latin1');
+  buffer.writeUInt32LE(fileSize, 2);
+  buffer.writeUInt32LE(0, 6); // reserved
+  buffer.writeUInt32LE(pixelDataOffset, 10);
+
+  // BITMAPINFOHEADER
+  buffer.writeUInt32LE(infoHeaderSize, 14);
+  buffer.writeInt32LE(width, 18);
+  buffer.writeInt32LE(height, 22); // positive height = bottom-up rows
+  buffer.writeUInt16LE(1, 26); // planes
+  buffer.writeUInt16LE(8, 28); // bits per pixel
+  buffer.writeUInt32LE(0, 30); // BI_RGB (no compression)
+  buffer.writeUInt32LE(pixelDataSize, 34);
+  buffer.writeInt32LE(2835, 38); // ~72 DPI horizontal
+  buffer.writeInt32LE(2835, 42); // ~72 DPI vertical
+  buffer.writeUInt32LE(palette.length, 46); // colors used
+  buffer.writeUInt32LE(palette.length, 50); // colors important
+
+  // Color table: B, G, R, reserved
+  let off = fileHeaderSize + infoHeaderSize;
+  for (const color of palette) {
+    buffer[off++] = color & 0xff;
+    buffer[off++] = (color >> 8) & 0xff;
+    buffer[off++] = (color >> 16) & 0xff;
+    buffer[off++] = 0;
+  }
+
+  // Pixel data, bottom-up; row padding stays zero.
+  for (let y = 0; y < height; y++) {
+    const src = (height - 1 - y) * width;
+    buffer.set(indices.subarray(src, src + width), pixelDataOffset + y * rowStride);
+  }
+  return buffer;
 }
 
 /**
@@ -333,7 +487,7 @@ export async function convertForProfile(
     profile.conversionAlgorithm,
     profile.conversionThreshold,
   );
-  return encodeImage(converted, profile.imageFormat);
+  return encodeImage(converted, profile.imageFormat, profile.jpegQuality);
 }
 
 /**

@@ -73,6 +73,7 @@ function fingerprintProfile(profile: DeviceRenderProfile) {
     conversionAlgorithm: profile.conversionAlgorithm,
     conversionThreshold: profile.conversionThreshold,
     imageFormat: profile.imageFormat,
+    jpegQuality: profile.jpegQuality,
     resolutionWidth: profile.resolutionWidth,
     resolutionHeight: profile.resolutionHeight,
     orientation: profile.orientation,

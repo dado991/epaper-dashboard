@@ -6,6 +6,8 @@ import {
   CONVERSION_ALGORITHM_OPTIONS,
   type ColorModel,
   type ConversionAlgorithm,
+  IMAGE_FORMAT_OPTIONS,
+  imageFormatHint,
 } from './deviceProfile';
 
 /**
@@ -96,5 +98,26 @@ describe('sensibleComboWarning', () => {
         expect(sensibleComboWarning(preset.colorModel, preset.conversionAlgorithm)).toBeNull();
       });
     }
+  });
+});
+
+describe('image formats', () => {
+  it('offers exactly the four standard formats', () => {
+    expect(IMAGE_FORMAT_OPTIONS.map((o) => o.value)).toEqual(['png', 'jpeg', 'bmp24', 'bmp8']);
+    expect(IMAGE_FORMAT_OPTIONS.map((o) => o.label)).toEqual([
+      'PNG',
+      'JPEG',
+      'BMP 24-bit',
+      'BMP 8-bit',
+    ]);
+  });
+
+  it('hints, without blocking, when a format does not suit the panel', () => {
+    expect(imageFormatHint('1bit-mono', 'jpeg')).toMatch(/lossy/);
+    expect(imageFormatHint('full-color', 'bmp8')).toMatch(/256 colors/);
+    expect(imageFormatHint('gray-16', 'bmp24')).toMatch(/8-bit/);
+    expect(imageFormatHint('1bit-mono', 'png')).toBeNull();
+    expect(imageFormatHint('full-color', 'jpeg')).toBeNull();
+    expect(imageFormatHint('gray-4', 'bmp8')).toBeNull();
   });
 });

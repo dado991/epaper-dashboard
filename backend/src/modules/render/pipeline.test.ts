@@ -24,6 +24,7 @@ import {
   applyConversionPipeline,
   computeDataHash,
   convertForProfile,
+  encodeBmp8,
   encodeImage,
   persistRenderCache,
   processAndCacheRender,
@@ -114,6 +115,7 @@ function monoProfile(overrides: Partial<DeviceRenderProfile> = {}): DeviceRender
     conversionAlgorithm: 'threshold',
     conversionThreshold: 128,
     imageFormat: 'png',
+    jpegQuality: 80,
     resolutionWidth: 100,
     resolutionHeight: 60,
     orientation: 'landscape',
@@ -191,6 +193,48 @@ describe('applyConversionPipeline', () => {
   });
 });
 
+/** True if a JPEG contains the given marker (0xFF, `code`). */
+function hasJpegMarker(jpeg: Buffer, code: number): boolean {
+  for (let i = 2; i + 1 < jpeg.length; i++) {
+    if (jpeg[i] === 0xff && jpeg[i + 1] === code) return true;
+  }
+  return false;
+}
+
+/** Minimal reader for the uncompressed 8-bit BMPs produced by `bmp8`. */
+function readBmp8(buf: Buffer) {
+  expect(buf.toString('ascii', 0, 2)).toBe('BM');
+  expect(buf.readUInt32LE(2)).toBe(buf.length);
+  expect(buf.readUInt32LE(14)).toBe(40);
+  expect(buf.readUInt16LE(28)).toBe(8);
+  expect(buf.readUInt32LE(30)).toBe(0); // no compression
+  const width = buf.readInt32LE(18);
+  const height = buf.readInt32LE(22);
+  const colors = buf.readUInt32LE(46);
+  const offset = buf.readUInt32LE(10);
+  expect(offset).toBe(14 + 40 + colors * 4);
+  const palette: Array<[number, number, number]> = [];
+  for (let c = 0; c < colors; c++) {
+    const o = 54 + c * 4;
+    palette.push([buf[o + 2]!, buf[o + 1]!, buf[o]!]);
+  }
+  const stride = (width + 3) & ~3;
+  expect(buf.length).toBe(offset + stride * height);
+  return {
+    width,
+    height,
+    palette,
+    /** RGB of pixel `p` (row-major, top-down). */
+    pixel(p: number): [number, number, number] {
+      const x = p % width;
+      const y = Math.floor(p / width);
+      const index = buf[offset + (height - 1 - y) * stride + x]!;
+      expect(index).toBeLessThan(colors);
+      return palette[index]!;
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // encodeImage — output formats
 // ---------------------------------------------------------------------------
@@ -227,17 +271,86 @@ describe('encodeImage', () => {
     expect(encoded[1]).toBe(0xd8);
   });
 
-  it("produces a non-empty BMP buffer starting with 'BM'", async () => {
+  it("produces a 24-bit BMP starting with 'BM' (bmp24)", async () => {
     const raster = await makeRaster();
-    const encoded = await encodeImage(raster, 'bmp');
-    expect(encoded.length).toBeGreaterThan(0);
+    const encoded = await encodeImage(raster, 'bmp24');
     expect(encoded.toString('ascii', 0, 2)).toBe('BM');
+    expect(encoded.readUInt16LE(28)).toBe(24);
+    expect(encoded.length).toBe(54 + ((W * 3 + 3) & ~3) * H);
   });
 
-  it('produces a non-empty raw RGB buffer sized width*height*3', async () => {
+  it('produces a baseline (never progressive) JPEG', async () => {
+    const encoded = await encodeImage(await createGradientPng(W, H), 'jpeg', 80);
+    expect(hasJpegMarker(encoded, 0xc0)).toBe(true); // SOF0 baseline
+    expect(hasJpegMarker(encoded, 0xc2)).toBe(false); // SOF2 progressive
+  });
+
+  it('uses the JPEG quality: lower quality gives a smaller file', async () => {
+    const source = await createGradientPng(200, 120);
+    const low = await encodeImage(source, 'jpeg', 20);
+    const high = await encodeImage(source, 'jpeg', 95);
+    expect(low.length).toBeLessThan(high.length);
+  });
+
+  it('produces an exact 8-bit BMP for a 2-color raster (bmp8)', async () => {
     const raster = await makeRaster();
-    const encoded = await encodeImage(raster, 'raw');
-    expect(encoded.length).toBe(W * H * 3);
+    const encoded = await encodeImage(raster, 'bmp8');
+    const bmp = readBmp8(encoded);
+    expect(bmp.width).toBe(W);
+    expect(bmp.height).toBe(H);
+    expect(bmp.palette.length).toBeLessThanOrEqual(2);
+    // Every pixel decodes to exactly the color of the source raster.
+    const { data } = await sharp(raster)
+      .removeAlpha()
+      .toColorspace('srgb')
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    for (let p = 0; p < W * H; p++) {
+      expect(bmp.pixel(p)).toEqual([data[p * 3], data[p * 3 + 1], data[p * 3 + 2]]);
+    }
+  });
+
+  it('keeps all 16 gray levels exactly in an 8-bit BMP', async () => {
+    const raster = await applyConversionPipeline(
+      await createGradientPng(W, H),
+      W,
+      H,
+      'gray-16',
+      'grayscale16',
+      128,
+    );
+    const bmp = readBmp8(await encodeImage(raster, 'bmp8'));
+    expect(bmp.palette.length).toBeGreaterThan(2);
+    expect(bmp.palette.length).toBeLessThanOrEqual(16);
+  });
+
+  it('quantizes a full-color raster to at most 256 colors in an 8-bit BMP', async () => {
+    // 64x64 with a distinct color per pixel: 4096 colors, far above 256.
+    const S = 64;
+    const rgb = Buffer.alloc(S * S * 3);
+    for (let i = 0; i < S * S; i++) {
+      rgb[i * 3] = (i * 7) & 0xff;
+      rgb[i * 3 + 1] = (i >> 4) & 0xff;
+      rgb[i * 3 + 2] = (i * 13) & 0xff;
+    }
+    const png = await sharp(rgb, { raw: { width: S, height: S, channels: 3 } })
+      .png()
+      .toBuffer();
+    const bmp = readBmp8(await encodeImage(png, 'bmp8'));
+    expect(bmp.width).toBe(S);
+    expect(bmp.height).toBe(S);
+    expect(bmp.palette.length).toBeGreaterThan(2);
+    expect(bmp.palette.length).toBeLessThanOrEqual(256);
+  });
+
+  it('pads 8-bit BMP rows to a multiple of 4 bytes', async () => {
+    const bmp = encodeBmp8(new Uint8Array([0, 1, 1, 0, 1, 0]), [0x000000, 0xffffff], 3, 2);
+    const offset = bmp.readUInt32LE(10);
+    expect(offset).toBe(14 + 40 + 2 * 4);
+    expect(bmp.length).toBe(offset + 4 * 2); // 3 pixels -> 4-byte stride
+    // Bottom-up: the first stored row is the last image row.
+    expect([...bmp.subarray(offset, offset + 3)]).toEqual([0, 1, 0]);
+    expect([...bmp.subarray(offset + 4, offset + 7)]).toEqual([0, 1, 1]);
   });
 });
 
@@ -252,6 +365,7 @@ describe('PREVIEW_DEVICE_SMALL / PREVIEW_DEVICE_LARGE', () => {
       conversionAlgorithm: 'none',
       conversionThreshold: 128,
       imageFormat: 'png',
+      jpegQuality: 80,
       resolutionWidth: 400,
       resolutionHeight: 300,
       orientation: 'landscape',
@@ -264,6 +378,7 @@ describe('PREVIEW_DEVICE_SMALL / PREVIEW_DEVICE_LARGE', () => {
       conversionAlgorithm: 'none',
       conversionThreshold: 128,
       imageFormat: 'png',
+      jpegQuality: 80,
       resolutionWidth: 800,
       resolutionHeight: 480,
       orientation: 'landscape',
@@ -601,7 +716,7 @@ describe('processAndCacheRender (end-to-end)', () => {
         // Two different device profiles produce different conversions of the
         // same screenshot, so the two rows must differ in their cached bytes.
         fc.constantFrom<DeviceRenderProfile['conversionAlgorithm']>('threshold', 'dither'),
-        fc.constantFrom<DeviceRenderProfile['imageFormat']>('png', 'bmp', 'raw'),
+        fc.constantFrom<DeviceRenderProfile['imageFormat']>('png', 'bmp24', 'bmp8'),
         async (algoA, formatB) => {
           const { db, cleanup: c } = createTestDb();
           try {

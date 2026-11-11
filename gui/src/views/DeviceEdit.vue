@@ -31,6 +31,10 @@ import {
   RENDER_MODE_OPTIONS,
   MIN_RENDER_INTERVAL_FLOOR,
   sensibleComboWarning,
+  imageFormatHint,
+  JPEG_QUALITY_DEFAULT,
+  JPEG_QUALITY_MAX,
+  JPEG_QUALITY_MIN,
   type ColorModel,
   type ConversionAlgorithm,
   type ImageFormat,
@@ -77,6 +81,7 @@ const colorModel = ref<ColorModel>('1bit-mono');
 const conversionAlgorithm = ref<ConversionAlgorithm>('dither');
 const conversionThreshold = ref(128);
 const imageFormat = ref<ImageFormat>('png');
+const jpegQuality = ref(JPEG_QUALITY_DEFAULT);
 // Render cadence (Phase 3). Defaults: lazy / 300s (overwritten on load).
 const renderMode = ref<RenderMode>('lazy');
 const minRenderIntervalSeconds = ref(300);
@@ -120,6 +125,9 @@ function layoutName(id: number): string {
 const showHardware = ref(false);
 
 // Inline advisory warning for a poor (colorModel, algorithm) pairing (Req 1.10).
+// Informational note on how the chosen format treats this panel's colors.
+const formatHint = computed(() => imageFormatHint(colorModel.value, imageFormat.value));
+
 const comboWarning = computed(() =>
   sensibleComboWarning(colorModel.value, conversionAlgorithm.value),
 );
@@ -153,6 +161,7 @@ onMounted(async () => {
     conversionAlgorithm.value = device.conversionAlgorithm as ConversionAlgorithm;
     conversionThreshold.value = device.conversionThreshold;
     imageFormat.value = device.imageFormat as ImageFormat;
+    jpegQuality.value = device.jpegQuality ?? JPEG_QUALITY_DEFAULT;
     renderMode.value = device.renderMode as RenderMode;
     minRenderIntervalSeconds.value = device.minRenderIntervalSeconds;
 
@@ -191,6 +200,7 @@ async function handleSubmit() {
       conversionAlgorithm: conversionAlgorithm.value,
       conversionThreshold: conversionThreshold.value,
       imageFormat: imageFormat.value,
+      jpegQuality: jpegQuality.value,
       renderMode: renderMode.value,
       minRenderIntervalSeconds: minRenderIntervalSeconds.value,
       ...(screenType.value ? { screenType: screenType.value } : {}),
@@ -459,6 +469,23 @@ function fallbackCopy(text: string) {
                   :options="imageFormatOptions"
                   data-testid="device-image-format"
                 />
+                <p v-if="formatHint" class="field-help" data-testid="device-image-format-hint">
+                  {{ formatHint }}
+                </p>
+              </div>
+              <div v-if="imageFormat === 'jpeg'" class="form-group">
+                <label for="edit-jpeg-quality"
+                  >JPEG Quality ({{ JPEG_QUALITY_MIN }}–{{ JPEG_QUALITY_MAX }})</label
+                >
+                <input
+                  id="edit-jpeg-quality"
+                  v-model.number="jpegQuality"
+                  type="number"
+                  :min="JPEG_QUALITY_MIN"
+                  :max="JPEG_QUALITY_MAX"
+                  data-testid="device-jpeg-quality"
+                />
+                <p class="field-help">Lower is smaller but shows more artifacts.</p>
               </div>
 
               <div class="form-group form-grid__full">

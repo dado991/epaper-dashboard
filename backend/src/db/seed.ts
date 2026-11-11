@@ -88,6 +88,41 @@ export function seedBuiltinLayouts(sqlite: Database.Database): void {
  *
  * Requirements: 9.2
  */
+/**
+ * Brings every stored device's `image_format` onto the current set of standard
+ * formats ('png' | 'jpeg' | 'bmp24' | 'bmp8', see IMAGE_FORMATS in
+ * render/pipeline.ts): 'bmp' becomes 'bmp24' (the old BMP was already 24-bit),
+ * 'raw' and any other unknown value become 'png'.
+ *
+ * Idempotent and safe on every startup: a database already on the current set
+ * matches no row. Restored backups are upgraded by the v3 -> v4 backup
+ * transform; this pass covers databases from before the change.
+ */
+export function normalizeDeviceImageFormats(sqlite: Database.Database): void {
+  // Devices whose cached images were encoded in a removed format ('raw' or an
+  // unknown value): drop those cache rows first, so the next request renders
+  // a PNG instead of serving raw bytes labelled image/png. 'bmp' was already
+  // 24-bit, so 'bmp24' devices keep their cached images.
+  const dropCaches = sqlite.prepare(
+    `DELETE FROM render_cache
+      WHERE device_id IN (
+        SELECT id FROM devices WHERE image_format NOT IN ('png', 'jpeg', 'bmp', 'bmp24', 'bmp8')
+      )`,
+  );
+  const renameBmp = sqlite.prepare(
+    `UPDATE devices SET image_format = 'bmp24' WHERE image_format = 'bmp'`,
+  );
+  const toPng = sqlite.prepare(
+    `UPDATE devices SET image_format = 'png'
+      WHERE image_format NOT IN ('png', 'jpeg', 'bmp24', 'bmp8')`,
+  );
+  sqlite.transaction(() => {
+    dropCaches.run();
+    renameBmp.run();
+    toPng.run();
+  })();
+}
+
 export function normalizeWidgetConfigs(sqlite: Database.Database): void {
   const updateStmt = sqlite.prepare(
     `UPDATE widgets

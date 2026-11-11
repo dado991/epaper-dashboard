@@ -37,6 +37,7 @@ import * as schema from '../../db/schema.js';
 import { findDeviceByToken } from '../devices/service.js';
 import { recordEvent } from '../events/recorder.js';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
+import type { ImageFormat } from '../render/pipeline.js';
 import type { RestoreGateLike } from '../backup/routes.js';
 import { resolveDashboardForPage } from '../scheduler/scheduleResolution.js';
 
@@ -49,11 +50,11 @@ const UNAUTHORIZED_RESPONSE = { error: 'Unauthorized' };
  * format (task 3.1), so the served Content-Type must reflect that format
  * rather than being hardcoded to PNG.
  */
-const CONTENT_TYPE_BY_FORMAT: Record<string, string> = {
+const CONTENT_TYPE_BY_FORMAT: Record<ImageFormat, string> = {
   png: 'image/png',
   jpeg: 'image/jpeg',
-  bmp: 'image/bmp',
-  raw: 'application/octet-stream',
+  bmp24: 'image/bmp',
+  bmp8: 'image/bmp',
 };
 
 export interface ImageServingOptions {
@@ -302,7 +303,8 @@ export function registerImageServingRoutes(
 
       // Serve the image (Req 6.1). Content-Type reflects the device's configured
       // image format; unknown formats fall back to a safe binary default.
-      const contentType = CONTENT_TYPE_BY_FORMAT[device.imageFormat] ?? 'application/octet-stream';
+      const contentType =
+        CONTENT_TYPE_BY_FORMAT[device.imageFormat as ImageFormat] ?? 'application/octet-stream';
       traceImageDownload(200, `image served (page ${pageOrder})`, device.id, dashboardId);
       return reply
         .status(200)

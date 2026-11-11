@@ -432,7 +432,8 @@ describe('device management routes', () => {
           colorModel: '7-color',
           conversionAlgorithm: 'palette7',
           conversionThreshold: 200,
-          imageFormat: 'bmp',
+          imageFormat: 'jpeg',
+          jpegQuality: 65,
           screenType: 'lcd',
         },
       });
@@ -455,12 +456,83 @@ describe('device management routes', () => {
       expect(body.colorModel).toBe('7-color');
       expect(body.conversionAlgorithm).toBe('palette7');
       expect(body.conversionThreshold).toBe(200);
-      expect(body.imageFormat).toBe('bmp');
+      expect(body.imageFormat).toBe('jpeg');
+      expect(body.jpegQuality).toBe(65);
       expect(body.screenType).toBe('lcd');
 
       // The token hash never leaks through the public record.
       expect(body).not.toHaveProperty('deviceToken');
       expect(body).not.toHaveProperty('deviceTokenHash');
+    });
+  });
+
+  describe('image formats and JPEG quality', () => {
+    async function create(extra: Record<string, unknown>) {
+      return app.inject({
+        method: 'POST',
+        url: '/api/devices',
+        headers: { cookie: sessionCookie },
+        payload: { ...VALID_DEVICE, ...extra },
+      });
+    }
+
+    it('accepts every standard format on any color model', async () => {
+      for (const imageFormat of ['png', 'jpeg', 'bmp24', 'bmp8']) {
+        const resp = await create({ imageFormat, colorModel: '1bit-mono' });
+        expect(resp.statusCode, imageFormat).toBe(201);
+        expect(resp.json().imageFormat).toBe(imageFormat);
+      }
+    });
+
+    it("rejects the removed formats 'bmp' and 'raw'", async () => {
+      for (const imageFormat of ['bmp', 'raw']) {
+        const resp = await create({ imageFormat });
+        expect(resp.statusCode, imageFormat).toBe(400);
+        expect(resp.json().error).toContain('bmp24');
+      }
+    });
+
+    it('defaults jpegQuality to 80', async () => {
+      const resp = await create({});
+      expect(resp.statusCode).toBe(201);
+      expect(resp.json().jpegQuality).toBe(80);
+    });
+
+    it('rejects a jpegQuality outside 1-100 or not an integer', async () => {
+      for (const jpegQuality of [0, 101, 50.5, '80']) {
+        const resp = await create({ jpegQuality });
+        expect(resp.statusCode, String(jpegQuality)).toBe(400);
+      }
+    });
+
+    it('updates jpegQuality and marks the cached images stale', async () => {
+      const created = await create({ imageFormat: 'jpeg', jpegQuality: 80 });
+      const { id } = created.json();
+      const dashboardId = await insertDashboard(db, 'landscape');
+      await db.insert(schema.renderCache).values({
+        dashboardId,
+        deviceId: id,
+        imageData: Buffer.from([1]),
+        dataHash: 'h',
+        generatedAt: new Date().toISOString(),
+      });
+      const bad = await app.inject({
+        method: 'PATCH',
+        url: `/api/devices/${id}`,
+        headers: { cookie: sessionCookie },
+        payload: { jpegQuality: 0 },
+      });
+      expect(bad.statusCode).toBe(400);
+      const resp = await app.inject({
+        method: 'PATCH',
+        url: `/api/devices/${id}`,
+        headers: { cookie: sessionCookie },
+        payload: { jpegQuality: 40 },
+      });
+      expect(resp.statusCode).toBe(200);
+      expect(resp.json().jpegQuality).toBe(40);
+      const row = await db.query.renderCache.findFirst();
+      expect(row!.stale).toBe(1);
     });
   });
 

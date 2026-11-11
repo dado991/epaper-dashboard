@@ -220,6 +220,7 @@ export async function createFleet(
         conversionAlgorithm: p.conversionAlgorithm,
         imageFormat: p.imageFormat,
         ...(p.conversionThreshold !== undefined && { conversionThreshold: p.conversionThreshold }),
+        ...(p.jpegQuality !== undefined && { jpegQuality: p.jpegQuality }),
         renderMode: 'lazy',
         minRenderIntervalSeconds: spec.floorSeconds,
         defaultDashboardId: dashboardId,

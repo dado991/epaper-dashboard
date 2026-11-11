@@ -31,6 +31,9 @@ import type {
 import {
   COLOR_MODELS as COLOR_MODEL_VALUES,
   CONVERSION_ALGORITHMS as CONVERSION_ALGORITHM_VALUES,
+  IMAGE_FORMATS as IMAGE_FORMAT_VALUES,
+  MAX_JPEG_QUALITY,
+  MIN_JPEG_QUALITY,
 } from '../render/pipeline.js';
 import {
   assertOrientationMatch,
@@ -49,7 +52,20 @@ const ORIENTATIONS = new Set(['landscape', 'portrait']);
 // from the pipeline's authoritative value arrays so they can never drift.
 const COLOR_MODELS = new Set<string>(COLOR_MODEL_VALUES);
 const CONVERSION_ALGORITHMS = new Set<string>(CONVERSION_ALGORITHM_VALUES);
-const IMAGE_FORMATS = new Set(['png', 'bmp', 'jpeg', 'raw']);
+const IMAGE_FORMATS = new Set<string>(IMAGE_FORMAT_VALUES);
+const IMAGE_FORMAT_ERROR = `imageFormat must be one of ${IMAGE_FORMAT_VALUES.map((f) => `'${f}'`).join(', ')}`;
+const JPEG_QUALITY_ERROR = `jpegQuality must be an integer between ${MIN_JPEG_QUALITY} and ${MAX_JPEG_QUALITY}`;
+
+/** True when `value` is omitted or a valid JPEG quality. */
+function isValidJpegQuality(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (typeof value === 'number' &&
+      Number.isInteger(value) &&
+      value >= MIN_JPEG_QUALITY &&
+      value <= MAX_JPEG_QUALITY)
+  );
+}
 const SCREEN_TYPES = new Set(['epaper', 'eink', 'oled', 'lcd']);
 // Render cadence (Phase 3, Req 3.1 / 3.2.1).
 const RENDER_MODES = new Set(['lazy', 'scheduled']);
@@ -69,6 +85,7 @@ interface CreateDeviceBody {
   conversionAlgorithm?: unknown;
   conversionThreshold?: unknown;
   imageFormat?: unknown;
+  jpegQuality?: unknown;
   screenType?: unknown;
   renderMode?: unknown;
   minRenderIntervalSeconds?: unknown;
@@ -84,6 +101,7 @@ interface UpdateDeviceBody {
   conversionAlgorithm?: unknown;
   conversionThreshold?: unknown;
   imageFormat?: unknown;
+  jpegQuality?: unknown;
   screenType?: unknown;
   renderMode?: unknown;
   minRenderIntervalSeconds?: unknown;
@@ -163,6 +181,7 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
       conversionAlgorithm,
       conversionThreshold,
       imageFormat,
+      jpegQuality,
       screenType,
       renderMode,
       minRenderIntervalSeconds,
@@ -224,9 +243,10 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
       imageFormat !== undefined &&
       (typeof imageFormat !== 'string' || !IMAGE_FORMATS.has(imageFormat))
     ) {
-      return reply
-        .code(400)
-        .send({ error: "imageFormat must be one of 'png', 'bmp', 'jpeg', 'raw'" });
+      return reply.code(400).send({ error: IMAGE_FORMAT_ERROR });
+    }
+    if (!isValidJpegQuality(jpegQuality)) {
+      return reply.code(400).send({ error: JPEG_QUALITY_ERROR });
     }
     if (
       screenType !== undefined &&
@@ -262,6 +282,7 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
         conversionAlgorithm: conversionAlgorithm as ConversionAlgorithm | undefined,
         conversionThreshold: conversionThreshold as number | undefined,
         imageFormat: imageFormat as ImageFormat | undefined,
+        jpegQuality: jpegQuality as number | undefined,
         screenType: screenType as ScreenType | undefined,
         renderMode: renderMode as RenderMode | undefined,
         minRenderIntervalSeconds: minRenderIntervalSeconds as number | undefined,
@@ -298,6 +319,7 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
         conversionAlgorithm,
         conversionThreshold,
         imageFormat,
+        jpegQuality,
         screenType,
         renderMode,
         minRenderIntervalSeconds,
@@ -361,9 +383,10 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
         imageFormat !== undefined &&
         (typeof imageFormat !== 'string' || !IMAGE_FORMATS.has(imageFormat))
       ) {
-        return reply
-          .code(400)
-          .send({ error: "imageFormat must be one of 'png', 'bmp', 'jpeg', 'raw'" });
+        return reply.code(400).send({ error: IMAGE_FORMAT_ERROR });
+      }
+      if (!isValidJpegQuality(jpegQuality)) {
+        return reply.code(400).send({ error: JPEG_QUALITY_ERROR });
       }
       if (
         screenType !== undefined &&
@@ -387,6 +410,7 @@ export function registerDeviceRoutes(app: FastifyInstance, db: DbClient): void {
         conversionAlgorithm: conversionAlgorithm as ConversionAlgorithm | undefined,
         conversionThreshold: conversionThreshold as number | undefined,
         imageFormat: imageFormat as ImageFormat | undefined,
+        jpegQuality: jpegQuality as number | undefined,
         screenType: screenType as ScreenType | undefined,
         renderMode: renderMode as RenderMode | undefined,
         minRenderIntervalSeconds: minRenderIntervalSeconds as number | undefined,

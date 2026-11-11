@@ -42,8 +42,14 @@ import type { SecretMode, StrippedSecretField } from './secrets.js';
  * transform.ts) maps each legacy widget's `refreshIntervalSeconds` straight
  * across into `minFetchIntervalSeconds` (preserving the user's configured
  * seconds) and defaults the three new columns (null / null / 0).
+ *
+ * v4 (standard image formats): the `devices` row's `imageFormat` is one of
+ * 'png' | 'jpeg' | 'bmp24' | 'bmp8' (the v3 values 'bmp' and 'raw' are gone)
+ * and the row gains `jpegQuality`. The 3 -> 4 transform maps 'bmp' to 'bmp24'
+ * (identical bytes), 'raw' and any unknown value to 'png', and defaults
+ * `jpegQuality` to 80.
  */
-export const CURRENT_BACKUP_FORMAT_VERSION = 3;
+export const CURRENT_BACKUP_FORMAT_VERSION = 4;
 
 /**
  * FK-safe insertion order (parents before children). Deletion on restore uses
@@ -99,6 +105,12 @@ export type LayoutRow = typeof layouts.$inferSelect;
 export type DashboardRow = typeof dashboards.$inferSelect;
 export type WidgetRow = typeof widgets.$inferSelect;
 export type DeviceRow = typeof devices.$inferSelect;
+
+/**
+ * A v3 device row: before standard image formats. `imageFormat` could be
+ * 'png' | 'bmp' | 'jpeg' | 'raw' and there was no `jpegQuality` column.
+ */
+export type LegacyDeviceRowV3 = Omit<DeviceRow, 'jpegQuality'> & { jpegQuality?: number };
 export type DevicePageRow = typeof devicePages.$inferSelect;
 export type DashboardWidgetRow = typeof dashboardWidgets.$inferSelect;
 export type ScheduleRow = typeof schedules.$inferSelect;

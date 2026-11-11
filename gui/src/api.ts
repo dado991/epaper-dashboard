@@ -169,7 +169,7 @@ export type ConversionAlgorithm =
   | 'grayscale16'
   | 'dither16'
   | 'palette7';
-export type ImageFormat = 'png' | 'bmp' | 'jpeg' | 'raw';
+export type ImageFormat = 'png' | 'jpeg' | 'bmp24' | 'bmp8';
 export type ScreenType = 'epaper' | 'eink' | 'oled' | 'lcd';
 /** Render cadence (Phase 3): 'lazy' renders on fetch past a floor; 'scheduled' is pre-warmed by the scheduler. */
 export type RenderMode = 'lazy' | 'scheduled';
@@ -184,6 +184,8 @@ export interface Device {
   conversionAlgorithm: string;
   conversionThreshold: number;
   imageFormat: string;
+  /** JPEG quality 1-100, used when imageFormat is 'jpeg'. */
+  jpegQuality: number;
   screenType?: string | null;
   /** Render cadence mode (Phase 3). */
   renderMode: string;
@@ -214,6 +216,7 @@ export function createDevice(data: {
   conversionAlgorithm?: string;
   conversionThreshold?: number;
   imageFormat?: string;
+  jpegQuality?: number;
   screenType?: string;
   // Render cadence (Phase 3) — optional on create; backend defaults 'lazy'/300s.
   renderMode?: string;
@@ -236,6 +239,7 @@ export function updateDevice(
     conversionAlgorithm?: string;
     conversionThreshold?: number;
     imageFormat?: string;
+    jpegQuality?: number;
     screenType?: string;
     // Render cadence (Phase 3).
     renderMode?: string;

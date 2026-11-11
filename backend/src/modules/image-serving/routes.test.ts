@@ -427,8 +427,8 @@ describe('image-serving endpoint (GET /image)', () => {
     const cases: Array<{ format: ImageFormat; contentType: string }> = [
       { format: 'png', contentType: 'image/png' },
       { format: 'jpeg', contentType: 'image/jpeg' },
-      { format: 'bmp', contentType: 'image/bmp' },
-      { format: 'raw', contentType: 'application/octet-stream' },
+      { format: 'bmp24', contentType: 'image/bmp' },
+      { format: 'bmp8', contentType: 'image/bmp' },
     ];
 
     for (const { format, contentType } of cases) {

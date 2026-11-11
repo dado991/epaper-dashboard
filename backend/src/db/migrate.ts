@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { createDb, type DbClient } from './client.js';
-import { normalizeWidgetConfigs, seedBuiltinLayouts } from './seed.js';
+import { normalizeDeviceImageFormats, normalizeWidgetConfigs, seedBuiltinLayouts } from './seed.js';
 import Database from 'better-sqlite3';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -45,6 +45,9 @@ function applyMigrationsWithSeed(db: DbClient, sqlite: Database.Database): void 
   // removing an absent key is a no-op, so this is safe on every startup and
   // also cleans configs that arrive via a restored backup archive.
   normalizeWidgetConfigs(sqlite);
+  // Map removed device image formats ('bmp', 'raw') onto the current standard
+  // set. Idempotent.
+  normalizeDeviceImageFormats(sqlite);
 }
 
 /**

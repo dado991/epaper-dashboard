@@ -426,7 +426,9 @@ describe('v2 -> v3 transform (minimum fetch interval)', () => {
     const result = transformToCurrent(data, 2);
 
     expect(result.data.appConfig).toEqual([{ key: 'k', value: 'v' }]);
-    expect(result.data.devices).toEqual([{ id: 42 }]);
+    // v2 -> v3 leaves devices alone; the later v3 -> v4 step only fills in the
+    // image format fields (an absent format becomes 'png').
+    expect(result.data.devices).toEqual([{ id: 42, imageFormat: 'png', jpegQuality: 80 }]);
   });
 
   it('does not mutate the input payload', () => {
@@ -444,5 +446,72 @@ describe('v2 -> v3 transform (minimum fetch interval)', () => {
         expect(result.skipped).toEqual([]);
       }),
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// v3 -> v4 (standard image formats): 'bmp' -> 'bmp24', 'raw' and unknown ->
+// 'png', 'png'/'jpeg' kept, jpegQuality defaults to 80. Only devices change.
+// ---------------------------------------------------------------------------
+
+/** A v3 device row (no jpegQuality) with the given image format. */
+function legacyDevice(id: number, imageFormat: string): LogicalData['devices'][number] {
+  const row = {
+    id,
+    name: `Device ${id}`,
+    deviceTokenHash: `hash-${id}`,
+    resolutionWidth: 800,
+    resolutionHeight: 480,
+    orientation: 'landscape',
+    colorModel: '1bit-mono',
+    conversionAlgorithm: 'dither',
+    conversionThreshold: 128,
+    imageFormat,
+    screenType: null,
+    renderMode: 'lazy',
+    minRenderIntervalSeconds: 300,
+    createdAt: '2025-01-01T00:00:00.000Z',
+  };
+  return row as unknown as LogicalData['devices'][number];
+}
+
+describe('v3 -> v4 transform (standard image formats)', () => {
+  it('maps the removed formats and keeps the standard ones', () => {
+    const data = {
+      ...emptyData(),
+      devices: [
+        legacyDevice(1, 'png'),
+        legacyDevice(2, 'jpeg'),
+        legacyDevice(3, 'bmp'),
+        legacyDevice(4, 'raw'),
+        legacyDevice(5, 'something-else'),
+      ],
+    };
+    const result = transformToCurrent(data, 3);
+    expect(result.skipped).toEqual([]);
+    expect(result.data.devices.map((d) => d.imageFormat)).toEqual([
+      'png',
+      'jpeg',
+      'bmp24',
+      'png',
+      'png',
+    ]);
+  });
+
+  it('adds jpegQuality 80 and preserves every other device column', () => {
+    const before = legacyDevice(9, 'jpeg');
+    const result = transformToCurrent({ ...emptyData(), devices: [before] }, 3);
+    const after = result.data.devices[0]!;
+    expect(after.jpegQuality).toBe(80);
+    const { imageFormat: _a, jpegQuality: _b, ...rest } = after;
+    const { imageFormat: _c, ...restBefore } = before as unknown as Record<string, unknown>;
+    expect(rest).toEqual(restBefore);
+  });
+
+  it('does not mutate the input', () => {
+    const devices = [legacyDevice(1, 'raw')];
+    transformToCurrent({ ...emptyData(), devices }, 3);
+    expect(devices[0]!.imageFormat).toBe('raw');
+    expect('jpegQuality' in devices[0]!).toBe(false);
   });
 });

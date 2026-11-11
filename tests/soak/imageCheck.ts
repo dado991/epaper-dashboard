@@ -49,8 +49,11 @@ interface Decoded {
   note?: string;
 }
 
-/** Minimal BMP reader for the app's uncompressed bottom-up BMPs. */
-function decodeBmp(buf: Buffer, problems: string[]): Decoded {
+/**
+ * Minimal reader for the app's uncompressed bottom-up BMPs: 24-bit (bmp24) and
+ * 8-bit with a color table (bmp8). Returns the pixels as 3-channel RGB.
+ */
+function decodeBmp(buf: Buffer, expectedBpp: 24 | 8, problems: string[]): Decoded {
   if (buf.length < 54 || buf.toString('latin1', 0, 2) !== 'BM') {
     problems.push('not a BMP (bad signature)');
     return { width: 0, height: 0, channels: 3, pixels: null };
@@ -59,20 +62,42 @@ function decodeBmp(buf: Buffer, problems: string[]): Decoded {
   const width = buf.readInt32LE(18);
   const height = Math.abs(buf.readInt32LE(22));
   const bpp = buf.readUInt16LE(28);
-  if (bpp !== 24) {
+  const compression = buf.readUInt32LE(30);
+  if (bpp !== expectedBpp) problems.push(`BMP is ${bpp}-bit, expected ${expectedBpp}-bit`);
+  if (compression !== 0) problems.push(`BMP is compressed (method ${compression})`);
+  if (bpp !== 24 && bpp !== 8) {
     return { width, height, channels: 3, pixels: null, note: `BMP ${bpp}-bit` };
   }
-  const stride = (width * 3 + 3) & ~3;
+  const stride = bpp === 24 ? (width * 3 + 3) & ~3 : (width + 3) & ~3;
   if (buf.length < offset + stride * height) {
     problems.push(`BMP too short: ${buf.length} bytes for ${width}x${height}`);
     return { width, height, channels: 3, pixels: null };
   }
-  // Drop the row padding; the channel order (BGR) does not matter for counting.
   const out = Buffer.alloc(width * height * 3);
-  for (let y = 0; y < height; y++) {
-    buf.copy(out, y * width * 3, offset + y * stride, offset + y * stride + width * 3);
+  if (bpp === 24) {
+    // Drop the row padding; the channel order (BGR) does not matter for counting.
+    for (let y = 0; y < height; y++) {
+      buf.copy(out, y * width * 3, offset + y * stride, offset + y * stride + width * 3);
+    }
+    return { width, height, channels: 3, pixels: out, note: 'BMP 24-bit' };
   }
-  return { width, height, channels: 3, pixels: out, note: 'BMP 24-bit' };
+  const colors = buf.readUInt32LE(46) || 256;
+  if (colors > 256) problems.push(`BMP color table has ${colors} entries (max 256)`);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const index = buf[offset + y * stride + x]!;
+      if (index >= colors) {
+        problems.push(`BMP pixel uses color ${index}, table has ${colors}`);
+        return { width, height, channels: 3, pixels: null };
+      }
+      const t = 54 + index * 4;
+      const o = (y * width + x) * 3;
+      out[o] = buf[t + 2]!;
+      out[o + 1] = buf[t + 1]!;
+      out[o + 2] = buf[t]!;
+    }
+  }
+  return { width, height, channels: 3, pixels: out, note: `BMP 8-bit, ${colors} colors` };
 }
 
 /**
@@ -91,14 +116,8 @@ export async function validateImage(buf: Buffer, profile: Profile): Promise<Imag
       if (!sig.every((b, i) => buf[i] === b)) problems.push(`not a ${format.toUpperCase()}`);
       const { data, info } = await sharp(buf).raw().toBuffer({ resolveWithObject: true });
       dec = { width: info.width, height: info.height, channels: info.channels, pixels: data };
-    } else if (format === 'bmp') {
-      dec = decodeBmp(buf, problems);
     } else {
-      // raw: headerless 3-channel RGB (documented in pipeline.ts)
-      if (buf.length !== w * h * 3) {
-        problems.push(`raw size ${buf.length} is not ${w}x${h}x3 = ${w * h * 3}`);
-      }
-      dec = { width: w, height: h, channels: 3, pixels: buf };
+      dec = decodeBmp(buf, format === 'bmp24' ? 24 : 8, problems);
     }
   } catch (err) {
     problems.push(`could not decode: ${String(err).slice(0, 100)}`);

@@ -140,7 +140,8 @@ describe('DeviceCreate contract-valid payload (Batch 4b, Property 4)', () => {
     expect(['1bit-mono', 'gray-4', 'gray-16', '7-color', 'full-color']).toContain(
       payload.colorModel,
     );
-    expect(['png', 'bmp', 'jpeg', 'raw']).toContain(payload.imageFormat);
+    expect(['png', 'jpeg', 'bmp24', 'bmp8']).toContain(payload.imageFormat);
+    expect(payload.jpegQuality).toBe(80);
     // Render cadence defaults are present and contract-valid (Phase 3).
     expect(payload.renderMode).toBe('lazy');
     expect(typeof payload.minRenderIntervalSeconds).toBe('number');

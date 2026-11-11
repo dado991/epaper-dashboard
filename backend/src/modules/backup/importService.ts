@@ -190,12 +190,12 @@ function insertAll(sqlite: Database.Database, data: LogicalData): void {
   const insertDevice = sqlite.prepare(
     `INSERT INTO devices
        (id, name, device_token_hash, resolution_width, resolution_height, orientation,
-        color_model, conversion_algorithm, conversion_threshold, image_format, screen_type,
-        render_mode, min_render_interval_seconds, created_at)
+        color_model, conversion_algorithm, conversion_threshold, image_format, jpeg_quality,
+        screen_type, render_mode, min_render_interval_seconds, created_at)
      VALUES
        (@id, @name, @deviceTokenHash, @resolutionWidth, @resolutionHeight, @orientation,
-        @colorModel, @conversionAlgorithm, @conversionThreshold, @imageFormat, @screenType,
-        @renderMode, @minRenderIntervalSeconds, @createdAt)`,
+        @colorModel, @conversionAlgorithm, @conversionThreshold, @imageFormat, @jpegQuality,
+        @screenType, @renderMode, @minRenderIntervalSeconds, @createdAt)`,
   );
   const insertDevicePage = sqlite.prepare(
     `INSERT INTO device_pages (id, device_id, page_order, default_dashboard_id)

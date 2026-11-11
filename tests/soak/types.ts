@@ -13,7 +13,7 @@ export type ConversionAlgorithm =
   | 'grayscale16'
   | 'dither16'
   | 'palette7';
-export type ImageFormat = 'png' | 'jpeg' | 'bmp' | 'raw';
+export type ImageFormat = 'png' | 'jpeg' | 'bmp24' | 'bmp8';
 
 /** A kind of physical panel the fleet is built from. */
 export interface Profile {
@@ -27,6 +27,8 @@ export interface Profile {
   conversionAlgorithm: ConversionAlgorithm;
   imageFormat: ImageFormat;
   conversionThreshold?: number;
+  /** JPEG quality 1-100 (jpeg only); the app default 80 when omitted. */
+  jpegQuality?: number;
 }
 
 export interface DeviceSpec {

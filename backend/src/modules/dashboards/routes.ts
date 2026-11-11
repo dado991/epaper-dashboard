@@ -500,10 +500,11 @@ export function registerDashboardRoutes(
           conversionAlgorithm: device.conversionAlgorithm as ConversionAlgorithm,
           conversionThreshold: device.conversionThreshold,
           // Always encode the PREVIEW as PNG so the browser can display it,
-          // regardless of the device's real wire format (e.g. 'bmp'/'raw').
+          // regardless of the device's real wire format (e.g. BMP or JPEG).
           // The color/conversion is still the device's — only the container
           // format differs, which is what the admin needs to *see*.
           imageFormat: 'png',
+          jpegQuality: device.jpegQuality,
           resolutionWidth: device.resolutionWidth,
           resolutionHeight: device.resolutionHeight,
           orientation: device.orientation,

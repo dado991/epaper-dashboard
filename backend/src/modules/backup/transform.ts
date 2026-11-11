@@ -1,6 +1,8 @@
 import {
   CURRENT_BACKUP_FORMAT_VERSION,
+  type DeviceRow,
   type LayoutRow,
+  type LegacyDeviceRowV3,
   type LegacyDashboardRowV1,
   type LegacyWidgetRowV2,
   type LogicalData,
@@ -285,6 +287,37 @@ const transformV2ToV3: TransformFn = (data) => {
   };
 };
 
+/** v3 image formats mapped to their v4 replacement; anything else becomes 'png'. */
+const V4_IMAGE_FORMAT: Record<string, DeviceRow['imageFormat']> = {
+  png: 'png',
+  jpeg: 'jpeg',
+  bmp: 'bmp24',
+};
+
+/** Default JPEG quality given to v3 devices (sharp's own default). */
+const DEFAULT_JPEG_QUALITY_V4 = 80;
+
+/**
+ * v3 -> v4 (standard image formats). Rewrites each device row:
+ *   - `imageFormat` 'bmp' becomes 'bmp24' (the v3 BMP was already 24-bit, so a
+ *     device keeps receiving identical bytes), 'raw' and any unknown value
+ *     become 'png'; 'png' and 'jpeg' are kept,
+ *   - `jpegQuality` is added with the default 80.
+ *
+ * Only the `devices` entity changes shape; no rows are skipped.
+ *
+ * Pure: derives a fresh LogicalData; never mutates the input (Req 7.3).
+ */
+const transformV3ToV4: TransformFn = (data) => {
+  const legacyDevices = data.devices as unknown as LegacyDeviceRowV3[];
+  const devices: DeviceRow[] = legacyDevices.map((d) => ({
+    ...d,
+    imageFormat: V4_IMAGE_FORMAT[d.imageFormat] ?? 'png',
+    jpegQuality: DEFAULT_JPEG_QUALITY_V4,
+  }));
+  return { data: { ...data, devices }, skipped: [] };
+};
+
 /**
  * Registry of Format_Transforms keyed by the source version: `TRANSFORMS[n]`
  * brings data from version `n` to version `n + 1`.
@@ -296,6 +329,7 @@ const transformV2ToV3: TransformFn = (data) => {
 const TRANSFORMS: Record<number, TransformFn> = {
   1: transformV1ToV2,
   2: transformV2ToV3,
+  3: transformV3ToV4,
 };
 
 /**

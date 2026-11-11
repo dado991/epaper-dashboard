@@ -16,7 +16,8 @@ export type ConversionAlgorithm =
   | 'grayscale16'
   | 'dither16'
   | 'palette7';
-export type ImageFormat = 'png' | 'bmp' | 'jpeg' | 'raw';
+/** Standard image formats; any of them works with any panel (mirrors backend IMAGE_FORMATS). */
+export type ImageFormat = 'png' | 'jpeg' | 'bmp24' | 'bmp8';
 export type ScreenType = 'epaper' | 'eink' | 'oled' | 'lcd';
 
 export interface ScreenTypePreset {
@@ -54,10 +55,32 @@ export const CONVERSION_ALGORITHM_OPTIONS: { value: ConversionAlgorithm; label: 
 
 export const IMAGE_FORMAT_OPTIONS: { value: ImageFormat; label: string }[] = [
   { value: 'png', label: 'PNG' },
-  { value: 'bmp', label: 'BMP' },
   { value: 'jpeg', label: 'JPEG' },
-  { value: 'raw', label: 'Raw' },
+  { value: 'bmp24', label: 'BMP 24-bit' },
+  { value: 'bmp8', label: 'BMP 8-bit' },
 ];
+
+/** JPEG quality bounds and default (mirror the backend). */
+export const JPEG_QUALITY_MIN = 1;
+export const JPEG_QUALITY_MAX = 100;
+export const JPEG_QUALITY_DEFAULT = 80;
+
+/**
+ * One-line, informational note about how a format behaves with the chosen
+ * color model. Never blocks saving: every format works with every panel.
+ */
+export function imageFormatHint(colorModel: ColorModel, imageFormat: ImageFormat): string | null {
+  if (imageFormat === 'jpeg' && colorModel !== 'full-color') {
+    return 'JPEG is lossy and blurs dithered or few-color images; PNG or BMP keep them exact.';
+  }
+  if (imageFormat === 'bmp8' && colorModel === 'full-color') {
+    return 'BMP 8-bit holds at most 256 colors, so a full-color image is reduced to 256 colors.';
+  }
+  if (imageFormat === 'bmp24' && colorModel !== 'full-color') {
+    return 'BMP 24-bit stores 3 bytes per pixel; BMP 8-bit gives the same image in a third of the size.';
+  }
+  return null;
+}
 
 /** Render cadence (Phase 3, Req 3.1 / 3.2.1). */
 export type RenderMode = 'lazy' | 'scheduled';

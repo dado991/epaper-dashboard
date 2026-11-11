@@ -16,7 +16,7 @@ export function mulberry32(seed: number): () => number {
 /**
  * Panel kinds, each a valid combination of screen type, color model,
  * conversion algorithm and image format. Resolutions run from a 256x128 OLED
- * to a 1872x1404 e-ink panel; formats cover png, bmp, jpeg and raw.
+ * to a 1872x1404 e-ink panel; formats cover png, jpeg, bmp24 and bmp8.
  */
 export const PROFILES: Profile[] = [
   {
@@ -31,7 +31,7 @@ export const PROFILES: Profile[] = [
     imageFormat: 'png',
   },
   {
-    id: 'epaper-296x128-bmp',
+    id: 'epaper-296x128-bmp8',
     label: 'e-paper 2.9"',
     screenType: 'epaper',
     width: 296,
@@ -39,11 +39,11 @@ export const PROFILES: Profile[] = [
     orientation: 'landscape',
     colorModel: '1bit-mono',
     conversionAlgorithm: 'threshold',
-    imageFormat: 'bmp',
+    imageFormat: 'bmp8',
     conversionThreshold: 128,
   },
   {
-    id: 'epaper-400x300-bmp',
+    id: 'epaper-400x300-bmp24',
     label: 'e-paper 4.2"',
     screenType: 'epaper',
     width: 400,
@@ -51,7 +51,7 @@ export const PROFILES: Profile[] = [
     orientation: 'landscape',
     colorModel: '1bit-mono',
     conversionAlgorithm: 'dither',
-    imageFormat: 'bmp',
+    imageFormat: 'bmp24',
   },
   {
     id: 'epaper-480x800-png',
@@ -87,15 +87,15 @@ export const PROFILES: Profile[] = [
     imageFormat: 'png',
   },
   {
-    id: 'eink-400x300-raw',
-    label: 'e-ink 4.2" 4 grays, raw',
+    id: 'eink-400x300-bmp8',
+    label: 'e-ink 4.2" 4 grays, BMP 8-bit',
     screenType: 'eink',
     width: 400,
     height: 300,
     orientation: 'landscape',
     colorModel: 'gray-4',
     conversionAlgorithm: 'dither4',
-    imageFormat: 'raw',
+    imageFormat: 'bmp8',
   },
   {
     id: 'epaper-600x448-png',
@@ -109,7 +109,7 @@ export const PROFILES: Profile[] = [
     imageFormat: 'png',
   },
   {
-    id: 'oled-256x128-bmp',
+    id: 'oled-256x128-bmp24',
     label: 'OLED 256x128',
     screenType: 'oled',
     width: 256,
@@ -117,7 +117,7 @@ export const PROFILES: Profile[] = [
     orientation: 'landscape',
     colorModel: '1bit-mono',
     conversionAlgorithm: 'threshold',
-    imageFormat: 'bmp',
+    imageFormat: 'bmp24',
     conversionThreshold: 110,
   },
   {
@@ -130,17 +130,18 @@ export const PROFILES: Profile[] = [
     colorModel: 'full-color',
     conversionAlgorithm: 'none',
     imageFormat: 'jpeg',
+    jpegQuality: 60,
   },
   {
-    id: 'lcd-1280x800-raw',
-    label: 'LCD 10" 1280x800, raw RGB',
+    id: 'lcd-1280x800-bmp8',
+    label: 'LCD 10" 1280x800, BMP 8-bit (256 colors)',
     screenType: 'lcd',
     width: 1280,
     height: 800,
     orientation: 'landscape',
     colorModel: 'full-color',
     conversionAlgorithm: 'none',
-    imageFormat: 'raw',
+    imageFormat: 'bmp8',
   },
 ];
 

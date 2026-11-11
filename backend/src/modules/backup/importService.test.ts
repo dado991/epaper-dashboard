@@ -110,6 +110,7 @@ function deviceRow(id: number, overrides: Partial<DeviceRow> = {}): DeviceRow {
     conversionAlgorithm: 'dither',
     conversionThreshold: 128,
     imageFormat: 'png',
+    jpegQuality: 80,
     screenType: null,
     renderMode: 'lazy',
     minRenderIntervalSeconds: 300,

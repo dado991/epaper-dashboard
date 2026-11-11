@@ -95,8 +95,10 @@ export const devices = sqliteTable('devices', {
   conversionAlgorithm: text('conversion_algorithm').notNull().default('dither'),
   // Cutoff for 'threshold' mode (previously per-widget).
   conversionThreshold: integer('conversion_threshold').notNull().default(128),
-  // 'png' | 'bmp' | 'jpeg' | 'raw'
+  // 'png' | 'jpeg' | 'bmp24' | 'bmp8' (see IMAGE_FORMATS in render/pipeline.ts)
   imageFormat: text('image_format').notNull().default('png'),
+  // JPEG quality 1-100, used only when imageFormat is 'jpeg'.
+  jpegQuality: integer('jpeg_quality').notNull().default(80),
   // Optional last-applied preset for GUI display; not authoritative over the
   // individual fields. 'epaper' | 'eink' | 'oled' | 'lcd'
   screenType: text('screen_type'),

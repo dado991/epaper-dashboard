@@ -101,6 +101,7 @@ function makeDevice(overrides: Partial<Device> = {}): Device {
     conversionAlgorithm: 'dither',
     conversionThreshold: 128,
     imageFormat: 'png',
+    jpegQuality: 80,
     screenType: null,
     renderMode: 'lazy',
     minRenderIntervalSeconds: 300,
@@ -235,7 +236,8 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
         colorModel: 'gray-16',
         conversionAlgorithm: 'dither16',
         conversionThreshold: 96,
-        imageFormat: 'bmp',
+        imageFormat: 'jpeg',
+        jpegQuality: 55,
       }),
     );
     const wrapper = mount(DeviceEdit);
@@ -258,7 +260,8 @@ describe('DeviceEdit contract-valid payload (Batch 4b, Property 4)', () => {
     expect(patch.colorModel).toBe('gray-16');
     expect(patch.conversionAlgorithm).toBe('dither16');
     expect(patch.conversionThreshold).toBe(96);
-    expect(patch.imageFormat).toBe('bmp');
+    expect(patch.imageFormat).toBe('jpeg');
+    expect(patch.jpegQuality).toBe(55);
   });
 
   it('default dashboard assignment (AppSelect) calls setPageDefault(deviceId, 0, numericDashboardId) (Req 7.3)', async () => {
