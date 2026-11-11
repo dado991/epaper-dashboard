@@ -366,6 +366,51 @@ describe('DashboardScheduler', () => {
       expect(renderer.renderNow).not.toHaveBeenCalled();
     });
 
+    it('skips a target whose cache row was written after the tick started', async () => {
+      // Both targets are cold when the tick begins. While the scheduler renders
+      // the first one, the second gets its first image from another path (a
+      // device fetching /image renders on a cache miss). The tick must see that
+      // fresh row instead of rendering the second target again.
+      const t1 = await seedScheduledTarget(db, { name: 'First', refreshIntervalSeconds: 3600 });
+      const t2 = await seedScheduledTarget(db, { name: 'Second', refreshIntervalSeconds: 3600 });
+
+      const renderer = createMockRenderer(async (dashboardId) => {
+        if (dashboardId === t1.dashboard.id) {
+          await seedRenderCache(db, t2.dashboard.id, t2.device.id, new Date().toISOString(), {
+            checkedAt: new Date().toISOString(),
+          });
+        }
+        return Buffer.from('ok');
+      });
+      const scheduler = new DashboardScheduler({ db, renderer, intervalMs: 60_000 });
+
+      const rendered = await scheduler.tick();
+      expect(rendered).toBe(1);
+      expect(renderer.renderNow).toHaveBeenCalledTimes(1);
+      expect(renderer.renderNow).toHaveBeenCalledWith(t1.dashboard.id, t1.device.id);
+    });
+
+    it('still renders a target whose row was marked stale after the tick started', async () => {
+      // The fresh read must not hide an edit that arrives mid-tick.
+      const t1 = await seedScheduledTarget(db, { name: 'First', refreshIntervalSeconds: 3600 });
+      const t2 = await seedScheduledTarget(db, { name: 'Second', refreshIntervalSeconds: 3600 });
+      await seedRenderCache(db, t2.dashboard.id, t2.device.id, new Date().toISOString(), {
+        checkedAt: new Date().toISOString(),
+      });
+
+      const renderer = createMockRenderer(async (dashboardId) => {
+        if (dashboardId === t1.dashboard.id) {
+          await db.update(schema.renderCache).set({ stale: 1 });
+        }
+        return Buffer.from('ok');
+      });
+      const scheduler = new DashboardScheduler({ db, renderer, intervalMs: 60_000 });
+
+      const rendered = await scheduler.tick();
+      expect(rendered).toBe(2);
+      expect(renderer.renderNow).toHaveBeenCalledWith(t2.dashboard.id, t2.device.id);
+    });
+
     it('returns 0 when all scheduled targets are not due', async () => {
       const t1 = await seedScheduledTarget(db, { refreshIntervalSeconds: 3600 });
       const t2 = await seedScheduledTarget(db, { refreshIntervalSeconds: 3600 });

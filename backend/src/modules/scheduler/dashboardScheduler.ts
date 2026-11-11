@@ -38,7 +38,7 @@
 import type { Logger } from 'pino';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
 import type { RestoreGateLike } from '../backup/routes.js';
 import { resolveDashboardForPage } from './scheduleResolution.js';
@@ -252,13 +252,6 @@ export class DashboardScheduler {
         }
       }
 
-      // Load all render_cache rows so we can look up generatedAt per
-      // (dashboardId, deviceId) target.
-      const cacheRows = await this.db.select().from(schema.renderCache);
-      const cacheByTarget = new Map(
-        cacheRows.map((row) => [`${row.dashboardId}:${row.deviceId}`, row]),
-      );
-
       const now = new Date();
 
       for (const device of scheduledDevices) {
@@ -296,9 +289,21 @@ export class DashboardScheduler {
             device.minRenderIntervalSeconds,
           );
 
-          const cacheRow = cacheByTarget.get(`${dashboardId}:${device.id}`);
+          // Read the cache row right before deciding, not once per tick: the
+          // targets are rendered one after another, so a tick can run for a
+          // while. Meanwhile another path (a device fetching /image on a cache
+          // miss, a manual refresh) may have rendered this target, or an edit
+          // may have marked it stale. A row read at the start of the tick would
+          // render the first case twice and miss the second until the next tick.
+          const cacheRow = await this.db.query.renderCache.findFirst({
+            where: and(
+              eq(schema.renderCache.dashboardId, dashboardId),
+              eq(schema.renderCache.deviceId, device.id),
+            ),
+          });
 
-          if (!isTargetDue(cacheRow, effectiveIntervalSeconds, now)) {
+          // Age against the moment of the decision, for the same reason.
+          if (!isTargetDue(cacheRow, effectiveIntervalSeconds, new Date())) {
             continue;
           }
 
