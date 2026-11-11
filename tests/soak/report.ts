@@ -1,7 +1,13 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Analysis, LatencyStats, RunData } from './analyze.js';
-import { DASHBOARD_SPECS } from './config.js';
+import {
+  configLines,
+  FLEET_HEADER,
+  fleetRows,
+  PROFILE_HEADER,
+  profileRows,
+} from './reportCommon.js';
 import { renderHtml } from './reportHtml.js';
 
 const BLOCKS = '▁▂▃▄▅▆▇█';
@@ -46,36 +52,19 @@ export function renderMarkdown(run: RunData, a: Analysis, outDir: string): strin
 
   out.push('## Scenario');
   out.push('');
-  out.push(
-    table(
-      [
-        'Device',
-        'Mode',
-        'Floor',
-        'Polls every',
-        'Dashboard',
-        'Dashboard refresh',
-        'Expected scheduler cadence',
-      ],
-      run.scenario.devices.map((d) => {
-        const refresh = DASHBOARD_SPECS[d.dashboardKey].refreshSeconds;
-        return [
-          d.key,
-          d.mode,
-          `${d.floorSeconds}s`,
-          `${d.pollSeconds}s`,
-          d.dashboardKey,
-          `${refresh}s`,
-          d.mode === 'scheduled' ? `${Math.max(refresh, d.floorSeconds)}s` : 'n/a (on demand)',
-        ];
-      }),
-    ),
-  );
+  for (const line of configLines(run, a)) out.push(`${line}  `);
+  out.push('');
+  out.push(table(FLEET_HEADER, fleetRows(run)));
   out.push('');
   out.push(
-    'Remote widgets: weather (Open-Meteo, Lucca) and a random picsum image (changes on every fetch). ' +
+    'Devices marked * are chaotic: irregular request cadence plus a schedule that switches their dashboard to D during the run. ' +
+      'Remote widgets: weather (Open-Meteo, Lucca) and a random picsum image (changes on every fetch). ' +
       'Dashboard refresh values under 15 min are written directly to the throwaway DB because the API refuses them.',
   );
+  out.push('');
+  out.push('### By profile');
+  out.push('');
+  out.push(table(PROFILE_HEADER, profileRows(a)));
   out.push('');
 
   out.push('## Checks');
@@ -283,7 +272,7 @@ export function renderMarkdown(run: RunData, a: Analysis, outDir: string): strin
   out.push('## Files');
   out.push('');
   out.push(
-    `Raw data in \`${outDir}\`: report.html, report.json, requests.csv, events.csv, cache-transitions.csv, resources.csv, state.json, backend.log, render.log.`,
+    `Raw data in \`${outDir}\`: report.html, report.json, plan.csv, requests.csv, events.csv, cache-transitions.csv, resources.csv, state.json, backend.log, render.log.`,
   );
   out.push('');
   return out.join('\n');
@@ -318,27 +307,42 @@ export function writeArtifacts(outDir: string, run: RunData, a: Analysis, md: st
         't_iso',
         'device',
         'kind',
+        'planned_offset_ms',
         'status',
         'x_render_source',
         'latency_ms',
         'bytes',
         'etag',
+        'image_check',
         'error',
       ],
       ...run.records.map((r) => [
         new Date(r.t).toISOString(),
         r.deviceKey,
         r.kind,
+        r.plannedT !== undefined ? r.plannedT - run.startedAt : null,
         r.status,
         r.source,
         r.latencyMs,
         r.bytes,
         r.etag,
+        r.image
+          ? r.image.ok
+            ? `ok: ${r.image.summary}`
+            : `BAD: ${r.image.problems.join('; ')}`
+          : null,
         r.error ?? null,
       ]),
     ]),
   );
   writeFileSync(path.join(outDir, 'report.html'), renderHtml(run, a, outDir));
+  writeFileSync(
+    path.join(outDir, 'plan.csv'),
+    csv([
+      ['device', 'offset_ms'],
+      ...run.scenario.devices.flatMap((d) => d.plan.map((o) => [d.key, o])),
+    ]),
+  );
   writeFileSync(path.join(outDir, 'state.json'), JSON.stringify(run.state ?? {}, null, 2));
   writeFileSync(
     path.join(outDir, 'cache-transitions.csv'),

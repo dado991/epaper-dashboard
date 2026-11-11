@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { DashKey, DeviceSpec } from './types.js';
+import type { DashKey } from './types.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(here, '..', '..');
@@ -72,68 +72,17 @@ export interface DashboardSpec {
   refreshSeconds: number;
 }
 
+/**
+ * All dashboards are orientation "both", so any device (landscape or portrait,
+ * any resolution) can show any of them; the layout adapts to the device size.
+ * The scheduler cadence of a (dashboard, device) pair is
+ * max(dashboard refresh, device floor).
+ */
 export const DASHBOARD_SPECS: Record<DashKey, DashboardSpec> = {
-  DA: { name: 'Soak A (static + computed)', layout: '2x1', refreshSeconds: 30 },
+  DA: { name: 'Soak A (static + clock)', layout: '2x1', refreshSeconds: 30 },
   DB: { name: 'Soak B (remote widgets)', layout: '1x3', refreshSeconds: 120 },
   DC: { name: 'Soak C (clock only)', layout: 'single', refreshSeconds: 600 },
+  // Schedule alternative for the chaotic devices: static only, cheap to render.
+  DD: { name: 'Soak D (schedule alternative)', layout: '2x1', refreshSeconds: 60 },
   DO: { name: 'Soak O (orphan, no device)', layout: 'single', refreshSeconds: 900 },
 };
-
-/**
- * Three lazy + three scheduled devices. Each lazy/scheduled pair shares a
- * dashboard so the two modes can be compared like for like. The effective
- * scheduled cadence is max(dashboard refresh, device floor):
- *   S1 = max(30, 30)   = 30 s   (both equal)
- *   S2 = max(120, 60)  = 120 s  (dashboard interval wins)
- *   S3 = max(600, 300) = 600 s  (dashboard interval wins; one check in 15 min)
- */
-export const DEVICE_SPECS: DeviceSpec[] = [
-  {
-    key: 'L1',
-    mode: 'lazy',
-    floorSeconds: 30,
-    pollSeconds: 15,
-    dashboardKey: 'DA',
-    conditional: false,
-  },
-  {
-    key: 'L2',
-    mode: 'lazy',
-    floorSeconds: 60,
-    pollSeconds: 60,
-    dashboardKey: 'DB',
-    conditional: true,
-  },
-  {
-    key: 'L3',
-    mode: 'lazy',
-    floorSeconds: 300,
-    pollSeconds: 45,
-    dashboardKey: 'DC',
-    conditional: true,
-  },
-  {
-    key: 'S1',
-    mode: 'scheduled',
-    floorSeconds: 30,
-    pollSeconds: 15,
-    dashboardKey: 'DA',
-    conditional: false,
-  },
-  {
-    key: 'S2',
-    mode: 'scheduled',
-    floorSeconds: 60,
-    pollSeconds: 60,
-    dashboardKey: 'DB',
-    conditional: true,
-  },
-  {
-    key: 'S3',
-    mode: 'scheduled',
-    floorSeconds: 300,
-    pollSeconds: 45,
-    dashboardKey: 'DC',
-    conditional: true,
-  },
-];

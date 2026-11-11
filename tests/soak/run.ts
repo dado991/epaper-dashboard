@@ -1,13 +1,25 @@
 /**
- * Render-mode soak test: 3 lazy + 3 scheduled virtual devices against a live,
- * throwaway instance of the agent stack, for 10 to 30 minutes, ending in a
+ * Render-mode soak test: a fleet of virtual devices (default 30, half lazy and
+ * half scheduled, with varied screen types, resolutions, conversions and image
+ * formats) against a live, throwaway instance of the agent stack, ending in a
  * pass/fail report and a load report.
  *
- *   npm run soak                          # 15 minutes, own throwaway stack
+ *   npm run soak                          # 15 minutes, 30 devices, own throwaway stack
  *   npm run soak -- --duration 30m
  *   npm run soak -- --smoke               # 2 minutes, to check the harness itself
+ *   npm run soak -- --devices 12          # smaller fleet
+ *   npm run soak -- --herd                # all devices wake within 3 s (worst case)
  *   npm run soak -- --reuse               # use an already running soak stack (no up/down)
  *   npm run soak -- --keep                # leave the stack and its data after the run
+ *
+ * Repeatable by design: the fleet, every device's request cadence and the
+ * mid-run actions come from a fixed seed (default 1, `--seed N` to change it)
+ * and fixed fractions of the duration. The one wall-clock dependency is the
+ * schedule switch, which the schedule API only allows on quarter hours; the
+ * runner waits for the right quarter hour so the switch happens at the same
+ * offset into every run (`--no-align` starts at once instead; smoke does that).
+ * Remote content (the random picsum image, live weather) and network timing
+ * cannot be made identical.
  *
  * The stack is docker-compose.agent.yml under project "epaper-dashboard-soak",
  * ports 48080-48082, data in .agent-soak-data/ (recreated every run). It never
@@ -28,7 +40,8 @@ import {
   REPORT_ROOT,
 } from './config.js';
 import { renderMarkdown, writeArtifacts } from './report.js';
-import { setupScenario } from './scenario.js';
+import { activateFleet, createFleet, nextQuarterHour, prepareScenario } from './scenario.js';
+import { buildFleet, DEFAULT_COLD_START_SPREAD_MS, HERD_SPREAD_MS, planHash } from './fleet.js';
 import { Sampler } from './sampler.js';
 import { Simulator } from './simulator.js';
 import { containerNames, setLogLevel, stackDown, stackUp } from './stack.js';
@@ -50,6 +63,10 @@ async function main(): Promise<number> {
       'scheduler-interval-ms': { type: 'string', default: String(DEFAULT_SCHEDULER_INTERVAL_MS) },
       'cache-p95-ms': { type: 'string', default: '500' },
       'log-level': { type: 'string', default: 'debug' },
+      devices: { type: 'string', default: '30' },
+      seed: { type: 'string', default: '1' },
+      herd: { type: 'boolean', default: false },
+      'no-align': { type: 'boolean', default: false },
     },
   });
   setLogLevel(values['log-level']);
@@ -59,6 +76,26 @@ async function main(): Promise<number> {
     throw new Error('--duration must be between 1m and 60m');
   }
   const schedulerIntervalMs = Number(values['scheduler-interval-ms']);
+  const deviceCount = Number(values.devices);
+  const seed = Number(values.seed);
+  if (!Number.isInteger(deviceCount) || deviceCount < 6 || deviceCount > 60) {
+    throw new Error('--devices must be an integer between 6 and 60');
+  }
+  if (!Number.isInteger(seed) || seed < 0) throw new Error('--seed must be a non-negative integer');
+  // Smoke starts at once: waiting for a quarter hour would dwarf a 2 minute run.
+  const align = !values['no-align'] && !values.smoke;
+  const spreadMs = values.herd
+    ? HERD_SPREAD_MS
+    : Math.min(DEFAULT_COLD_START_SPREAD_MS, Math.round(durationMs * 0.2));
+  // The cold start has to finish before the schedules first switch.
+  // The first render of every device has to finish inside this window; under a
+  // herd the single render worker needs about a second per device.
+  const coldWindowMs = spreadMs + 60_000;
+  const switchOffsetMs = Math.min(
+    14 * 60_000,
+    Math.max(Math.round(durationMs * 0.45), coldWindowMs + 30_000),
+  );
+  const command = `npm run soak -- ${process.argv.slice(2).join(' ')}`.trim();
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outDir = path.join(REPORT_ROOT, stamp);
   mkdirSync(outDir, { recursive: true });
@@ -81,16 +118,56 @@ async function main(): Promise<number> {
     const sampler = new Sampler(DB_PATH, containerNames());
     const baselineEventId = sampler.maxEventId();
 
-    console.log('[soak] creating widgets, dashboards and 6 devices...');
-    const scenario = await setupScenario(api);
+    console.log('[soak] creating widgets and dashboards...');
+    const prepared = await prepareScenario(api);
+
+    // Fix the moment of the schedule switch (a wall-clock quarter hour) and,
+    // when aligning, start the timed phase exactly `switchOffsetMs` before it.
+    const creationBudgetMs = 45_000;
+    const boundary = align
+      ? nextQuarterHour(Date.now() + switchOffsetMs + creationBudgetMs)
+      : nextQuarterHour(Date.now() + switchOffsetMs);
+    const plannedStart = align ? boundary - switchOffsetMs : Date.now() + 10_000;
+    if (align) {
+      const waitMs = plannedStart - creationBudgetMs - Date.now();
+      console.log(
+        `[soak] aligning to the quarter hour ${new Date(boundary).toISOString()}: waiting ${(Math.max(0, waitMs) / 60_000).toFixed(1)} min so the schedule switch lands ${(switchOffsetMs / 60_000).toFixed(1)} min into the run`,
+      );
+      await sleepUntil(plannedStart - creationBudgetMs, () => aborted);
+    }
+
+    console.log(`[soak] creating ${deviceCount} devices (seed ${seed})...`);
+    const specs = buildFleet(deviceCount, seed, spreadMs);
+    const scenario = await createFleet(
+      api,
+      prepared,
+      specs,
+      seed,
+      boundary,
+      plannedStart,
+      durationMs,
+    );
+    await sleepUntil(plannedStart, () => aborted);
+    // Scheduled devices become scheduled only now, so the scheduler cannot
+    // pre-warm them before their first request.
+    await activateFleet(api, scenario.devices);
 
     const simulator = new Simulator(IMAGE_BASE, scenario.devices);
     const marks: TimelineMark[] = [];
     let burst: RunData['burst'];
 
     const startedAt = Date.now();
+    const switchTimes = new Map<number, number>();
+    for (const d of scenario.devices) {
+      for (const sw of d.switches) switchTimes.set(sw.t, (switchTimes.get(sw.t) ?? 0) + 1);
+    }
+    for (const [t, n] of switchTimes) {
+      if (t >= startedAt && t <= startedAt + durationMs) {
+        marks.push({ t, what: `schedule switch (${n} devices)` });
+      }
+    }
     sampler.start();
-    simulator.start();
+    simulator.start(startedAt);
     console.log(
       `[soak] running for ${(durationMs / 60_000).toFixed(1)} min; report goes to ${outDir}`,
     );
@@ -119,12 +196,16 @@ async function main(): Promise<number> {
         what: 'edit label widget on dashboard B',
         dashboardId: scenario.dashboards.DB,
       });
-      const l2 = scenario.devices.find((d) => d.key === 'L2');
-      if (l2) {
+      // A regular lazy device showing dashboard B: its cache is stale, so the
+      // burst should cost one render in total.
+      const target = scenario.devices.find(
+        (d) => d.mode === 'lazy' && !d.chaotic && d.dashboardKey === 'DB',
+      );
+      if (target) {
         const n = 5;
-        const w = await simulator.burst(l2, n);
-        burst = { deviceKey: l2.key, start: w.start, end: w.end, n };
-        marks.push({ t: w.start, what: `burst of ${n} simultaneous requests from L2` });
+        const w = await simulator.burst(target, n);
+        burst = { deviceKey: target.key, start: w.start, end: w.end, n };
+        marks.push({ t: w.start, what: `burst of ${n} simultaneous requests from ${target.key}` });
       }
     })();
 
@@ -157,6 +238,17 @@ async function main(): Promise<number> {
       marks,
       burst,
       state: sampler.snapshotState(),
+      config: {
+        seed,
+        devices: deviceCount,
+        durationMs,
+        herd: values.herd,
+        align,
+        command,
+        planHash: planHash(scenario.devices),
+        plannedRequests: scenario.devices.reduce((n, d) => n + d.plan.length, 0),
+      },
+      coldWindowMs,
     };
     sampler.close();
     const analysis = analyze(run);

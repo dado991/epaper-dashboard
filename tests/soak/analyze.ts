@@ -3,10 +3,13 @@ import type { Scenario } from './scenario.js';
 import type {
   Assertion,
   CacheTransition,
+  DashKey,
+  ImageCheck,
   DeviceRuntime,
   FsSample,
   RequestRecord,
   ResourceSample,
+  ScheduleSwitch,
   TimelineMark,
   TraceEvent,
 } from './types.js';
@@ -27,6 +30,20 @@ export interface RunData {
   burst?: { deviceKey: string; start: number; end: number; n: number };
   /** Final DB state snapshot (secrets removed), written to state.json. */
   state?: Record<string, unknown>;
+  /** How this run was configured, so it can be repeated. */
+  config: {
+    seed: number;
+    devices: number;
+    durationMs: number;
+    herd: boolean;
+    align: boolean;
+    command: string;
+    /** Fingerprint of the static request plan: equal hashes mean identical schedules. */
+    planHash: string;
+    plannedRequests: number;
+  };
+  /** After this long a device's first dashboard should have settled (cold start). */
+  coldWindowMs: number;
 }
 
 export interface LatencyStats {
@@ -40,6 +57,7 @@ export interface LatencyStats {
 export interface DeviceStats {
   key: string;
   mode: string;
+  profileId: string;
   requests: number;
   s200: number;
   s304: number;
@@ -97,9 +115,37 @@ export interface RemoteStats {
   sampleError?: string;
 }
 
+export interface ProfileStats {
+  id: string;
+  label: string;
+  devices: string[];
+  requests: number;
+  /** Mean size of served images (200 responses), bytes. */
+  avgImageBytes: number;
+  renderEvents: number;
+  fullRenders: number;
+  renderMs: LatencyStats;
+  /** Distinct images checked against the profile, and how many failed. */
+  imagesChecked: number;
+  imagesBad: number;
+  /** Fewest and most gray levels / colors seen in a checked image. */
+  levelsMin: number;
+  levelsMax: number;
+}
+
+export interface ScheduleStats {
+  /** Polls planned for the run, polls actually sent, polls that started over 2 s late. */
+  planned: number;
+  sent: number;
+  late: number;
+  maxLateMs: number;
+}
+
 export interface Analysis {
   assertions: Assertion[];
   devices: DeviceStats[];
+  profiles: ProfileStats[];
+  schedule: ScheduleStats;
   load: LoadStats;
   resources: ResourceSummary[];
   db: { startBytes: number; endBytes: number; walMaxBytes: number };
@@ -110,6 +156,8 @@ export interface Analysis {
 }
 
 const RENDER_SOURCES = new Set(['rendered', 'render-skipped', 'cache-fallback']);
+/** Dashboards with a datetime widget: their content changes every minute. */
+const CLOCK_DASHBOARDS = new Set<DashKey>(['DA', 'DC']);
 const isPoll = (r: RequestRecord): boolean => r.kind === 'poll' || r.kind === 'burst';
 
 export function percentile(values: number[], p: number): number {
@@ -180,14 +228,54 @@ export function analyze(run: RunData): Analysis {
       ok: e.type === 'dashboard-render-success',
     }));
   const maxDur = renderEvents.length ? Math.max(...renderEvents.map((e) => e.durMs)) : 0;
-  const eventsOf = (d: DeviceRuntime): RenderEvent[] =>
-    renderEvents.filter((e) => e.deviceId === d.id);
+  const medianDur = renderEvents.length
+    ? percentile(
+        renderEvents.map((e) => e.durMs),
+        50,
+      )
+    : 0;
+  const nScheduled = devices.filter((d) => d.mode === 'scheduled').length;
+  // A scheduler tick renders its due targets one after another, so a target can
+  // wait for the others of the same tick.
+  const tickSpan = Math.min(60_000, nScheduled * medianDur);
+  const idOf = (k: DashKey): number => scenario.dashboards[k];
+  const keyOfId = new Map<number, DashKey>(
+    (Object.entries(scenario.dashboards) as Array<[DashKey, number]>).map(([k, id]) => [id, k]),
+  );
+  const pairIds = (d: DeviceRuntime): number[] =>
+    d.altDashboardId !== undefined ? [d.dashboardId, d.altDashboardId] : [d.dashboardId];
+  /** The dashboard a device is showing at time `t`, following its schedule. */
+  const activeKeyAt = (d: DeviceRuntime, t: number): DashKey => {
+    let k = d.initialKey;
+    for (const sw of d.switches) if (sw.t <= t) k = sw.toKey;
+    return k;
+  };
+  const eventsOf = (d: DeviceRuntime, dashboardId?: number): RenderEvent[] =>
+    renderEvents.filter(
+      (e) => e.deviceId === d.id && (dashboardId === undefined || e.dashboardId === dashboardId),
+    );
+  const editMarks = run.marks.filter(
+    (m) => m.what.startsWith('edit') && m.dashboardId !== undefined,
+  );
+  /** Edits that changed what this device was showing when they happened. */
   const staleMarksFor = (d: DeviceRuntime): TimelineMark[] =>
-    run.marks.filter((m) => m.dashboardId === d.dashboardId && m.what.startsWith('edit'));
+    editMarks.filter((m) => idOf(activeKeyAt(d, m.t)) === m.dashboardId);
+  const switchesIn = (d: DeviceRuntime): ScheduleSwitch[] =>
+    d.switches.filter((x) => x.t >= run.startedAt && x.t <= run.endedAt);
   const polled = (d: DeviceRuntime): RequestRecord[] =>
     run.records.filter((r) => r.deviceKey === d.key && isPoll(r)).sort((a, b) => a.t - b.t);
-  const transitionsOf = (d: DeviceRuntime): CacheTransition[] =>
-    run.transitions.filter((t) => t.deviceId === d.id && t.dashboardId === d.dashboardId);
+  const transitionsOf = (d: DeviceRuntime, dashboardId?: number): CacheTransition[] =>
+    run.transitions.filter(
+      (t) =>
+        t.deviceId === d.id &&
+        (dashboardId === undefined
+          ? pairIds(d).includes(t.dashboardId)
+          : t.dashboardId === dashboardId),
+    );
+  /** True when the (dashboard, device) pair had never been rendered before `t`. */
+  const coldAt = (d: DeviceRuntime, dashboardId: number, t: number): boolean =>
+    !renderEvents.some((e) => e.deviceId === d.id && e.dashboardId === dashboardId && e.t < t);
+  const switchLimit = 2 * tick + tickSpan + 3 * maxDur + 10_000;
 
   // ── Per-device stats ───────────────────────────────────────────────────
   const deviceStats: DeviceStats[] = devices.map((d) => {
@@ -202,6 +290,7 @@ export function analyze(run: RunData): Analysis {
     return {
       key: d.key,
       mode: d.mode,
+      profileId: d.profile.id,
       requests: recs.length,
       s200: recs.filter((r) => r.status === 200).length,
       s304: recs.filter((r) => r.status === 304).length,
@@ -228,11 +317,21 @@ export function analyze(run: RunData): Analysis {
   for (const d of devices.filter((x) => x.mode === 'lazy')) {
     const recs = polled(d);
     const attempts = recs.filter((r) => r.source !== null && RENDER_SOURCES.has(r.source));
+    // A 503, a client timeout or a cache-fallback (the endpoint gave up waiting
+    // after its render timeout and served the previous image) means a render was
+    // started but did not finish in time; it keeps running and completes after
+    // the response, so it still belongs to that request.
+    const abandoned = recs.filter(
+      (r) => r.status === 503 || r.status === 0 || r.source === 'cache-fallback',
+    );
 
     // L-attrib: every render of a lazy device must be caused by one of its own requests.
     const TOL = 3_000;
+    const LATE_TOL = 20_000;
     const unmatched = eventsOf(d).filter(
-      (e) => !attempts.some((r) => r.t - TOL <= e.t && e.t <= r.t + r.latencyMs + TOL),
+      (e) =>
+        !attempts.some((r) => r.t - TOL <= e.t && e.t <= r.t + r.latencyMs + TOL) &&
+        !abandoned.some((r) => r.t - TOL <= e.t && e.t <= r.t + r.latencyMs + LATE_TOL),
     );
     add(
       `${d.key}-attrib`,
@@ -241,7 +340,8 @@ export function analyze(run: RunData): Analysis {
       `${eventsOf(d).length} render events, ${unmatched.length} not explained by a request of this device`,
     );
 
-    // L-floor: render checks are at least the floor apart (unless an edit made the cache stale).
+    // L-floor: render checks are at least the floor apart, except across an
+    // edit (the cache went stale) or a schedule switch (a different cache row).
     const checks: RequestRecord[] = [];
     for (const r of attempts.filter((x) => x.source !== 'cache-fallback')) {
       const prev = checks[checks.length - 1];
@@ -249,7 +349,7 @@ export function analyze(run: RunData): Analysis {
       if (prev && r.t < prev.t + prev.latencyMs + TOL) continue;
       checks.push(r);
     }
-    const marks = staleMarksFor(d);
+    const cuts = [...staleMarksFor(d).map((m) => m.t), ...switchesIn(d).map((x) => x.t)];
     let violations = 0;
     let pairs = 0;
     let minGap = Number.POSITIVE_INFINITY;
@@ -258,7 +358,9 @@ export function analyze(run: RunData): Analysis {
       const b = checks[i]!;
       const aEnd = a.t + a.latencyMs;
       const bEnd = b.t + b.latencyMs;
-      if (marks.some((m) => m.t > aEnd && m.t <= bEnd)) continue;
+      // From the start of the first request: a switch or edit while it was in
+      // flight already changes which cache row the next request reads.
+      if (cuts.some((c) => c > a.t && c <= bEnd)) continue;
       pairs++;
       const gap = bEnd - aEnd;
       minGap = Math.min(minGap, gap);
@@ -269,19 +371,38 @@ export function analyze(run: RunData): Analysis {
       `${d.key} (lazy): render checks respect the ${d.floorSeconds}s floor`,
       pairs === 0 ? 'skip' : violations === 0 ? 'pass' : 'fail',
       pairs === 0
-        ? 'fewer than two render checks observed'
+        ? 'fewer than two comparable render checks observed'
         : `${pairs} consecutive pairs, ${violations} closer than the floor, shortest gap ${(minGap / 1000).toFixed(1)}s`,
     );
 
     // L-stale: the first request after an edit renders, even inside the floor.
-    for (const m of marks) {
+    for (const m of staleMarksFor(d)) {
       const first = recs.find((r) => r.t >= m.t);
-      if (!first) continue;
+      if (!first || first.status === 0) continue;
+      // A schedule switch in between makes a different cache row answer.
+      if (switchesIn(d).some((x) => x.t > m.t && x.t <= first.t)) continue;
       add(
         `${d.key}-stale-${m.t}`,
         `${d.key} (lazy): first request after "${m.what}" renders a new image`,
         first.source === 'rendered' ? 'pass' : 'fail',
         `X-Render-Source=${first.source ?? 'none'} (HTTP ${first.status}) ${((first.t - m.t) / 1000).toFixed(1)}s after the edit`,
+      );
+    }
+
+    // L-switch: the first request after the schedule switches to a dashboard
+    // never rendered for this device must render it.
+    const sw = switchesIn(d);
+    for (const [i, s] of sw.entries()) {
+      const toId = idOf(s.toKey);
+      if (!coldAt(d, toId, s.t)) continue;
+      const first = recs.find((r) => r.t >= s.t);
+      const next = sw[i + 1];
+      if (!first || first.status === 0 || (next && first.t >= next.t)) continue;
+      add(
+        `${d.key}-switch-${s.t}`,
+        `${d.key} (lazy): first request after the schedule switch to ${s.toKey} renders it`,
+        first.source === 'rendered' ? 'pass' : 'fail',
+        `X-Render-Source=${first.source ?? 'none'} (HTTP ${first.status}) ${((first.t - s.t) / 1000).toFixed(1)}s after the switch`,
       );
     }
   }
@@ -290,69 +411,101 @@ export function analyze(run: RunData): Analysis {
   for (const d of devices.filter((x) => x.mode === 'scheduled')) {
     const recs = polled(d);
     const nonCache = recs.filter((r) => r.source !== null && RENDER_SOURCES.has(r.source));
-    const firstOk = recs.find((r) => r.status === 200);
-    const coldOnly = nonCache.length === 0 || (nonCache.length === 1 && nonCache[0] === firstOk);
+    // The endpoint may render once per dashboard the device has shown (a cold cache row).
+    const shown = new Set<DashKey>([d.initialKey, ...switchesIn(d).map((x) => x.toKey)]);
     add(
       `${d.key}-endpoint`,
-      `${d.key} (scheduled): /image serves the cache, rendering only on the cold start`,
-      coldOnly ? 'pass' : 'fail',
-      `${nonCache.length} responses triggered a render check (${nonCache.length === 1 ? 'the first request' : 'allowed: first request only'})`,
+      `${d.key} (scheduled): /image renders only on a cold cache row`,
+      nonCache.length <= shown.size ? 'pass' : 'fail',
+      `${nonCache.length} responses triggered a render check; ${shown.size} dashboard(s) shown, so at most ${shown.size} expected`,
     );
 
-    // S-cadence: gaps between scheduler render checks follow max(dashboard interval, floor).
-    const cadenceS = Math.max(DASHBOARD_SPECS[d.dashboardKey].refreshSeconds, d.floorSeconds);
-    const ev = eventsOf(d).sort((a, b) => a.t - b.t);
-    const marks = staleMarksFor(d);
-    const lower = cadenceS * 1000 - maxDur - 1_500;
-    const upper = cadenceS * 1000 + tick + 3 * maxDur + 5_000;
-
-    // S-cold: the cold start (first image) must cost exactly one render. The
-    // endpoint renders on the cache miss; the scheduler must then see a fresh
-    // row and leave it alone until the cadence elapses.
-    const first = ev[0];
-    const second = ev[1];
-    const coldPair =
-      first !== undefined &&
-      second !== undefined &&
-      first.t - run.startedAt < 30_000 &&
-      !marks.some((m) => m.t > first.t && m.t <= second.t);
-    add(
-      `${d.key}-cold`,
-      `${d.key} (scheduled): the cold start costs one render, not two`,
-      !coldPair ? 'pass' : second.t - first.t >= lower ? 'pass' : 'fail',
-      !coldPair
-        ? `${ev.length} render events in total, no early repeat`
-        : `second render ${((second.t - first.t) / 1000).toFixed(1)}s after the first (cadence ${cadenceS}s)`,
-    );
-
-    let pairs = 0;
-    let bad = 0;
+    // S-cold + S-cadence, one pair (dashboard, device) at a time.
+    const cuts = switchesIn(d).map((x) => x.t);
+    let cadencePairs = 0;
+    let cadenceBad = 0;
     const gaps: number[] = [];
-    for (let i = 1; i < ev.length; i++) {
-      const a = ev[i - 1]!;
-      const b = ev[i]!;
-      if (marks.some((m) => m.t > a.t && m.t <= b.t)) continue;
-      // Already judged by the cold-start check above.
-      if (i === 1 && coldPair) continue;
-      pairs++;
-      const gap = b.t - a.t;
-      gaps.push(gap);
-      if (gap < lower || gap > upper) bad++;
+    const bounds: string[] = [];
+    for (const pairId of pairIds(d)) {
+      const key = keyOfId.get(pairId)!;
+      const ev = eventsOf(d, pairId).sort((a, b) => a.t - b.t);
+      if (ev.length === 0) continue;
+      const cadenceS = Math.max(DASHBOARD_SPECS[key].refreshSeconds, d.floorSeconds);
+      const lower = cadenceS * 1000 - maxDur - 1_500;
+      const upper = cadenceS * 1000 + tick + tickSpan + 2 * maxDur + 5_000;
+      bounds.push(
+        `${key}: ${cadenceS}s in [${(lower / 1000).toFixed(0)}s, ${(upper / 1000).toFixed(0)}s]`,
+      );
+      const marks = editMarks.filter((m) => m.dashboardId === pairId);
+      const between = (a: number, b: number): boolean =>
+        marks.some((m) => m.t > a && m.t <= b) || cuts.some((c) => c > a && c <= b);
+
+      // The cold start of a pair must cost exactly one render. The endpoint
+      // renders on the cache miss; the scheduler must then see a fresh row and
+      // leave it alone until the cadence elapses.
+      const first = ev[0]!;
+      const second = ev[1];
+      const initial = d.initialKey === key;
+      const anchor = initial
+        ? run.startedAt
+        : (switchesIn(d).find((x) => x.toKey === key)?.t ?? run.startedAt);
+      const window = initial ? run.coldWindowMs : 60_000;
+      const coldPair =
+        second !== undefined && first.t - anchor < window && !between(first.t, second.t);
+      add(
+        `${d.key}-cold-${key}`,
+        `${d.key} (scheduled): the cold start of ${key} costs one render, not two`,
+        !coldPair ? 'pass' : second.t - first.t >= lower ? 'pass' : 'fail',
+        !coldPair
+          ? `${ev.length} render event(s), no early repeat`
+          : `second render ${((second.t - first.t) / 1000).toFixed(1)}s after the first (cadence ${cadenceS}s)`,
+      );
+
+      for (let i = 1; i < ev.length; i++) {
+        const a = ev[i - 1]!;
+        const b = ev[i]!;
+        if (between(a.t, b.t)) continue;
+        // Already judged by the cold-start check above.
+        if (i === 1 && coldPair) continue;
+        cadencePairs++;
+        const gap = b.t - a.t;
+        gaps.push(gap);
+        if (gap < lower || gap > upper) cadenceBad++;
+      }
     }
     add(
       `${d.key}-cadence`,
-      `${d.key} (scheduled): render checks every ~${cadenceS}s (max of dashboard interval and floor)`,
-      pairs === 0 ? 'skip' : bad === 0 ? 'pass' : 'fail',
-      pairs === 0
-        ? `run too short to observe two checks (needs more than ${cadenceS}s)`
-        : `${pairs} gaps, ${bad} outside [${(lower / 1000).toFixed(0)}s, ${(upper / 1000).toFixed(0)}s]; observed min ${(Math.min(...gaps) / 1000).toFixed(1)}s, median ${(percentile(gaps, 50) / 1000).toFixed(1)}s, max ${(Math.max(...gaps) / 1000).toFixed(1)}s`,
+      `${d.key} (scheduled): render checks follow max(dashboard interval, floor)`,
+      cadencePairs === 0 ? 'skip' : cadenceBad === 0 ? 'pass' : 'fail',
+      cadencePairs === 0
+        ? `run too short to observe two comparable checks (${bounds.join('; ')})`
+        : `${cadencePairs} gaps, ${cadenceBad} out of bounds (${bounds.join('; ')}); observed min ${(Math.min(...gaps) / 1000).toFixed(1)}s, median ${(percentile(gaps, 50) / 1000).toFixed(1)}s, max ${(Math.max(...gaps) / 1000).toFixed(1)}s`,
     );
 
+    // S-switch: after a schedule switch to a dashboard never rendered for this
+    // device, the scheduler (or the endpoint, on a miss) must render it soon.
+    for (const s of switchesIn(d)) {
+      const toId = idOf(s.toKey);
+      if (!coldAt(d, toId, s.t)) continue;
+      const ev = eventsOf(d, toId).find((e) => e.t >= s.t - 2_000);
+      if (!ev && run.endedAt - s.t < switchLimit) continue;
+      const delta = ev ? ev.t - s.t : null;
+      add(
+        `${d.key}-switch-${s.t}`,
+        `${d.key} (scheduled): schedule switch to ${s.toKey} is pre-warmed`,
+        delta !== null && delta <= switchLimit ? 'pass' : 'fail',
+        delta === null
+          ? 'no render of the new dashboard before the end of the run'
+          : `rendered ${(delta / 1000).toFixed(1)}s after the switch (limit ${(switchLimit / 1000).toFixed(0)}s)`,
+      );
+    }
+
     // S-stale: an edit makes the scheduler re-render within a couple of ticks.
-    const tr = transitionsOf(d);
-    for (const m of marks) {
-      const full = tr.find((t) => t.kind === 'full' && t.t >= m.t);
-      const allowed = 2 * tick + 3 * maxDur + 10_000;
+    const allowed = 2 * tick + tickSpan + 3 * maxDur + 10_000;
+    for (const m of staleMarksFor(d)) {
+      const full = transitionsOf(d, m.dashboardId!).find((t) => t.kind === 'full' && t.t >= m.t);
+      if (!full && run.endedAt - m.t < allowed) continue;
+      if (switchesIn(d).some((x) => x.t > m.t && x.t <= m.t + allowed)) continue;
       const delta = full ? full.t - m.t : null;
       add(
         `${d.key}-stale-${m.t}`,
@@ -365,20 +518,116 @@ export function analyze(run: RunData): Analysis {
     }
   }
 
+  // ── Schedule coverage ──────────────────────────────────────────────────
+  const chaoticDevices = devices.filter((d) => d.chaotic);
+  const switchCount = chaoticDevices.reduce((n, d) => n + switchesIn(d).length, 0);
+  add(
+    'schedule-coverage',
+    'The schedule switched the dashboard of the chaotic devices during the run',
+    chaoticDevices.length === 0 ? 'skip' : switchCount > 0 ? 'pass' : 'warn',
+    chaoticDevices.length === 0
+      ? 'no chaotic devices'
+      : switchCount > 0
+        ? `${switchCount} switches across ${chaoticDevices.length} devices (windows: ${[...new Set(chaoticDevices.map((d) => d.scheduleWindow))].join(', ')})`
+        : 'no schedule boundary fell inside this run, so switching was not exercised (run with alignment on, or a longer duration)',
+  );
+
   // ── Skip path: an unchanged dashboard should only be re-checked ─────────
   // A render check whose fingerprint matches the cached one skips the
-  // screenshot. If many checks happened and none was skipped, the dashboard
-  // data changes on every check (for example a widget stamping a timestamp).
-  for (const s of deviceStats) {
-    const checks = s.renderEvents;
-    if (checks < 4) continue;
+  // screenshot. If many repeat checks happened and none was skipped, the
+  // dashboard data changes on every check (for example a widget stamping a
+  // timestamp). Only repeat checks count: the first render of a (dashboard,
+  // device) pair can never be a skip, and neither can the render that follows
+  // an edit, which marks the cache stale on purpose.
+  for (const key of ['DA', 'DB', 'DC', 'DD'] as const) {
+    const id = idOf(key);
+    const marks = editMarks.filter((m) => m.dashboardId === id);
+    let repeats = 0;
+    let skipped = 0;
+    let afterEdit = 0;
+    const byDevice = new Map<number, CacheTransition[]>();
+    for (const t of run.transitions) {
+      if (t.dashboardId !== id) continue;
+      const list = byDevice.get(t.deviceId) ?? [];
+      list.push(t);
+      byDevice.set(t.deviceId, list);
+    }
+    for (const list of byDevice.values()) {
+      list.sort((x, y) => x.t - y.t);
+      let lastCheckT = 0;
+      for (const t of list) {
+        if (t.kind === 'first') {
+          lastCheckT = t.t;
+          continue;
+        }
+        if (t.kind !== 'full' && t.kind !== 'check') continue;
+        // An edit between the previous check and this render explains a full render.
+        const edited = marks.some((m) => m.t > lastCheckT - 2_000 && m.t <= t.t);
+        lastCheckT = t.t;
+        if (t.kind === 'check') {
+          repeats++;
+          skipped++;
+        } else if (edited) {
+          afterEdit++;
+        } else {
+          repeats++;
+        }
+      }
+    }
+    if (repeats < 4) continue;
+    if (CLOCK_DASHBOARDS.has(key)) {
+      // The clock changes the content every minute, so a full render on each
+      // check is the correct outcome, not a missed skip.
+      add(
+        `skip-path-${key}`,
+        `Dashboard ${key}: shows a clock, so every check re-renders (expected)`,
+        'skip',
+        `${repeats} repeat checks: ${repeats - skipped} full renders, ${skipped} skipped`,
+      );
+      continue;
+    }
     add(
-      `${s.key}-skip-path`,
-      `${s.key}: unchanged re-checks skip the screenshot`,
-      s.skippedChecks > 0 ? 'pass' : 'warn',
-      `${checks} render checks, ${s.fullRenders} full renders, ${s.skippedChecks} skipped`,
+      `skip-path-${key}`,
+      `Dashboard ${key}: unchanged re-checks skip the screenshot`,
+      skipped > 0 ? 'pass' : 'warn',
+      `${repeats} repeat checks (first renders and ${afterEdit} edit-induced renders excluded): ${repeats - skipped} full renders, ${skipped} skipped`,
     );
   }
+
+  // ── Served images match the device profile ──────────────────────────────
+  const profileOf = new Map(devices.map((d) => [d.key, d.profile]));
+  const imagesByProfile = new Map<string, Array<{ device: string; check: ImageCheck }>>();
+  for (const r of run.records) {
+    const pr = profileOf.get(r.deviceKey);
+    if (!r.image || !pr) continue;
+    const list = imagesByProfile.get(pr.id) ?? [];
+    list.push({ device: r.deviceKey, check: r.image });
+    imagesByProfile.set(pr.id, list);
+  }
+  for (const pr of [...new Map(devices.map((d) => [d.profile.id, d.profile])).values()]) {
+    const list = imagesByProfile.get(pr.id) ?? [];
+    const bad = list.filter((x) => !x.check.ok);
+    add(
+      `image-${pr.id}`,
+      `Images for ${pr.id} match the profile (size, format, color depth)`,
+      list.length === 0 ? 'skip' : bad.length === 0 ? 'pass' : 'fail',
+      list.length === 0
+        ? 'no image was validated'
+        : bad.length === 0
+          ? `${list.length} distinct images checked, e.g. ${list[0]!.check.summary}`
+          : `${bad.length} of ${list.length} images wrong; ${bad[0]!.device}: ${bad[0]!.check.problems.join('; ')}`,
+    );
+  }
+
+  // ── Planned versus actual request times ─────────────────────────────────
+  const sentPolls = run.records.filter((r) => r.kind === 'poll');
+  const lateness = sentPolls.filter((r) => r.plannedT !== undefined).map((r) => r.t - r.plannedT!);
+  const schedule: ScheduleStats = {
+    planned: run.config.plannedRequests,
+    sent: sentPolls.length,
+    late: lateness.filter((l) => l > 2_000).length,
+    maxLateMs: lateness.length ? Math.max(...lateness) : 0,
+  };
 
   // ── Global assertions ──────────────────────────────────────────────────
   const polls = run.records.filter(isPoll);
@@ -428,7 +677,7 @@ export function analyze(run: RunData): Analysis {
     `${orphanEvents.length} render events for the orphan dashboard`,
   );
 
-  const allowedPairs = new Set(devices.map((d) => `${d.dashboardId}:${d.id}`));
+  const allowedPairs = new Set(devices.flatMap((d) => pairIds(d).map((p) => `${p}:${d.id}`)));
   const strange = renderEvents.filter((e) => !allowedPairs.has(`${e.dashboardId}:${e.deviceId}`));
   add(
     'only-assigned-targets',
@@ -474,10 +723,11 @@ export function analyze(run: RunData): Analysis {
 
   const serverDownloads = run.events.filter((e) => e.type === 'image-download').length;
   const diff = Math.abs(serverDownloads - run.records.length);
+  const tolerance = Math.max(3, Math.ceil(run.records.length * 0.01));
   add(
     'client-server-consistency',
     'Client request count matches the server image-download events',
-    diff <= 3 ? 'pass' : 'fail',
+    diff <= tolerance ? 'pass' : 'fail',
     `client ${run.records.length}, server ${serverDownloads} (difference ${diff})`,
   );
 
@@ -561,7 +811,7 @@ export function analyze(run: RunData): Analysis {
   // ── Edit propagation (informational) ───────────────────────────────────
   const propagation: PropagationRow[] = [];
   for (const m of run.marks.filter((x) => x.what.startsWith('edit'))) {
-    for (const d of devices.filter((x) => x.dashboardId === m.dashboardId)) {
+    for (const d of devices.filter((x) => idOf(activeKeyAt(x, m.t)) === m.dashboardId)) {
       const recs = polled(d).filter((r) => r.status === 200);
       const before = [...recs].reverse().find((r) => r.t < m.t)?.etag ?? null;
       const fresh = recs.find((r) => r.t >= m.t && r.etag !== null && r.etag !== before);
@@ -598,9 +848,37 @@ export function analyze(run: RunData): Analysis {
     }
     heatmap[d.key] = row;
   }
+  // ── Per profile ────────────────────────────────────────────────────────
+  const profileIds = [...new Set(devices.map((d) => d.profile.id))];
+  const profiles: ProfileStats[] = profileIds.map((id) => {
+    const ds = devices.filter((d) => d.profile.id === id);
+    const recs = ds.flatMap((d) => polled(d));
+    const served = recs.filter((r) => r.status === 200 && r.bytes > 0).map((r) => r.bytes);
+    const ev = ds.flatMap((d) => eventsOf(d));
+    const stats = deviceStats.filter((s) => s.profileId === id);
+    const imgs = imagesByProfile.get(id) ?? [];
+    const lv = imgs.map((x) => x.check.levels).filter((n) => n > 0);
+    return {
+      id,
+      label: ds[0]!.profile.label,
+      devices: ds.map((d) => d.key),
+      requests: recs.length,
+      avgImageBytes: mean(served),
+      renderEvents: ev.length,
+      fullRenders: stats.reduce((n, s) => n + s.fullRenders, 0),
+      renderMs: latency(ev.map((e) => e.durMs)),
+      imagesChecked: imgs.length,
+      imagesBad: imgs.filter((x) => !x.check.ok).length,
+      levelsMin: lv.length ? Math.min(...lv) : 0,
+      levelsMax: lv.length ? Math.max(...lv) : 0,
+    };
+  });
+
   return {
     assertions,
     devices: deviceStats,
+    profiles,
+    schedule,
     load,
     resources,
     db: {

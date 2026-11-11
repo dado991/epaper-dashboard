@@ -1,5 +1,11 @@
 import type { Analysis, LatencyStats, RunData } from './analyze.js';
-import { DASHBOARD_SPECS } from './config.js';
+import {
+  configLines,
+  FLEET_HEADER,
+  fleetRows,
+  PROFILE_HEADER,
+  profileRows,
+} from './reportCommon.js';
 
 /**
  * Self-contained HTML report: inline CSS and SVG, no scripts, no network
@@ -197,48 +203,36 @@ export function renderHtml(run: RunData, a: Analysis, outDir: string): string {
   body.push(`<h2>Timeline</h2>`);
   body.push(timelineSvg(run));
 
-  body.push(`<h2>All checks</h2>`);
-  body.push(
+  const checksTable = (rows: typeof a.assertions): string =>
     table(
       ['Result', 'Check', 'Detail'],
-      a.assertions.map((x) => [
+      rows.map((x) => [
         `<span class="st ${x.status}">${LABEL[x.status]}</span>`,
         esc(x.title),
         esc(x.detail),
       ]),
       true,
-    ).replace(/<td><span class="st/g, '<td class="st"><span class="st'),
+    ).replace(/<td><span class="st/g, '<td class="st"><span class="st');
+  const notes = a.assertions.filter((x) => x.status === 'fail' || x.status === 'warn');
+  const rest = a.assertions.filter((x) => x.status === 'pass' || x.status === 'skip');
+  body.push(`<h2>All checks</h2>`);
+  if (notes.length > 0) body.push(checksTable(notes));
+  body.push(
+    `<details><summary>${rest.length} passed or skipped checks</summary>${checksTable(rest)}</details>`,
   );
 
   body.push(`<h2>Scenario</h2>`);
   body.push(
-    table(
-      [
-        'Device',
-        'Mode',
-        'Floor',
-        'Polls every',
-        'Dashboard',
-        'Dashboard refresh',
-        'Expected scheduler cadence',
-      ],
-      run.scenario.devices.map((d) => {
-        const refresh = DASHBOARD_SPECS[d.dashboardKey].refreshSeconds;
-        return [
-          d.key,
-          d.mode,
-          `${d.floorSeconds}s`,
-          `${d.pollSeconds}s`,
-          d.dashboardKey,
-          `${refresh}s`,
-          d.mode === 'scheduled' ? `${Math.max(refresh, d.floorSeconds)}s` : 'on demand',
-        ];
-      }),
-    ),
+    `<p>${configLines(run, a)
+      .map((l) => esc(l))
+      .join('<br>')}</p>`,
   );
+  body.push(table(FLEET_HEADER, fleetRows(run)));
   body.push(
-    `<p class="muted">Remote widgets: weather (Open-Meteo, Lucca) and a random picsum image. Dashboard refresh values under 15 min are written straight to the throwaway DB because the API refuses them.</p>`,
+    `<p class="muted">Devices marked * are chaotic: irregular request cadence plus a schedule that switches their dashboard to D during the run. Remote widgets: weather (Open-Meteo, Lucca) and a random picsum image. Dashboard refresh values under 15 min are written straight to the throwaway DB because the API refuses them.</p>`,
   );
+  body.push(`<h2>By profile</h2>`);
+  body.push(table(PROFILE_HEADER, profileRows(a)));
 
   body.push(`<h2>Per device</h2><p class="muted">Latencies: p50 / p95 / p99 / max in ms.</p>`);
   body.push(
@@ -414,7 +408,7 @@ export function renderHtml(run: RunData, a: Analysis, outDir: string): string {
 
   body.push(`<h2>Raw data</h2>`);
   body.push(
-    `<p>In <code>${esc(outDir)}</code>: <code>report.json</code>, <code>requests.csv</code>, <code>events.csv</code> (all trace events), <code>cache-transitions.csv</code>, <code>resources.csv</code>, <code>state.json</code> (final DB state, secrets removed), <code>backend.log</code>, <code>render.log</code>.</p>`,
+    `<p>In <code>${esc(outDir)}</code>: <code>report.json</code>, <code>plan.csv</code>, <code>requests.csv</code>, <code>events.csv</code> (all trace events), <code>cache-transitions.csv</code>, <code>resources.csv</code>, <code>state.json</code> (final DB state, secrets removed), <code>backend.log</code>, <code>render.log</code>.</p>`,
   );
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Render soak report</title><style>${CSS}</style></head><body><main>${body.join('\n')}</main></body></html>`;
