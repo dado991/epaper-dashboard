@@ -2,12 +2,11 @@ import { and, eq, inArray } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { recordEvent } from '../events/recorder.js';
-import {
-  markStaleForDashboards,
-  markThumbnailStaleForDashboards,
-} from '../render/cacheInvalidation.js';
+import { bumpRevisionForDashboards } from '../render/cacheInvalidation.js';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
 import { PREVIEW_DEVICE_LARGE } from '../render/pipeline.js';
+import { isStale, readRevision, sameRevision } from '../render/revisions.js';
+import { RerunSingleFlight } from '../render/singleFlight.js';
 import { getSlotCount } from './layoutTemplates.js';
 
 // ─── Error classes ──────────────────────────────────────────────────────────
@@ -183,18 +182,17 @@ export async function listDashboards(db: DbClient) {
     .select({
       dashboard: schema.dashboards,
       previewGeneratedAt: schema.dashboardPreviews.generatedAt,
-      previewStale: schema.dashboardPreviews.stale,
+      previewDashboardRev: schema.dashboardPreviews.dashboardRev,
     })
     .from(schema.dashboards)
     .leftJoin(
       schema.dashboardPreviews,
       eq(schema.dashboards.id, schema.dashboardPreviews.dashboardId),
     );
-
   return rows.map((r) => ({
     ...formatDashboard(r.dashboard),
     previewGeneratedAt: r.previewGeneratedAt ?? null,
-    previewStale: (r.previewStale ?? 0) === 1,
+    previewStale: computePreviewStale(r, r.dashboard.revision),
   }));
 }
 
@@ -203,7 +201,7 @@ export async function getDashboard(db: DbClient, id: number) {
     .select({
       dashboard: schema.dashboards,
       previewGeneratedAt: schema.dashboardPreviews.generatedAt,
-      previewStale: schema.dashboardPreviews.stale,
+      previewDashboardRev: schema.dashboardPreviews.dashboardRev,
     })
     .from(schema.dashboards)
     .leftJoin(
@@ -211,14 +209,26 @@ export async function getDashboard(db: DbClient, id: number) {
       eq(schema.dashboards.id, schema.dashboardPreviews.dashboardId),
     )
     .where(eq(schema.dashboards.id, id));
-
   const row = rows[0];
   if (!row) throw new DashboardNotFoundError(id);
   return {
     ...formatDashboard(row.dashboard),
     previewGeneratedAt: row.previewGeneratedAt ?? null,
-    previewStale: (row.previewStale ?? 0) === 1,
+    previewStale: computePreviewStale(row, row.dashboard.revision),
   };
+}
+
+/**
+ * Thumbnail staleness for the API: a dashboard without a thumbnail row is not
+ * reported stale (there is nothing to regenerate-on-view yet); a row is stale
+ * iff its stamp differs from the current dashboard revision.
+ */
+function computePreviewStale(
+  preview: { previewGeneratedAt: string | null; previewDashboardRev: number | null },
+  dashboardRevision: number,
+): boolean {
+  if (preview.previewGeneratedAt === null) return false;
+  return isStale({ dashboardRev: preview.previewDashboardRev ?? -1 }, dashboardRevision);
 }
 
 /**
@@ -240,6 +250,8 @@ export async function updateDashboard(
     previewStale: boolean;
   };
   removedSlots: number[];
+  /** True when the edit changed what the dashboard image looks like. */
+  visualChanged: boolean;
 }> {
   // Ensure the dashboard exists; keep the pre-update row so we can detect
   // whether a rendering-relevant field actually changed (cache invalidation).
@@ -276,8 +288,8 @@ export async function updateDashboard(
   // changed (Req 5.2). A name-only edit — or a refresh-interval-only edit,
   // which never alters the image, only scheduled cadence — marks nothing
   // (Req 5.4). `layoutId`, `orientation` and the box styles determine the
-  // rendered image. The list thumbnail is flagged stale under the same guard
-  // (lazy regeneration on the next preview.png GET; no render here).
+  // rendered image. The same bump also makes the list thumbnail stale (lazy
+  // regeneration on the next preview.png GET; no render here).
   const renderRelevantChanged =
     updated.layoutId !== before.layoutId ||
     updated.orientation !== before.orientation ||
@@ -285,11 +297,6 @@ export async function updateDashboard(
     updated.boxBorderWidth !== before.boxBorderWidth ||
     updated.boxBorderColor !== before.boxBorderColor ||
     updated.boxBackground !== before.boxBackground;
-  if (renderRelevantChanged) {
-    await markStaleForDashboards(db, [id]);
-    await markThumbnailStaleForDashboards(db, [id]);
-  }
-
   let removedSlots: number[] = [];
 
   // If the layout changed, remove slot assignments that are out of range for
@@ -316,17 +323,19 @@ export async function updateDashboard(
     }
   }
 
-  // Read the preview row last so a stale flag set above is reflected.
-  const preview = await db.query.dashboardPreviews.findFirst({
-    where: eq(schema.dashboardPreviews.dashboardId, id),
-  });
+  // Bump AFTER the slot cleanup: a render that reads the new revision must also
+  // see the cleaned-up slots, otherwise it would stamp the new revision on
+  // content that still has the removed slots.
+  const visualChanged = renderRelevantChanged || removedSlots.length > 0;
+  if (visualChanged) {
+    bumpRevisionForDashboards(db, [id]);
+  }
+  // Re-read so the returned revision-derived fields reflect the bump above.
+  const current = await getDashboard(db, id);
   return {
-    dashboard: {
-      ...formatDashboard(updated),
-      previewGeneratedAt: preview?.generatedAt ?? null,
-      previewStale: preview?.stale === 1,
-    },
+    dashboard: current,
     removedSlots,
+    visualChanged,
   };
 }
 
@@ -479,7 +488,7 @@ export async function assignWidgetToSlot(
   dashboardId: number,
   slotIndex: number,
   widgetId: number,
-): Promise<void> {
+): Promise<boolean> {
   const dashboard = await getDashboard(db, dashboardId);
 
   // Resolve the slot count from the dashboard's referenced layout's base
@@ -501,6 +510,14 @@ export async function assignWidgetToSlot(
   });
   if (!widget) throw new WidgetNotFoundError(widgetId);
 
+  // Re-assigning the same widget to the slot is not a visual change.
+  const current = await db.query.dashboardWidgets.findFirst({
+    where: and(
+      eq(schema.dashboardWidgets.dashboardId, dashboardId),
+      eq(schema.dashboardWidgets.slotIndex, slotIndex),
+    ),
+  });
+  if (current?.widgetId === widgetId) return false;
   // Upsert: delete existing + insert (SQLite doesn't support ON CONFLICT on
   // composite PKs well in Drizzle's insert API, so we delete first)
   await db
@@ -519,7 +536,8 @@ export async function assignWidgetToSlot(
   });
 
   // A slot's widget changed → the rendered image changes (Req 5.2).
-  await markStaleForDashboards(db, [dashboardId]);
+  bumpRevisionForDashboards(db, [dashboardId]);
+  return true;
 }
 
 /**
@@ -529,7 +547,7 @@ export async function removeWidgetFromSlot(
   db: DbClient,
   dashboardId: number,
   slotIndex: number,
-): Promise<void> {
+): Promise<boolean> {
   await getDashboard(db, dashboardId);
 
   const removed = await db
@@ -545,8 +563,10 @@ export async function removeWidgetFromSlot(
   // Only a real removal changes the rendered image; clearing an already-empty
   // slot marks nothing (Req 5.2, 5.4).
   if (removed.length > 0) {
-    await markStaleForDashboards(db, [dashboardId]);
+    bumpRevisionForDashboards(db, [dashboardId]);
+    return true;
   }
+  return false;
 }
 
 /**
@@ -585,7 +605,8 @@ export async function listDashboardWidgets(db: DbClient, dashboardId: number) {
  * refreshIntervalSeconds to refreshIntervalMinutes (matching the widget pattern).
  */
 function formatDashboard(row: typeof schema.dashboards.$inferSelect) {
-  const { refreshIntervalSeconds, ...rest } = row;
+  // `revision` is internal render bookkeeping, not part of the API.
+  const { refreshIntervalSeconds, revision: _revision, ...rest } = row;
   return {
     ...rest,
     refreshIntervalMinutes: Math.round(refreshIntervalSeconds / 60),
@@ -595,17 +616,17 @@ function formatDashboard(row: typeof schema.dashboards.$inferSelect) {
 // ─── Dashboard list-thumbnail preview (regenerable cache) ────────────────────
 
 /**
- * Module-level in-flight guard for persisted dashboard-preview regeneration,
+ * Module-level single-flight for persisted dashboard-preview regeneration,
  * keyed by dashboardId. Concurrent regenerate calls for the same dashboard join
- * the existing promise rather than starting a duplicate render. Mirrors the
- * widgets service's `regenerateInFlight` guard; independent of the
- * DashboardRenderer's own per-(dashboard,device) in-flight map.
+ * the running render, unless an edit happened since it started: then they share
+ * one follow-up render (rerun-if-outdated, see `RerunSingleFlight`). Independent
+ * of the DashboardRenderer's own per-(dashboard,device) single-flight.
  */
-const dashboardPreviewInFlight = new Map<number, Promise<void>>();
+const dashboardPreviewFlight = new RerunSingleFlight<void, number>(sameRevision);
 
-/** Exposed for testing: clears the dashboard-preview in-flight guard. */
+/** Exposed for testing: clears the dashboard-preview single-flight. */
 export function _clearDashboardPreviewInFlight(): void {
-  dashboardPreviewInFlight.clear();
+  dashboardPreviewFlight.clear();
 }
 
 /**
@@ -629,37 +650,53 @@ export async function regenerateDashboardPreview(
   db: DbClient,
   dashboardId: number,
   renderer: DashboardRenderer,
+  options: { postRestore?: boolean } = {},
 ): Promise<void> {
-  const existing = dashboardPreviewInFlight.get(dashboardId);
-  if (existing) return existing;
-
-  const work = (async () => {
-    try {
-      const image = await renderer.renderPreview(dashboardId, PREVIEW_DEVICE_LARGE);
-      if (!image) {
-        // Missing dashboard/layout or a render failure — renderPreview already
-        // logged the reason. Leave any existing preview row untouched.
-        return;
+  return dashboardPreviewFlight.run(
+    String(dashboardId),
+    () => readRevision(db, dashboardId),
+    async (revision) => {
+      // A restore that begins while this preview renders makes the result (and
+      // its revision stamp) belong to the old installation: drop it. Only the
+      // explicit post-restore pass (which runs under the active gate, after the
+      // apply) may persist while the gate is active; every other caller (e.g.
+      // regenerate-on-view) does nothing while a restore is running, because the
+      // apply may still wipe the table and reuse this dashboard id at revision 0.
+      // The guard check and the write below have no await in between; this relies
+      // on better-sqlite3 being synchronous.
+      const canPersist = renderer.restoreGuard(options.postRestore === true);
+      if (!canPersist()) return;
+      try {
+        const image = await renderer.renderPreview(dashboardId, PREVIEW_DEVICE_LARGE);
+        if (!image || !canPersist()) {
+          // Missing dashboard/layout or a render failure — renderPreview already
+          // logged the reason. Leave any existing preview row untouched.
+          return;
+        }
+        const generatedAt = new Date().toISOString();
+        await db
+          .insert(schema.dashboardPreviews)
+          .values({
+            dashboardId,
+            imageData: image,
+            generatedAt,
+            dashboardRev: revision,
+          })
+          .onConflictDoUpdate({
+            target: schema.dashboardPreviews.dashboardId,
+            set: {
+              imageData: image,
+              generatedAt,
+              dashboardRev: revision,
+            },
+          });
+      } catch {
+        // Fire-and-forget semantics: a persisted-preview failure must never break
+        // the triggering save/restore. The error is intentionally swallowed here
+        // (renderPreview logs render-level failures).
       }
-      const generatedAt = new Date().toISOString();
-      await db
-        .insert(schema.dashboardPreviews)
-        .values({ dashboardId, imageData: image, generatedAt, stale: 0 })
-        .onConflictDoUpdate({
-          target: schema.dashboardPreviews.dashboardId,
-          set: { imageData: image, generatedAt, stale: 0 },
-        });
-    } catch {
-      // Fire-and-forget semantics: a persisted-preview failure must never break
-      // the triggering save/restore. The error is intentionally swallowed here
-      // (renderPreview logs render-level failures).
-    } finally {
-      dashboardPreviewInFlight.delete(dashboardId);
-    }
-  })();
-
-  dashboardPreviewInFlight.set(dashboardId, work);
-  return work;
+    },
+  );
 }
 
 /** Default bound on a regenerate-on-view render (mirrors the image endpoint's 30 s). */

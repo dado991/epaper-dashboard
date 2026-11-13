@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import Fastify, { type FastifyInstance } from 'fastify';
 import { eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
-import { createTestDb } from '../../db/testHelpers.js';
+import { createTestDb, markPreviewsFresh, stalePreviewIds } from '../../db/testHelpers.js';
 import * as schema from '../../db/schema.js';
 import {
   assignWidgetToSlot,
@@ -30,12 +30,26 @@ import {
   LAYOUT_TEMPLATE_KEYS,
   type LayoutTemplateKey,
 } from './layoutTemplates.js';
-import type { DashboardRenderer } from '../render/dashboardRenderer.js';
+import { DashboardRenderer } from '../render/dashboardRenderer.js';
+import { RestoreGate } from '../backup/restoreGate.js';
 import { PREVIEW_DEVICE_LARGE, type DeviceRenderProfile } from '../render/pipeline.js';
 import { buildApp } from '../../app.js';
 import { registerDashboardRoutes } from './routes.js';
 import { cloneWidget, downloadWidgetImage, updateWidget } from '../widgets/service.js';
 import { createLayout, updateLayout } from '../layouts/service.js';
+import { bumpRevisionForDashboards } from '../render/cacheInvalidation.js';
+import { isStale, readRevision } from '../render/revisions.js';
+
+/** 1 when the dashboard's thumbnail row is behind the current revisions, else 0. */
+function previewStaleFlag(db: DbClient, dashboardId: number): 0 | 1 {
+  const row = db
+    .select()
+    .from(schema.dashboardPreviews)
+    .where(eq(schema.dashboardPreviews.dashboardId, dashboardId))
+    .get();
+  if (!row) throw new Error(`no dashboard_previews row for ${dashboardId}`);
+  return isStale(row, readRevision(db, dashboardId)) ? 1 : 0;
+}
 
 // imageStore resolves WIDGET_IMAGE_DIR at module import time. vi.hoisted runs
 // before the imports above, so the image tests below write to a throwaway dir
@@ -888,6 +902,7 @@ describe('dashboard service: persisted list-thumbnail preview', () => {
         calls.push({ dashboardId, profile });
         return image;
       },
+      restoreGuard: () => () => true,
     } as unknown as DashboardRenderer;
     return { renderer, calls };
   }
@@ -940,36 +955,26 @@ describe('dashboard service: persisted list-thumbnail preview', () => {
     expect(await previewRow(dashboard.id)).toBeUndefined();
   });
 
-  it('clears stale to 0 and updates bytes on a successful regeneration', async () => {
+  it('restamps the row (no longer stale) and updates bytes on a successful regeneration', async () => {
     const dashboard = await createSingle();
     await regenerateDashboardPreview(db, dashboard.id, stubRenderer(Buffer.from([1])).renderer);
     _clearDashboardPreviewInFlight();
-    await db
-      .update(schema.dashboardPreviews)
-      .set({ stale: 1 })
-      .where(eq(schema.dashboardPreviews.dashboardId, dashboard.id));
-    expect((await previewRow(dashboard.id))!.stale).toBe(1);
-
+    bumpRevisionForDashboards(db, [dashboard.id]);
+    expect(previewStaleFlag(db, dashboard.id)).toBe(1);
     await regenerateDashboardPreview(db, dashboard.id, stubRenderer(Buffer.from([7, 7])).renderer);
-
     const row = await previewRow(dashboard.id);
-    expect(row!.stale).toBe(0);
+    expect(previewStaleFlag(db, dashboard.id)).toBe(0);
     expect(Buffer.from(row!.imageData).equals(Buffer.from([7, 7]))).toBe(true);
   });
 
-  it('leaves a stale row intact (stale still 1) when the render returns null', async () => {
+  it('leaves a stale row intact (still stale) when the render returns null', async () => {
     const dashboard = await createSingle();
     await regenerateDashboardPreview(db, dashboard.id, stubRenderer(Buffer.from([1])).renderer);
     _clearDashboardPreviewInFlight();
-    await db
-      .update(schema.dashboardPreviews)
-      .set({ stale: 1 })
-      .where(eq(schema.dashboardPreviews.dashboardId, dashboard.id));
-
+    bumpRevisionForDashboards(db, [dashboard.id]);
     await regenerateDashboardPreview(db, dashboard.id, stubRenderer(null).renderer);
-
     const row = await previewRow(dashboard.id);
-    expect(row!.stale).toBe(1);
+    expect(previewStaleFlag(db, dashboard.id)).toBe(1);
     expect(Buffer.from(row!.imageData).equals(Buffer.from([1]))).toBe(true);
   });
 
@@ -1008,10 +1013,7 @@ describe('dashboard service: persisted list-thumbnail preview', () => {
     expect((await getDashboard(db, dashboard.id)).previewStale).toBe(false);
 
     // Stale row (stale = 1) → true.
-    await db
-      .update(schema.dashboardPreviews)
-      .set({ stale: 1 })
-      .where(eq(schema.dashboardPreviews.dashboardId, dashboard.id));
+    bumpRevisionForDashboards(db, [dashboard.id]);
     expect((await listDashboards(db))[0]!.previewStale).toBe(true);
     expect((await getDashboard(db, dashboard.id)).previewStale).toBe(true);
   });
@@ -1064,6 +1066,7 @@ describe('dashboard preview.png GET: regenerate-on-view', () => {
         if (behavior === 'hang') return new Promise<Buffer | null>(() => {});
         return behavior === 'ok' ? NEW_BYTES : null;
       },
+      restoreGuard: () => () => true,
     } as unknown as DashboardRenderer;
     return { renderer, calls: () => count };
   }
@@ -1079,7 +1082,9 @@ describe('dashboard preview.png GET: regenerate-on-view', () => {
         dashboardId: dashboard.id,
         imageData: OLD_BYTES,
         generatedAt: new Date().toISOString(),
-        stale: opts.stale,
+        // Fresh: built from the current revisions (0 in a new DB). Stale: the
+        // schema default stamps (-1), which never match.
+        ...(opts.stale === 0 ? { dashboardRev: 0 } : {}),
       });
     }
     return dashboard;
@@ -1092,10 +1097,7 @@ describe('dashboard preview.png GET: regenerate-on-view', () => {
   }
 
   async function staleOf(id: number) {
-    const row = await db.query.dashboardPreviews.findFirst({
-      where: eq(schema.dashboardPreviews.dashboardId, id),
-    });
-    return row?.stale;
+    return previewStaleFlag(db, id);
   }
 
   it('404s with zero renders when there is no preview row', async () => {
@@ -1206,14 +1208,12 @@ describe('dashboard thumbnail invalidation: bug condition (Property 1)', () => {
   const NEW_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 2, 2]);
 
   let db: DbClient;
-  let sqlite: ReturnType<typeof createTestDb>['sqlite'];
   let cleanup: () => void;
   let app: FastifyInstance | undefined;
 
   beforeEach(() => {
     const created = createTestDb();
     db = created.db;
-    sqlite = created.sqlite;
     cleanup = created.cleanup;
     _clearDashboardPreviewInFlight();
   });
@@ -1232,17 +1232,14 @@ describe('dashboard thumbnail invalidation: bug condition (Property 1)', () => {
         count += 1;
         return image;
       },
+      restoreGuard: () => () => true,
     } as unknown as DashboardRenderer;
     return { renderer, calls: () => count };
   }
 
-  /** Reads the raw `stale` column (undefined when the column does not exist). */
+  /** 1 when the thumbnail row is behind the current revisions, else 0. */
   function staleOf(dashboardId: number): unknown {
-    const row = sqlite
-      .prepare('SELECT * FROM dashboard_previews WHERE dashboard_id = ?')
-      .get(dashboardId) as Record<string, unknown> | undefined;
-    if (!row) throw new Error(`no dashboard_previews row for ${dashboardId}`);
-    return row.stale;
+    return previewStaleFlag(db, dashboardId);
   }
 
   /** Dashboard on a custom 2x1 layout placing one widget, with a fresh preview row. */
@@ -1454,6 +1451,7 @@ describe('dashboard thumbnail invalidation: preservation (Property 2)', () => {
         count += 1;
         return image;
       },
+      restoreGuard: () => () => true,
     } as unknown as DashboardRenderer;
     return { renderer, calls: () => count };
   }
@@ -1683,22 +1681,51 @@ describe('dashboard thumbnail invalidation: preservation (Property 2)', () => {
       expect(spy.calls()).toBe(0);
     });
 
-    it('dashboard save (PATCH), slot-assign and slot-remove keep the eager regeneration path', async () => {
+    it('only visual dashboard save / slot changes regenerate eagerly; non-visual ones start no render', async () => {
       const { dashboard, widget } = await createPlacedDashboard();
       const spy = stubRenderer(Buffer.from([7, 7, 7]));
       const { app: a, cookie } = await authedApp(spy.renderer);
-
-      // Dashboard save: even a name-only PATCH eagerly regenerates the thumbnail.
-      const patch = await a.inject({
-        method: 'PATCH',
-        url: `/api/dashboards/${dashboard.id}`,
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+      const patch = (payload: Record<string, unknown>) =>
+        a.inject({
+          method: 'PATCH',
+          url: `/api/dashboards/${dashboard.id}`,
+          headers: { cookie },
+          payload,
+        });
+      // Non-visual: name-only, interval-only, identical slot assignment.
+      expect((await patch({ name: 'Renamed via PATCH' })).statusCode).toBe(200);
+      expect((await patch({ refreshIntervalMinutes: 30 })).statusCode).toBe(200);
+      const same = await a.inject({
+        method: 'PUT',
+        url: `/api/dashboards/${dashboard.id}/widgets/0`,
         headers: { cookie },
-        payload: { name: 'Renamed via PATCH' },
+        payload: { widgetId: widget.id },
       });
-      expect(patch.statusCode).toBe(200);
+      expect(same.statusCode).toBe(204);
+      await settle();
+      expect(spy.calls()).toBe(0);
+      // Visual dashboard save.
+      expect((await patch({ boxBorderWidth: 3 })).statusCode).toBe(200);
       await vi.waitFor(() => expect(spy.calls()).toBe(1));
-
-      // Slot assign.
+      // Real slot remove.
+      const remove = await a.inject({
+        method: 'DELETE',
+        url: `/api/dashboards/${dashboard.id}/widgets/0`,
+        headers: { cookie },
+      });
+      expect(remove.statusCode).toBe(204);
+      await vi.waitFor(() => expect(spy.calls()).toBe(2));
+      // Removing an already-empty slot starts no render.
+      const removeEmpty = await a.inject({
+        method: 'DELETE',
+        url: `/api/dashboards/${dashboard.id}/widgets/0`,
+        headers: { cookie },
+      });
+      expect(removeEmpty.statusCode).toBe(204);
+      await settle();
+      expect(spy.calls()).toBe(2);
+      // Real slot assign.
       const assign = await a.inject({
         method: 'PUT',
         url: `/api/dashboards/${dashboard.id}/widgets/0`,
@@ -1706,17 +1733,7 @@ describe('dashboard thumbnail invalidation: preservation (Property 2)', () => {
         payload: { widgetId: widget.id },
       });
       expect(assign.statusCode).toBe(204);
-      await vi.waitFor(() => expect(spy.calls()).toBe(2));
-
-      // Slot remove.
-      const remove = await a.inject({
-        method: 'DELETE',
-        url: `/api/dashboards/${dashboard.id}/widgets/0`,
-        headers: { cookie },
-      });
-      expect(remove.statusCode).toBe(204);
       await vi.waitFor(() => expect(spy.calls()).toBe(3));
-
       const row = await db.query.dashboardPreviews.findFirst({
         where: eq(schema.dashboardPreviews.dashboardId, dashboard.id),
       });
@@ -1757,6 +1774,7 @@ describe('dashboard thumbnail invalidation: preservation property (Property 2, f
         count += 1;
         return image;
       },
+      restoreGuard: () => () => true,
     } as unknown as DashboardRenderer;
     return { renderer, calls: () => count };
   }
@@ -1894,17 +1912,12 @@ describe('dashboard thumbnail invalidation: wiring sites (dashboards, fan-out)',
   function stubRenderer() {
     return {
       renderPreview: async () => Buffer.from([1, 2, 3]),
+      restoreGuard: () => () => true,
     } as unknown as DashboardRenderer;
   }
 
   function staleIds(): number[] {
-    return (
-      sqlite.prepare('SELECT dashboard_id AS id FROM dashboard_previews WHERE stale = 1').all() as {
-        id: number;
-      }[]
-    )
-      .map((r) => r.id)
-      .sort((a, b) => a - b);
+    return stalePreviewIds(sqlite);
   }
 
   async function makeDashboard(layoutId: number, name: string) {
@@ -2003,7 +2016,7 @@ describe('dashboard thumbnail invalidation: wiring sites (dashboards, fan-out)',
           expect(staleIds()).toEqual([...using].sort((x, y) => x - y));
 
           // Layout fan-out: reset flags, then edit a custom layout shared by a subset.
-          sqlite.prepare('UPDATE dashboard_previews SET stale = 0').run();
+          markPreviewsFresh(sqlite);
           const custom = await createLayout(db, {
             name: `L-${Math.random()}`,
             basePresetKey: '2x1',
@@ -2011,7 +2024,7 @@ describe('dashboard thumbnail invalidation: wiring sites (dashboards, fan-out)',
           });
           const onCustom = dashboards.filter((_, i) => layoutPicks[i % layoutPicks.length] === 1);
           for (const d of onCustom) await updateDashboard(db, d.id, { layoutId: custom.id });
-          sqlite.prepare('UPDATE dashboard_previews SET stale = 0').run();
+          markPreviewsFresh(sqlite);
           await updateLayout(db, custom.id, {
             dividerPercentages: { columnSizes: [30, 70], rowSizes: [100] },
           });
@@ -2036,4 +2049,227 @@ describe('dashboard thumbnail invalidation: wiring sites (dashboards, fan-out)',
       { numRuns: 25 },
     );
   }, 60_000);
+});
+
+/**
+ * Thumbnail regeneration under concurrent edits (render-cache revisions):
+ * the same lost-update cases as the device images.
+ *
+ *   A  no thumbnail row yet, edit during the regeneration: the new row is behind.
+ *   B  existing row, edit during the regeneration: finishing does not hide the edit.
+ *   C  a regeneration requested after the edit does not join the pre-edit one: it
+ *      waits for one follow-up (several outdated callers share it).
+ */
+describe('dashboard thumbnail regeneration: concurrent edits are never lost', () => {
+  let db: DbClient;
+  let cleanup: () => void;
+
+  beforeEach(() => {
+    ({ db, cleanup } = createTestDb());
+    _clearDashboardPreviewInFlight();
+  });
+  afterEach(() => {
+    cleanup();
+  });
+
+  /** A renderer whose renderPreview calls are held until `release(i)` is called. */
+  function heldRenderer() {
+    const gates: Array<() => void> = [];
+    const entered: Array<() => void> = [];
+    const enteredPromises: Promise<void>[] = Array.from(
+      { length: 4 },
+      (_, i) => new Promise<void>((res) => (entered[i] = res)),
+    );
+    let calls = 0;
+    const holdFirst = new Set<number>();
+    const renderer = {
+      renderPreview: async () => {
+        const index = calls++;
+        entered[index]?.();
+        if (holdFirst.has(index)) {
+          await new Promise<void>((res) => (gates[index] = res));
+        }
+        return Buffer.from([index]);
+      },
+      restoreGuard: () => () => true,
+    } as unknown as DashboardRenderer;
+    return {
+      renderer,
+      hold: (i: number) => holdFirst.add(i),
+      entered: (i: number) => enteredPromises[i]!,
+      release: (i: number) => gates[i]?.(),
+      calls: () => calls,
+    };
+  }
+
+  async function arrange() {
+    const dashboard = await createDashboard(db, {
+      name: 'Dash',
+      layoutId: await builtinLayoutId(db, 'single'),
+      orientation: 'landscape',
+    });
+    const [widget] = await db
+      .insert(schema.widgets)
+      .values({ name: 'W', type: 'static_text', config: JSON.stringify({ text: 'before' }) })
+      .returning();
+    await assignWidgetToSlot(db, dashboard.id, 0, widget!.id);
+    return { dashboard, widget: widget! };
+  }
+
+  it('A: no row yet, edit during the regeneration: the stored row is behind the edit', async () => {
+    const { dashboard, widget } = await arrange();
+    const held = heldRenderer();
+    held.hold(0);
+    const regen = regenerateDashboardPreview(db, dashboard.id, held.renderer);
+    await held.entered(0);
+    await updateWidget(db, widget.id, { config: { text: 'after' } });
+    held.release(0);
+    await regen;
+    expect(previewStaleFlag(db, dashboard.id)).toBe(1);
+    // The next regeneration (e.g. regenerate-on-view) brings it up to date.
+    await regenerateDashboardPreview(db, dashboard.id, held.renderer);
+    expect(previewStaleFlag(db, dashboard.id)).toBe(0);
+  });
+
+  it('B: existing row, edit during the regeneration: finishing does not hide the edit', async () => {
+    const { dashboard, widget } = await arrange();
+    const held = heldRenderer();
+    await regenerateDashboardPreview(db, dashboard.id, held.renderer); // call 0, fresh row
+    await updateWidget(db, widget.id, { config: { text: 'middle' } });
+    held.hold(1);
+    const regen = regenerateDashboardPreview(db, dashboard.id, held.renderer);
+    await held.entered(1);
+    await updateWidget(db, widget.id, { config: { text: 'after' } });
+    held.release(1);
+    await regen;
+    expect(previewStaleFlag(db, dashboard.id)).toBe(1);
+  });
+
+  it('C: a regeneration requested after the edit waits for a follow-up render', async () => {
+    const { dashboard, widget } = await arrange();
+    const held = heldRenderer();
+    held.hold(0);
+    const first = regenerateDashboardPreview(db, dashboard.id, held.renderer);
+    await held.entered(0);
+    await updateWidget(db, widget.id, { config: { text: 'after' } });
+    const outdated = regenerateDashboardPreview(db, dashboard.id, held.renderer);
+    held.release(0);
+    await Promise.all([first, outdated]);
+    expect(held.calls()).toBe(2);
+    expect(previewStaleFlag(db, dashboard.id)).toBe(0);
+    const row = await db.query.dashboardPreviews.findFirst();
+    expect(Buffer.from(row!.imageData).equals(Buffer.from([1]))).toBe(true);
+  });
+
+  it('C: callers that are not outdated coalesce; outdated callers share one follow-up', async () => {
+    const { dashboard, widget } = await arrange();
+    const held = heldRenderer();
+    held.hold(0);
+    const first = regenerateDashboardPreview(db, dashboard.id, held.renderer);
+    await held.entered(0);
+    const joiner = regenerateDashboardPreview(db, dashboard.id, held.renderer);
+    await updateWidget(db, widget.id, { config: { text: 'after' } });
+    const o1 = regenerateDashboardPreview(db, dashboard.id, held.renderer);
+    const o2 = regenerateDashboardPreview(db, dashboard.id, held.renderer);
+    held.release(0);
+    await Promise.all([first, joiner, o1, o2]);
+    expect(held.calls()).toBe(2);
+  });
+});
+
+describe('dashboard thumbnail regeneration across a restore', () => {
+  let db: DbClient;
+  let cleanup: () => void;
+  let gate: RestoreGate;
+
+  beforeEach(() => {
+    ({ db, cleanup } = createTestDb());
+    _clearDashboardPreviewInFlight();
+    gate = new RestoreGate();
+  });
+  afterEach(() => {
+    cleanup();
+  });
+
+  /** A real renderer (real restore guard) whose renderPreview is held on demand. */
+  function gatedRenderer(hold: boolean) {
+    const renderer = new DashboardRenderer({
+      db,
+      internalRenderBaseUrl: 'http://localhost:8082',
+      fetcher: async () => Buffer.alloc(0),
+      restoreGate: gate,
+    });
+    let release!: () => void;
+    const released = new Promise<void>((res) => (release = res));
+    let entered!: () => void;
+    const enteredPromise = new Promise<void>((res) => (entered = res));
+    vi.spyOn(renderer, 'renderPreview').mockImplementation(async () => {
+      entered();
+      if (hold) await released;
+      return Buffer.from([5]);
+    });
+    return { renderer, release, entered: enteredPromise };
+  }
+
+  async function seedDashboard() {
+    return createDashboard(db, {
+      name: 'Dash',
+      layoutId: await builtinLayoutId(db, 'single'),
+      orientation: 'landscape',
+    });
+  }
+
+  it('a preview that began before the restore persists nothing after it', async () => {
+    const dashboard = await seedDashboard();
+    const held = gatedRenderer(true);
+    const regen = regenerateDashboardPreview(db, dashboard.id, held.renderer);
+    await held.entered;
+    gate.begin();
+    gate.end();
+    held.release();
+    await regen;
+    expect(await db.query.dashboardPreviews.findFirst()).toBeUndefined();
+  });
+
+  it('a preview that began before the restore persists nothing while the gate is still active', async () => {
+    const dashboard = await seedDashboard();
+    const held = gatedRenderer(true);
+    const regen = regenerateDashboardPreview(db, dashboard.id, held.renderer);
+    await held.entered;
+    gate.begin();
+    held.release();
+    await regen;
+    gate.end();
+    expect(await db.query.dashboardPreviews.findFirst()).toBeUndefined();
+  });
+
+  it('regenerate-on-view during the active gate renders and persists nothing', async () => {
+    const dashboard = await seedDashboard();
+    const held = gatedRenderer(false);
+    gate.begin();
+    await regenerateDashboardPreview(db, dashboard.id, held.renderer);
+    gate.end();
+    expect(held.renderer.renderPreview).not.toHaveBeenCalled();
+    expect(await db.query.dashboardPreviews.findFirst()).toBeUndefined();
+  });
+  it('a view started under the gate cannot stamp pre-restore bytes on a reused id', async () => {
+    const dashboard = await seedDashboard();
+    const held = gatedRenderer(true);
+    // Restore begins first; a view then starts under the gate (not the post-restore pass).
+    gate.begin();
+    const view = regenerateDashboardPreview(db, dashboard.id, held.renderer);
+    held.release();
+    await view;
+    gate.end();
+    expect(await db.query.dashboardPreviews.findFirst()).toBeUndefined();
+  });
+  it('the post-restore pass (started under the active gate) may persist', async () => {
+    const dashboard = await seedDashboard();
+    gate.begin();
+    const { renderer } = gatedRenderer(false);
+    await regenerateDashboardPreview(db, dashboard.id, renderer, { postRestore: true });
+    gate.end();
+    const row = await db.query.dashboardPreviews.findFirst();
+    expect(row?.dashboardId).toBe(dashboard.id);
+  });
 });

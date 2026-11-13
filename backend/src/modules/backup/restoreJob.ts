@@ -194,6 +194,22 @@ export interface RestoreInput {
 const JOBS = new Map<string, RestoreJobRecord>();
 
 /**
+ * True from {@link startRestore} until the job's `finally` runs (also after a
+ * validation failure or a `needs-confirmation` stop). The gate only becomes
+ * active at the quiesce step, so this is what refuses a second restore that
+ * was accepted while the first one was still validating or snapshotting.
+ */
+let restoreRunning = false;
+
+/** Thrown by {@link startRestore} when another restore job is still running. */
+export class RestoreAlreadyRunningError extends Error {
+  constructor() {
+    super('A restore is already in progress');
+    this.name = 'RestoreAlreadyRunningError';
+  }
+}
+
+/**
  * Returns the restore job with the given id, or `undefined` when unknown.
  * Backs the `GET /api/restore/:jobId` status endpoint (Req 13.2).
  */
@@ -455,6 +471,7 @@ async function runRestore(
     // never freeze the installation (Req 12.1). `end()` is safe even if the
     // gate was never begun (e.g. a pre-quiesce failure).
     restoreGate.end();
+    restoreRunning = false;
     try {
       await resumeScheduler();
     } catch {
@@ -472,8 +489,13 @@ async function runRestore(
  * @param deps  injected dependencies (handles, gate, dirs, hooks)
  * @param input the uploaded archive bytes + the lenient-assets flag
  * @returns the new job's id
+ * @throws {RestoreAlreadyRunningError} when another restore job is still running
  */
 export function startRestore(deps: RestoreDeps, input: RestoreInput): string {
+  if (restoreRunning) {
+    throw new RestoreAlreadyRunningError();
+  }
+  restoreRunning = true;
   const id = randomUUID();
   const job: RestoreJobRecord = {
     id,

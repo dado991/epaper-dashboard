@@ -38,6 +38,7 @@ import { findDeviceByToken } from '../devices/service.js';
 import { recordEvent } from '../events/recorder.js';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
 import type { ImageFormat } from '../render/pipeline.js';
+import { isStale, readRevision } from '../render/revisions.js';
 import type { RestoreGateLike } from '../backup/routes.js';
 import { resolveDashboardForPage } from '../scheduler/scheduleResolution.js';
 
@@ -184,8 +185,9 @@ export function registerImageServingRoutes(
       //   • LAZY ('lazy') — the image endpoint keeps the cache fresh on demand.
       //     It runs a synchronous render check when ANY of these hold:
       //       1. No cache row                     → render, then serve (Req 7.1).
-      //       2. The row is flagged `stale`        → render even within the floor
-      //          (an edit invalidated the cache — Req 7.2).
+      //       2. The row is stale (its revision stamp differs from the current
+      //          dashboard revision) → render even within the
+      //          floor (an edit invalidated the cache — Req 7.2).
       //       3. The last check is floor-old       → render, then serve (Req 7.1).
       //          (now − (checkedAt ?? generatedAt) >= minRenderIntervalSeconds)
       //     Otherwise it serves the existing cache as-is, no render (Req 7.3) —
@@ -197,6 +199,10 @@ export function registerImageServingRoutes(
       //     the first scheduled tick) triggers a synchronous render so the device
       //     isn't left with nothing. Staleness and interval are the scheduler's
       //     job, not the endpoint's.
+      //     Consequence (decided, kept): after an edit a scheduled device's request
+      //     still gets the pre-edit image until the next scheduler tick re-renders
+      //     the row that is now behind the revision. Only lazy devices (and
+      //     direct renderNow callers) are coherent at the moment of the request.
       //
       // In-flight coalescing is preserved: `renderer.renderNow(dashboardId,
       // device.id)` coalesces concurrent (dashboard, device) renders via its
@@ -206,7 +212,7 @@ export function registerImageServingRoutes(
       const isScheduled = device.renderMode === 'scheduled';
 
       // Lazy cadence predicate (Req 7.1–7.3):
-      //   !row || row.stale || age(row.checkedAt ?? row.generatedAt) >= floor
+      //   !row || stale(row) || age(row.checkedAt ?? row.generatedAt) >= floor
       //
       // Age is measured from `checked_at` (the last render check — full or skip),
       // falling back to `generated_at` when `checked_at` is null (Req 6.6). An
@@ -214,7 +220,7 @@ export function registerImageServingRoutes(
       // re-render than to serve against a bad timestamp).
       const lazyShouldRender = (): boolean => {
         if (!cacheRow) return true;
-        if (cacheRow.stale) return true;
+        if (isStale(cacheRow, readRevision(db, dashboardId))) return true;
         const referenceTs = cacheRow.checkedAt ?? cacheRow.generatedAt;
         const referenceMs = new Date(referenceTs).getTime();
         if (Number.isNaN(referenceMs)) return true;
@@ -245,14 +251,15 @@ export function registerImageServingRoutes(
       const generatedAtBefore = cacheRow?.generatedAt ?? null;
 
       if (shouldRender && renderer) {
+        let timer: NodeJS.Timeout | undefined;
         try {
-          // Race the (coalesced) render against the configured timeout.
+          // Race the (coalesced) render against the configured timeout. The bound
+          // covers the running render plus, if an edit happened since it started,
+          // the follow-up render this request waits for.
           const renderPromise = renderer.renderNow(dashboardId, device.id);
-
           const timeoutPromise = new Promise<never>((_, reject) => {
-            setTimeout(() => reject(new Error('Render timeout')), renderTimeoutMs);
+            timer = setTimeout(() => reject(new Error('Render timeout')), renderTimeoutMs);
           });
-
           const renderResult = await Promise.race([renderPromise, timeoutPromise]);
 
           // Re-read the cache row (renderNow persists to render_cache internally).
@@ -267,10 +274,15 @@ export function registerImageServingRoutes(
         } catch (err) {
           renderSource = 'cache-fallback';
           request.log.error(`On-demand render failed for dashboard ${dashboardId}: ${err}`);
+          // A render that finished right at the boundary may have persisted a
+          // newer row; serve that rather than the one read before the render.
+          cacheRow = await readCacheRow();
           // Fall through. If a (stale) cache row still exists, we prefer serving
           // it over a 503 below — a stale image beats no image when a refresh
           // render fails. If there is no cache at all, the guard below returns
           // 503.
+        } finally {
+          clearTimeout(timer);
         }
       }
 

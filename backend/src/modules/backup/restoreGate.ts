@@ -1,3 +1,11 @@
+/** The part of the gate the renderer needs: active flag plus restore counter. */
+export interface RestoreGenerationGate {
+  /** True while a restore is in progress. */
+  readonly isActive: boolean;
+  /** Changes whenever a restore begins; lets in-flight renders detect a restore. */
+  readonly generation: number;
+}
+
 /**
  * Process-wide quiesce flag for the Backup & Restore feature (Req 9).
  *
@@ -18,12 +26,21 @@
  * orchestrator (`begin()`/`end()`), read via {@link RestoreGate.isActive}. Its
  * structural shape satisfies the `RestoreGateLike` interface in
  * `routes.ts` (`{ readonly isActive: boolean }`).
+ *
+ * It also counts restores ({@link RestoreGate.generation}) so the
+ * `DashboardRenderer` can drop a render that began before a restore.
  */
-export class RestoreGate {
+export class RestoreGate implements RestoreGenerationGate {
   private active = false;
+  private gen = 0;
 
-  /** Activate the gate — a restore is now applying live data (Req 9.4). */
+  /**
+   * Activate the gate — a restore is now applying live data (Req 9.4). Also
+   * bumps {@link generation} so work that started before this restore can tell
+   * it must not persist its result afterwards.
+   */
   begin(): void {
+    this.gen += 1;
     this.active = true;
   }
 
@@ -39,5 +56,10 @@ export class RestoreGate {
   /** True while a restore is in progress and dependents must stand down. */
   get isActive(): boolean {
     return this.active;
+  }
+
+  /** Number of restores begun so far; changes whenever a restore begins. */
+  get generation(): number {
+    return this.gen;
   }
 }

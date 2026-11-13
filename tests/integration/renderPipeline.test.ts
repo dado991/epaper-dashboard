@@ -31,7 +31,12 @@ interface CacheRow {
 
 async function cacheRow(dashboardId: number, deviceId: number): Promise<CacheRow | undefined> {
   const rows = await sqlInBackend<CacheRow>(
-    'SELECT data_hash, generated_at, checked_at, stale, fingerprint FROM render_cache WHERE dashboard_id = ? AND device_id = ?',
+    // `stale` is computed from the revision stamp (there is no stored flag).
+    `SELECT rc.data_hash, rc.generated_at, rc.checked_at, rc.fingerprint,
+       (rc.dashboard_rev != da.revision) AS stale
+     FROM render_cache rc
+     JOIN dashboards da ON da.id = rc.dashboard_id
+     WHERE rc.dashboard_id = ? AND rc.device_id = ?`,
     [dashboardId, deviceId],
   );
   return rows[0];
@@ -44,7 +49,7 @@ describe('render pipeline', () => {
   let lazyDevice: { id: number; token: string };
   let scheduledDevice: { id: number; token: string };
 
-  /** Change the widget text: a rendering-relevant edit that marks caches stale. */
+  /** Change the widget text: a rendering-relevant edit that makes caches stale (bumps the dashboard revision). */
   async function editWidgetText(text: string): Promise<void> {
     await api.json('PATCH', `/api/widgets/${widgetId}`, { config: { text } }, 200);
   }
@@ -227,7 +232,7 @@ describe('render pipeline', () => {
     expect(new Date(after!.checked_at!).getTime()).toBeGreaterThan(Date.now() - 60_000);
   }, 60_000);
 
-  it('lazy: an edit marks the cache stale and the next poll serves the new image', async () => {
+  it('lazy: an edit makes the cache stale and the next poll serves the new image', async () => {
     const before = await cacheRow(dashboardId, lazyDevice.id);
 
     await editWidgetText('Edited text, lazy');

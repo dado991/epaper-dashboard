@@ -17,7 +17,6 @@
 
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
-import { and, eq } from 'drizzle-orm';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import {
@@ -505,12 +504,15 @@ export function computeDataHash(data: Buffer): string {
  *
  * This is the full-render persist path: it writes the image and `data_hash`,
  * sets `generated_at = checked_at = now`, records the Render_Fingerprint, and
- * clears the stale flag (`stale = 0`) — Req 6.4, 6.5, 6.6. The skip path (equal
- * fingerprint on a non-stale row) does NOT call this; it only touches
- * `checked_at` elsewhere.
+ * stamps the dashboard revision the render started from (`revision`, read before
+ * any data) — Req 6.4, 6.5, 6.6. Staleness is computed from that stamp, so an edit that
+ * landed during the render leaves the row behind instead of being cleared. The
+ * skip path (equal fingerprint on a current row) does NOT call this; it only
+ * touches `checked_at` elsewhere.
  *
  * @param fingerprint - The Render_Fingerprint of the inputs that produced this
  *   image, stored so a later unchanged render can skip the screenshot.
+ * @param revision - Dashboard revision read at the start of the render, stamped on the row.
  * @returns true on success, false on failure.
  */
 export async function persistRenderCache(
@@ -520,6 +522,7 @@ export async function persistRenderCache(
   imageData: Buffer,
   dataHash: string,
   fingerprint: string,
+  revision: number,
   logger?: { error: (msg: string, err?: unknown) => void },
 ): Promise<boolean> {
   try {
@@ -527,37 +530,21 @@ export async function persistRenderCache(
     // image was both regenerated and checked now (Req 6.4, 6.6).
     const now = new Date().toISOString();
 
-    // Check if a row exists for this (dashboardId, deviceId) pair.
-    const existing = await db.query.renderCache.findFirst({
-      where: and(
-        eq(schema.renderCache.dashboardId, dashboardId),
-        eq(schema.renderCache.deviceId, deviceId),
-      ),
-    });
-
-    if (existing) {
-      await db
-        .update(schema.renderCache)
-        .set({ imageData, dataHash, generatedAt: now, checkedAt: now, fingerprint, stale: 0 })
-        .where(
-          and(
-            eq(schema.renderCache.dashboardId, dashboardId),
-            eq(schema.renderCache.deviceId, deviceId),
-          ),
-        );
-    } else {
-      await db.insert(schema.renderCache).values({
-        dashboardId,
-        deviceId,
-        imageData,
-        dataHash,
-        generatedAt: now,
-        checkedAt: now,
-        fingerprint,
-        stale: 0,
+    const stamps = {
+      imageData,
+      dataHash,
+      generatedAt: now,
+      checkedAt: now,
+      fingerprint,
+      dashboardRev: revision,
+    };
+    await db
+      .insert(schema.renderCache)
+      .values({ dashboardId, deviceId, ...stamps })
+      .onConflictDoUpdate({
+        target: [schema.renderCache.dashboardId, schema.renderCache.deviceId],
+        set: stamps,
       });
-    }
-
     return true;
   } catch (err) {
     logger?.error(
@@ -580,6 +567,9 @@ export async function persistRenderCache(
  *
  * @param fingerprint - The Render_Fingerprint of the inputs that produced this
  *   screenshot; persisted so a later unchanged render can skip the screenshot.
+ * @param revision - Dashboard revision read before the render's data reads; stamped on the row.
+ * @param shouldPersist - Optional last-moment guard; when it returns false nothing is
+ *   persisted and null is returned (used to drop renders that span a restore).
  * @returns The final encoded image buffer, or null if the pipeline fails.
  */
 export async function processAndCacheRender(
@@ -589,15 +579,22 @@ export async function processAndCacheRender(
   deviceProfile: DeviceRenderProfile,
   screenshotPng: Buffer,
   fingerprint: string,
+  revision: number,
   logger?: { error: (msg: string, err?: unknown) => void },
+  shouldPersist?: () => boolean,
 ): Promise<Buffer | null> {
   try {
     // 1. Convert the whole raster once and encode to the device's image format
     //    via the shared convert-and-encode helper.
     const encoded = await convertForProfile(screenshotPng, deviceProfile);
 
-    // 2. Hash the encoded bytes and persist per (dashboardId, deviceId).
+    // 2. Hash the encoded bytes and persist per (dashboardId, deviceId). The
+    //    guard runs right before the (synchronous) write with no await between,
+    //    so a restore cannot slip in after the check.
     const dataHash = computeDataHash(encoded);
+    if (shouldPersist && !shouldPersist()) {
+      return null;
+    }
     const persisted = await persistRenderCache(
       db,
       dashboardId,
@@ -605,6 +602,7 @@ export async function processAndCacheRender(
       encoded,
       dataHash,
       fingerprint,
+      revision,
       logger,
     );
 

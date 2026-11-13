@@ -112,6 +112,43 @@ describe('exportBackup', () => {
     expect(embedded).toEqual(result.manifest);
   });
 
+  it('never writes the dashboard render revision into the archive', async () => {
+    seed(db, imageDir);
+    db.insert(schema.devices)
+      .values({
+        name: 'Dev',
+        deviceTokenHash: 'tok',
+        resolutionWidth: 800,
+        resolutionHeight: 480,
+        orientation: 'landscape',
+      })
+      .run();
+    db.insert(schema.settings)
+      .values({
+        adminUsername: 'admin',
+        adminPasswordHash: 'x',
+        timezone: 'UTC',
+        unitSystem: 'metric',
+      })
+      .run();
+    // Non-default counter, so a leaking column would be visible.
+    db.update(schema.dashboards).set({ revision: 4 }).run();
+    const result = await exportBackup(db, {
+      widgetImageDir: imageDir,
+      appVersion: '1.2.3',
+      schemaMarker: 'x',
+    });
+    const unzipped = unzipSync(new Uint8Array(result.archive));
+    for (const kind of ['settings', 'dashboards', 'devices'] as const) {
+      const rows = JSON.parse(textDecode(unzipped[DATA_FILE_PATHS[kind]]!)) as Array<
+        Record<string, unknown>
+      >;
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        expect(Object.keys(row)).not.toContain('revision');
+      }
+    }
+  });
   it('includes a present widget-image asset with a matching checksum', async () => {
     const { widgetId, imageBytes } = seed(db, imageDir);
     writeFileSync(path.join(imageDir, '1.png'), imageBytes);

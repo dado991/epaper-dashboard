@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
-import { createTestDb } from '../../db/testHelpers.js';
+import { createTestDb, markPreviewsFresh, stalePreviewIds } from '../../db/testHelpers.js';
 import type { DbClient } from '../../db/client.js';
 import {
   LAYOUT_TEMPLATES,
@@ -707,14 +707,8 @@ describe('updateLayout flags dashboard thumbnails stale', () => {
     };
     const users = [await mk('A', layout.id), await mk('B', layout.id)];
     const unrelated = await mk('C', single!.id);
-    const staleIds = () =>
-      (
-        sqlite
-          .prepare('SELECT dashboard_id AS id FROM dashboard_previews WHERE stale = 1')
-          .all() as { id: number }[]
-      )
-        .map((r) => r.id)
-        .sort((a, b) => a - b);
+    markPreviewsFresh(sqlite);
+    const staleIds = () => stalePreviewIds(sqlite);
     return { ...created, layout, users, unrelated, staleIds, db: tdb };
   }
 

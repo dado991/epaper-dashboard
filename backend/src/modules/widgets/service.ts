@@ -8,7 +8,7 @@ import { providerHasDailyQuota } from './providers/index.js';
 export { classifyDataSource, type WidgetDataSource } from './dataSource.js';
 import { copyImage, deleteImage } from './imageStore.js';
 import { downloadAndStoreImage } from './imageDownload.js';
-import { markStaleForWidget, markThumbnailStaleForWidget } from '../render/cacheInvalidation.js';
+import { bumpRevisionForWidget } from '../render/cacheInvalidation.js';
 import { recordEvent } from '../events/recorder.js';
 import type { Logger } from '../../logger.js';
 import type { RenderFetcher } from '../render/dashboardRenderer.js';
@@ -69,6 +69,17 @@ function getSourceUrl(config: unknown): string | undefined {
   return typeof cfg.sourceUrl === 'string' ? cfg.sourceUrl : undefined;
 }
 
+/** `src|contentHash` of a widget's last stored image data, or null. */
+function imageIdentity(lastDataJson: string | null): string | null {
+  if (!lastDataJson) return null;
+  try {
+    const d = JSON.parse(lastDataJson) as { src?: unknown; contentHash?: unknown };
+    return `${String(d.src)}|${String(d.contentHash)}`;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Downloads, validates, and stores an image for a static_image widget in url
  * mode, used by the STANDALONE callers (create-time download,
@@ -109,10 +120,14 @@ export async function downloadWidgetImage(
   try {
     const { src, contentHash } = await downloadAndStoreImage(db, widgetId, sourceUrl, log);
 
-    // Re-read the alt so lastDataJson mirrors what the provider fetch returns.
+    // Re-read the row after the network operation, immediately before writing
+    // the new lastDataJson. The no-op decision (same bytes, e.g. name-only edit)
+    // is based on this fresh identity, not a pre-download snapshot, so an
+    // overlapping download that already changed the image cannot suppress a bump.
     const currentRow = await db.query.widgets.findFirst({
       where: eq(schema.widgets.id, widgetId),
     });
+    const previousIdentity = imageIdentity(currentRow?.lastDataJson ?? null);
     const alt =
       currentRow &&
       (() => {
@@ -141,8 +156,10 @@ export async function downloadWidgetImage(
     // (Req 5.2). This is the create-time / background / preview-regen path, NOT
     // the render-time fetch step (that path is handled by the fingerprint, so
     // it must not mark stale — Req 5.4).
-    await markStaleForWidget(db, widgetId);
-    await markThumbnailStaleForWidget(db, widgetId);
+    // Only a changed image (src or content hash) is a visual change.
+    if (previousIdentity !== `${src}|${contentHash}`) {
+      bumpRevisionForWidget(db, widgetId);
+    }
 
     log.debug({ widgetId, src }, 'Download complete');
   } catch (err) {
@@ -652,8 +669,7 @@ export async function updateWidget(
   const typeChanged = updated!.type !== existing.type;
   const configChanged = typeof updates.config === 'string' && updates.config !== existing.config;
   if (typeChanged || configChanged) {
-    await markStaleForWidget(db, id);
-    await markThumbnailStaleForWidget(db, id);
+    bumpRevisionForWidget(db, id);
   }
 
   // Look up existing preview timestamp (new preview is generated async)

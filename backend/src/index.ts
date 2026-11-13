@@ -98,6 +98,7 @@ async function main(): Promise<void> {
     internalRenderBaseUrl,
     fetcher: createHttpFetcher(renderServiceUrl),
     logger: rendererLogger,
+    restoreGate,
   });
 
   // Create module child logger for image downloads (Requirement 4.1)

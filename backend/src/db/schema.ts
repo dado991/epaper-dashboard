@@ -43,6 +43,11 @@ export const dashboards = sqliteTable('dashboards', {
   // the DB level; the non-null invariant (Req 9.1) is enforced at the service
   // layer (every create/update sets a validated `layoutId`).
   layoutId: integer('layout_id').references(() => layouts.id),
+  // Render revision: bumped (revision = revision + 1) by every edit that changes
+  // the dashboard's visual output. Cached images and thumbnails record the value
+  // they were built from; staleness is computed by comparison, never stored.
+  // Not part of the backup format (restored rows start at 0).
+  revision: integer('revision').notNull().default(0),
 });
 
 /**
@@ -234,9 +239,10 @@ export const renderCache = sqliteTable(
     // until the first check; cadence falls back to `generated_at` when null
     // (Req 6.1, 6.6).
     checkedAt: text('checked_at'),
-    // Boolean 0/1. Set to 1 when an edit affects this cached image; cleared on
-    // the next full render. Default not-stale (Req 5.1).
-    stale: integer('stale').notNull().default(0),
+    // dashboards.revision read BEFORE the render's data reads. The row is stale
+    // iff it differs from the current value (see render/revisions.ts). Default -1
+    // never matches a real revision, so a row without a stamp is stale.
+    dashboardRev: integer('dashboard_rev').notNull().default(-1),
   },
   (table) => [primaryKey({ columns: [table.dashboardId, table.deviceId] })],
 );
@@ -266,9 +272,9 @@ export const dashboardPreviews = sqliteTable('dashboard_previews', {
     .references(() => dashboards.id, { onDelete: 'cascade' }),
   imageData: blob('image_data', { mode: 'buffer' }).notNull(),
   generatedAt: text('generated_at').notNull(),
-  // Boolean 0/1. Set to 1 when an edit affects this dashboard's thumbnail;
-  // cleared on the next successful regeneration. Default not-stale.
-  stale: integer('stale').notNull().default(0),
+  // dashboards.revision the thumbnail was built from; stale iff it differs from
+  // the current value.
+  dashboardRev: integer('dashboard_rev').notNull().default(-1),
 });
 
 /**

@@ -5,6 +5,7 @@ import { createTestDb } from '../../db/testHelpers.js';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { findDeviceByToken } from './service.js';
+import { isStale, readRevision } from '../render/revisions.js';
 
 const SESSION_SECRET = 'test-secret-at-least-32-characters-long';
 
@@ -505,7 +506,7 @@ describe('device management routes', () => {
       }
     });
 
-    it('updates jpegQuality and marks the cached images stale', async () => {
+    it('updates jpegQuality and leaves the cached images non-stale (picked up via fingerprint)', async () => {
       const created = await create({ imageFormat: 'jpeg', jpegQuality: 80 });
       const { id } = created.json();
       const dashboardId = await insertDashboard(db, 'landscape');
@@ -515,6 +516,8 @@ describe('device management routes', () => {
         imageData: Buffer.from([1]),
         dataHash: 'h',
         generatedAt: new Date().toISOString(),
+        // Built from the current revision (0 for a new dashboard).
+        dashboardRev: 0,
       });
       const bad = await app.inject({
         method: 'PATCH',
@@ -532,7 +535,10 @@ describe('device management routes', () => {
       expect(resp.statusCode).toBe(200);
       expect(resp.json().jpegQuality).toBe(40);
       const row = await db.query.renderCache.findFirst();
-      expect(row!.stale).toBe(1);
+      // A device profile edit bumps nothing; the fingerprint covers the profile.
+      const revision = readRevision(db, dashboardId);
+      expect(revision).toBe(0);
+      expect(isStale(row!, revision)).toBe(false);
     });
   });
 

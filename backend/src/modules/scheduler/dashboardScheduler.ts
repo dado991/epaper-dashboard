@@ -12,7 +12,7 @@
  *
  * Dueness (Req 8.1) runs a Render_Check for a scheduled target WHEN:
  * - there is no `render_cache` row (never rendered), OR
- * - the row is stale (an edit marked it — fires even within the cadence floor;
+ * - the row is stale (an edit bumped the dashboard revision it was not built from — fires even within the cadence floor;
  *   Req 5.1–5.3), OR
  * - `now − checkedAt ≥ max(Dashboard_Interval, Device_Floor)` — the age of the
  *   last Render_Check against the effective cadence.
@@ -40,6 +40,7 @@ import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { and, eq } from 'drizzle-orm';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
+import { isStale, readRevision } from '../render/revisions.js';
 import type { RestoreGateLike } from '../backup/routes.js';
 import { resolveDashboardForPage } from './scheduleResolution.js';
 
@@ -90,7 +91,7 @@ export function isDashboardDue(
  *
  * A scheduled (dashboard, device) target is due when:
  * - there is no cache row (`cacheRow` is null/undefined — never rendered), OR
- * - the row is stale (an edit marked it — fires even within the cadence floor;
+ * - the row is stale (an edit bumped the dashboard revision it was not built from — fires even within the cadence floor;
  *   Req 5.1–5.3), OR
  * - its age is due: `now − (checkedAt ?? generatedAt) ≥ intervalSeconds`
  *   (Req 6.6 fallback), where `intervalSeconds = max(Dashboard_Interval,
@@ -102,16 +103,17 @@ export function isDashboardDue(
  */
 export function isTargetDue(
   cacheRow:
-    | Pick<typeof schema.renderCache.$inferSelect, 'stale' | 'checkedAt' | 'generatedAt'>
+    | Pick<typeof schema.renderCache.$inferSelect, 'dashboardRev' | 'checkedAt' | 'generatedAt'>
     | null
     | undefined,
+  revision: number,
   intervalSeconds: number,
   now: Date = new Date(),
 ): boolean {
   if (!cacheRow) {
     return true;
   }
-  if (cacheRow.stale) {
+  if (isStale(cacheRow, revision)) {
     return true;
   }
   return isDashboardDue(cacheRow.checkedAt ?? cacheRow.generatedAt, intervalSeconds, now);
@@ -293,7 +295,7 @@ export class DashboardScheduler {
           // targets are rendered one after another, so a tick can run for a
           // while. Meanwhile another path (a device fetching /image on a cache
           // miss, a manual refresh) may have rendered this target, or an edit
-          // may have marked it stale. A row read at the start of the tick would
+          // may have bumped a revision. A row read at the start of the tick would
           // render the first case twice and miss the second until the next tick.
           const cacheRow = await this.db.query.renderCache.findFirst({
             where: and(
@@ -302,8 +304,11 @@ export class DashboardScheduler {
             ),
           });
 
+          // Current revision is read after the row (synchronously): an edit in
+          // between only makes the row look behind, which costs one render.
+          const revision = readRevision(this.db, dashboardId);
           // Age against the moment of the decision, for the same reason.
-          if (!isTargetDue(cacheRow, effectiveIntervalSeconds, new Date())) {
+          if (!isTargetDue(cacheRow, revision, effectiveIntervalSeconds, new Date())) {
             continue;
           }
 

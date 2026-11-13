@@ -69,6 +69,7 @@ describe('regenerateAllPreviews (post-restore pass)', () => {
         dashboardCalls.push(dashboardId);
         return FAKE_PNG;
       },
+      restoreGuard: () => () => true,
     } as unknown as DashboardRenderer;
     return { renderer, dashboardCalls };
   }
@@ -136,6 +137,7 @@ describe('regenerateAllPreviews (post-restore pass)', () => {
         if (dashboardId === dBad) throw new Error('boom');
         return FAKE_PNG;
       },
+      restoreGuard: () => () => true,
     } as unknown as DashboardRenderer;
     const { options } = widgetPreviewOptions();
 

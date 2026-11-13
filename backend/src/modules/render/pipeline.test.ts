@@ -528,6 +528,8 @@ describe('computeDataHash', () => {
 // persistRenderCache — per (dashboardId, deviceId)
 // ---------------------------------------------------------------------------
 
+const REV = 3;
+
 describe('persistRenderCache', () => {
   let cleanup: (() => void) | undefined;
 
@@ -546,7 +548,15 @@ describe('persistRenderCache', () => {
     const imageData = Buffer.from('fake png data');
     const dataHash = computeDataHash(imageData);
 
-    const ok = await persistRenderCache(db, dashboardId, deviceId, imageData, dataHash, 'fp-1');
+    const ok = await persistRenderCache(
+      db,
+      dashboardId,
+      deviceId,
+      imageData,
+      dataHash,
+      'fp-1',
+      REV,
+    );
     expect(ok).toBe(true);
 
     const cached = await db.query.renderCache.findFirst({
@@ -559,10 +569,11 @@ describe('persistRenderCache', () => {
     expect(cached!.dataHash).toBe(dataHash);
     expect(cached!.imageData).toEqual(imageData);
     expect(cached!.generatedAt).toBeTruthy();
-    // Full persist also records the fingerprint, sets checked_at, clears stale.
+    // Full persist also records the fingerprint, sets checked_at and stamps the
+    // revision the render started from.
     expect(cached!.fingerprint).toBe('fp-1');
     expect(cached!.checkedAt).toBeTruthy();
-    expect(cached!.stale).toBe(0);
+    expect(cached!.dashboardRev).toBe(REV);
   });
 
   it('updates the existing row for the same (dashboardId, deviceId) pair', async () => {
@@ -573,11 +584,11 @@ describe('persistRenderCache', () => {
     const deviceId = await insertDevice(db);
 
     const img1 = Buffer.from('image v1');
-    await persistRenderCache(db, dashboardId, deviceId, img1, computeDataHash(img1), 'fp-1');
+    await persistRenderCache(db, dashboardId, deviceId, img1, computeDataHash(img1), 'fp-1', REV);
 
     const img2 = Buffer.from('image v2');
     const hash2 = computeDataHash(img2);
-    const ok = await persistRenderCache(db, dashboardId, deviceId, img2, hash2, 'fp-2');
+    const ok = await persistRenderCache(db, dashboardId, deviceId, img2, hash2, 'fp-2', REV);
     expect(ok).toBe(true);
 
     const rows = await db.query.renderCache.findMany({
@@ -620,6 +631,7 @@ describe('processAndCacheRender (end-to-end)', () => {
       monoProfile(),
       screenshot,
       'fp-e2e',
+      REV,
     );
 
     expect(result).not.toBeNull();
@@ -661,6 +673,7 @@ describe('processAndCacheRender (end-to-end)', () => {
       monoProfile(),
       screenshot,
       'fp-fk',
+      REV,
     );
 
     expect(result).toBeNull();
@@ -692,6 +705,7 @@ describe('processAndCacheRender (end-to-end)', () => {
       monoProfile(),
       Buffer.from('not a png'),
       'fp-malformed',
+      REV,
     );
 
     expect(result).toBeNull();
@@ -745,6 +759,7 @@ describe('processAndCacheRender (end-to-end)', () => {
               monoProfile({ conversionAlgorithm: algoA, imageFormat: 'png' }),
               screenshot,
               'fp-a',
+              REV,
             );
             const resultB = await processAndCacheRender(
               db,
@@ -757,6 +772,7 @@ describe('processAndCacheRender (end-to-end)', () => {
               }),
               screenshot,
               'fp-b',
+              REV,
             );
 
             expect(resultA).not.toBeNull();

@@ -129,7 +129,22 @@ function readLogicalData(db: DbClient): LogicalData {
     settings,
     appConfig,
     layouts: db.select().from(schema.layouts).all(),
-    dashboards: db.select().from(schema.dashboards).all(),
+    // Explicit projection: dashboards.revision is local render-cache bookkeeping
+    // and must never enter an archive.
+    dashboards: db
+      .select({
+        id: schema.dashboards.id,
+        name: schema.dashboards.name,
+        orientation: schema.dashboards.orientation,
+        boxBorderStyle: schema.dashboards.boxBorderStyle,
+        boxBorderWidth: schema.dashboards.boxBorderWidth,
+        boxBorderColor: schema.dashboards.boxBorderColor,
+        boxBackground: schema.dashboards.boxBackground,
+        refreshIntervalSeconds: schema.dashboards.refreshIntervalSeconds,
+        layoutId: schema.dashboards.layoutId,
+      })
+      .from(schema.dashboards)
+      .all(),
     widgets: db.select().from(schema.widgets).all(),
     devices: db.select().from(schema.devices).all(),
     devicePages: db.select().from(schema.devicePages).all(),

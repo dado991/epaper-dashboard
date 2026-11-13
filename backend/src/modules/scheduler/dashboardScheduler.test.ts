@@ -38,6 +38,7 @@ import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import { DashboardScheduler, isDashboardDue, isTargetDue } from './dashboardScheduler.js';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
+import { bumpRevisionForDashboards } from '../render/cacheInvalidation.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -130,7 +131,7 @@ async function seedScheduledTarget(
  *
  * `generatedAt` sets `generated_at`. Optional `extras` sets the Phase 3
  * `checked_at` (the primary cadence timestamp; falls back to `generated_at`
- * when null — Req 6.6) and the `stale` flag (0/1).
+ * when null — Req 6.6) and whether the row is stale (1 = behind the current revisions).
  */
 async function seedRenderCache(
   db: DbClient,
@@ -146,7 +147,9 @@ async function seedRenderCache(
     dataHash: 'fake-hash',
     generatedAt,
     checkedAt: extras.checkedAt ?? null,
-    stale: extras.stale ?? 0,
+    // Fresh rows carry the current revisions (all 0 in a new test DB); a stale
+    // row keeps the schema default stamps (-1), which never match.
+    ...(extras.stale ? {} : { dashboardRev: 0 }),
   });
 }
 
@@ -225,6 +228,9 @@ describe('isDashboardDue', () => {
 // ---------------------------------------------------------------------------
 
 describe('isTargetDue (Req 8.1)', () => {
+  const REV = 0;
+  const CURRENT = { dashboardRev: 0 };
+  const BEHIND = { dashboardRev: -1 };
   /**
    * **Validates: Requirement 8.1**
    *
@@ -237,44 +243,46 @@ describe('isTargetDue (Req 8.1)', () => {
   const now = new Date();
 
   it('is due when the cache row is missing (null)', () => {
-    expect(isTargetDue(null, 3600, now)).toBe(true);
+    expect(isTargetDue(null, REV, 3600, now)).toBe(true);
   });
 
   it('is due when the cache row is missing (undefined)', () => {
-    expect(isTargetDue(undefined, 3600, now)).toBe(true);
+    expect(isTargetDue(undefined, REV, 3600, now)).toBe(true);
   });
 
   it('is due when the row is stale, even well within the cadence floor', () => {
     const justChecked = new Date(now.getTime() - 1_000).toISOString();
     // Age ~1s, interval 3600s → not due by age, but stale forces due.
     expect(
-      isTargetDue({ stale: 1, checkedAt: justChecked, generatedAt: justChecked }, 3600, now),
+      isTargetDue({ ...BEHIND, checkedAt: justChecked, generatedAt: justChecked }, REV, 3600, now),
     ).toBe(true);
   });
 
   it('is due when checkedAt age >= interval', () => {
     const old = new Date(now.getTime() - 3600 * 1000).toISOString();
-    expect(isTargetDue({ stale: 0, checkedAt: old, generatedAt: old }, 3600, now)).toBe(true);
+    expect(isTargetDue({ ...CURRENT, checkedAt: old, generatedAt: old }, REV, 3600, now)).toBe(
+      true,
+    );
   });
 
   it('is not due when fresh and not stale', () => {
     const recent = new Date(now.getTime() - 60 * 1000).toISOString();
-    expect(isTargetDue({ stale: 0, checkedAt: recent, generatedAt: recent }, 3600, now)).toBe(
-      false,
-    );
+    expect(
+      isTargetDue({ ...CURRENT, checkedAt: recent, generatedAt: recent }, REV, 3600, now),
+    ).toBe(false);
   });
 
   it('falls back to generatedAt for the age when checkedAt is null (Req 6.6)', () => {
     const oldGenerated = new Date(now.getTime() - 4000 * 1000).toISOString();
     // checkedAt null → use generatedAt (4000s old) ≥ 3600 → due.
-    expect(isTargetDue({ stale: 0, checkedAt: null, generatedAt: oldGenerated }, 3600, now)).toBe(
-      true,
-    );
+    expect(
+      isTargetDue({ ...CURRENT, checkedAt: null, generatedAt: oldGenerated }, REV, 3600, now),
+    ).toBe(true);
 
     const recentGenerated = new Date(now.getTime() - 60 * 1000).toISOString();
     // checkedAt null → use generatedAt (60s old) < 3600 → not due.
     expect(
-      isTargetDue({ stale: 0, checkedAt: null, generatedAt: recentGenerated }, 3600, now),
+      isTargetDue({ ...CURRENT, checkedAt: null, generatedAt: recentGenerated }, REV, 3600, now),
     ).toBe(false);
   });
 
@@ -283,7 +291,12 @@ describe('isTargetDue (Req 8.1)', () => {
     const recentChecked = new Date(now.getTime() - 60 * 1000).toISOString();
     // generatedAt is old but checkedAt is recent → use checkedAt → not due.
     expect(
-      isTargetDue({ stale: 0, checkedAt: recentChecked, generatedAt: oldGenerated }, 3600, now),
+      isTargetDue(
+        { ...CURRENT, checkedAt: recentChecked, generatedAt: oldGenerated },
+        REV,
+        3600,
+        now,
+      ),
     ).toBe(false);
   });
 });
@@ -400,7 +413,7 @@ describe('DashboardScheduler', () => {
 
       const renderer = createMockRenderer(async (dashboardId) => {
         if (dashboardId === t1.dashboard.id) {
-          await db.update(schema.renderCache).set({ stale: 1 });
+          bumpRevisionForDashboards(db, [t2.dashboard.id]);
         }
         return Buffer.from('ok');
       });

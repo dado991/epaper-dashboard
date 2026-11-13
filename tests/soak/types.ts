@@ -110,7 +110,7 @@ export interface CacheTransition {
   t: number;
   dashboardId: number;
   deviceId: number;
-  /** first: row appeared · full: generated_at moved · check: only checked_at moved · stale: stale flag set */
+  /** first: row appeared · full: generated_at moved · check: only checked_at moved · stale: row went behind the current dashboard revision (an edit bumped it) */
   kind: 'first' | 'full' | 'check' | 'stale';
 }
 

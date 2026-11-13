@@ -24,3 +24,30 @@ export function createTestDb(): { db: DbClient; sqlite: Database.Database; clean
     },
   };
 }
+
+/**
+ * Ids of `dashboard_previews` rows whose revision stamp differs from the current
+ * dashboard revision (i.e. stale thumbnails), sorted ascending.
+ */
+export function stalePreviewIds(sqlite: Database.Database): number[] {
+  return (
+    sqlite
+      .prepare(
+        `SELECT p.dashboard_id AS id FROM dashboard_previews p
+         JOIN dashboards d ON d.id = p.dashboard_id
+         WHERE p.dashboard_rev != d.revision
+         ORDER BY p.dashboard_id`,
+      )
+      .all() as { id: number }[]
+  ).map((r) => r.id);
+}
+
+/** Stamps every `dashboard_previews` row with the current dashboard revision (all fresh). */
+export function markPreviewsFresh(sqlite: Database.Database): void {
+  sqlite
+    .prepare(
+      `UPDATE dashboard_previews SET
+         dashboard_rev = (SELECT revision FROM dashboards d WHERE d.id = dashboard_previews.dashboard_id)`,
+    )
+    .run();
+}

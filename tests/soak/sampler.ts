@@ -102,7 +102,7 @@ export class Sampler {
     try {
       state.render_cache = this.db
         .prepare(
-          'SELECT dashboard_id, device_id, data_hash, fingerprint, generated_at, checked_at, stale, length(image_data) AS image_bytes FROM render_cache',
+          'SELECT dashboard_id, device_id, data_hash, fingerprint, generated_at, checked_at, dashboard_rev, length(image_data) AS image_bytes FROM render_cache',
         )
         .all();
     } catch {
@@ -154,7 +154,12 @@ export class Sampler {
     try {
       const rows = this.db
         .prepare(
-          'SELECT dashboard_id AS d, device_id AS v, generated_at AS g, checked_at AS c, stale AS s FROM render_cache',
+          // Staleness is computed, not stored: a row is stale when its revision
+          // stamp differs from the current dashboard revision.
+          `SELECT rc.dashboard_id AS d, rc.device_id AS v, rc.generated_at AS g, rc.checked_at AS c,
+             (rc.dashboard_rev != COALESCE(da.revision, -2)) AS s
+           FROM render_cache rc
+           LEFT JOIN dashboards da ON da.id = rc.dashboard_id`,
         )
         .all() as Array<{ d: number; v: number; g: string; c: string | null; s: number }>;
       const t = Date.now();

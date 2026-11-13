@@ -106,7 +106,7 @@ export async function regenerateAllPreviews(
 
   await runPooled(dashboards, concurrency, async (d) => {
     try {
-      await regenerateDashboardPreview(db, d.id, opts.renderer);
+      await regenerateDashboardPreview(db, d.id, opts.renderer, { postRestore: true });
     } catch (err) {
       logger?.warn(`Post-restore: dashboard ${d.id} preview regeneration failed: ${String(err)}`);
     }

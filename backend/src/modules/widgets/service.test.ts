@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as schema from '../../db/schema.js';
-import { createTestDb } from '../../db/testHelpers.js';
+import { createTestDb, markPreviewsFresh, stalePreviewIds } from '../../db/testHelpers.js';
 import { createDashboard, assignWidgetToSlot } from '../dashboards/service.js';
 import {
   createWidget,
@@ -239,14 +239,9 @@ describe('updateWidget flags dashboard thumbnails stale', () => {
     const user = await mkDash('Uses target', target.id);
     const unrelated = await mkDash('Uses other', other.id);
     const unplaced = await mkWidget('Unplaced');
-    const staleIds = () =>
-      (
-        sqlite
-          .prepare('SELECT dashboard_id AS id FROM dashboard_previews WHERE stale = 1')
-          .all() as { id: number }[]
-      ).map((r) => r.id);
+    const staleIds = () => stalePreviewIds(sqlite);
     // assignWidgetToSlot may fire-and-forget a preview regen; reset to a known baseline.
-    sqlite.prepare('UPDATE dashboard_previews SET stale = 0').run();
+    markPreviewsFresh(sqlite);
     return { db, target, unplaced, user, unrelated, staleIds };
   }
 

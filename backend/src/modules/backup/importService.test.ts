@@ -353,6 +353,29 @@ describe('applyRestore', () => {
     expect(devices.some((d) => d.id === 30)).toBe(false);
   });
 
+  it('restores an archive without any render-revision field: dashboard revision takes the DB default and render_cache is wiped', async () => {
+    // The row builders model the archive format, which carries no revision
+    // field (an archive written before render revisions existed looks the same).
+    seedBaseline(sqlite);
+    sqlite.prepare('UPDATE dashboards SET revision = 7 WHERE id = 10').run();
+    sqlite
+      .prepare(
+        `INSERT INTO render_cache (dashboard_id, device_id, image_data, data_hash, generated_at,
+           dashboard_rev)
+         VALUES (10, 30, X'0102', 'h', '2025-01-01T00:00:00.000Z', 7)`,
+      )
+      .run();
+    const data = distinctBackup();
+    expect(Object.keys(data.dashboards[0]!)).not.toContain('revision');
+
+    await applyRestore(sqlite, db, data, new Map(), { widgetImageDir: imageDir });
+
+    const dashboards = db.select().from(schema.dashboards).all();
+    expect(dashboards.length).toBeGreaterThan(0);
+    expect(dashboards.every((d) => d.revision === 0)).toBe(true);
+    const rc = sqlite.prepare('SELECT COUNT(*) AS n FROM render_cache').get() as { n: number };
+    expect(rc.n).toBe(0);
+  });
   it('places staged widget-image assets into the live dir after a successful apply (Req 10.6)', async () => {
     seedBaseline(sqlite);
     const data = emptyData();

@@ -98,11 +98,13 @@ export function entityKindsForVersion(version: number): readonly EntityKind[] {
   return ENTITY_INSERT_ORDER;
 }
 
-// Row types mirror the Drizzle `$inferSelect` types from db/schema.ts.
+// Row types mirror the Drizzle `$inferSelect` types from db/schema.ts, except
+// dashboards, which omit the render `revision` counter: it is local render-cache
+// bookkeeping, never part of an archive (a restored row takes the DB default 0).
 export type SettingsRow = typeof settings.$inferSelect;
 export type AppConfigRow = typeof appConfig.$inferSelect;
 export type LayoutRow = typeof layouts.$inferSelect;
-export type DashboardRow = typeof dashboards.$inferSelect;
+export type DashboardRow = Omit<typeof dashboards.$inferSelect, 'revision'>;
 export type WidgetRow = typeof widgets.$inferSelect;
 export type DeviceRow = typeof devices.$inferSelect;
 

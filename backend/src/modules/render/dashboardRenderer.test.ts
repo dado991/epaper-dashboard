@@ -23,6 +23,8 @@ import * as schema from '../../db/schema.js';
 import { DashboardRenderer, type RenderFetcher } from './dashboardRenderer.js';
 import { getProvider } from '../widgets/providers/index.js';
 import { PREVIEW_DEVICE_LARGE, type DeviceRenderProfile } from './pipeline.js';
+import { bumpRevisionForDashboards } from './cacheInvalidation.js';
+import { isStale, readRevision } from './revisions.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -569,7 +571,7 @@ describe('DashboardRenderer', () => {
       expect(result).not.toBeNull();
     });
 
-    it('persists image, fingerprint, checked_at and clears stale on the first render', async () => {
+    it('persists image, fingerprint, checked_at and revision stamps on the first render', async () => {
       const dashboard = await seedDashboard(db);
       const device = await seedDevice(db);
       const renderer = createRenderer();
@@ -578,11 +580,11 @@ describe('DashboardRenderer', () => {
       const cached = await findCache(db, dashboard.id, device.id);
       expect(cached).not.toBeNull();
       // Full render path (Req 6.4): image + fingerprint + checked_at written,
-      // stale cleared, generated_at === checked_at on this first write.
+      // revision stamps written, generated_at === checked_at on this first write.
       expect(cached!.imageData).not.toBeNull();
       expect(cached!.fingerprint).toBeTruthy();
       expect(cached!.checkedAt).toBeTruthy();
-      expect(cached!.stale).toBe(0);
+      expect(isStale(cached!, readRevision(db, dashboard.id))).toBe(false);
       expect(cached!.generatedAt).toBe(cached!.checkedAt);
     });
   });
@@ -621,7 +623,7 @@ describe('DashboardRenderer', () => {
       expect(second!.checkedAt).not.toBe(first!.checkedAt); // only checked_at advances
     });
 
-    it('full path: a stale row forces a re-render that clears stale and refreshes generated_at', async () => {
+    it('full path: a stale row forces a re-render that restamps it and refreshes generated_at', async () => {
       const dashboard = await seedDashboard(db);
       const device = await seedDevice(db);
       const renderer = createRenderer();
@@ -629,19 +631,11 @@ describe('DashboardRenderer', () => {
       // First render writes the fingerprint.
       await renderer.renderNow(dashboard.id, device.id);
       const first = await findCache(db, dashboard.id, device.id);
-      expect(first!.stale).toBe(0);
-
-      // Mark the row stale (as a cache-invalidation edit would) — even though
-      // the fingerprint is unchanged, a stale row must NOT skip (Req 6.3).
-      await db
-        .update(schema.renderCache)
-        .set({ stale: 1 })
-        .where(
-          and(
-            eq(schema.renderCache.dashboardId, dashboard.id),
-            eq(schema.renderCache.deviceId, device.id),
-          ),
-        );
+      expect(isStale(first!, readRevision(db, dashboard.id))).toBe(false);
+      // Bump the dashboard revision (as a cache-invalidation edit would) — even
+      // though the fingerprint is unchanged, a stale row must NOT skip (Req 6.3).
+      bumpRevisionForDashboards(db, [dashboard.id]);
+      expect(isStale(first!, readRevision(db, dashboard.id))).toBe(true);
 
       await new Promise((r) => setTimeout(r, 10));
 
@@ -650,7 +644,8 @@ describe('DashboardRenderer', () => {
       expect(mockFetcher).toHaveBeenCalledTimes(2);
 
       const second = await findCache(db, dashboard.id, device.id);
-      expect(second!.stale).toBe(0); // cleared by the full render (Req 6.4)
+      // restamped by the full render (Req 6.4)
+      expect(isStale(second!, readRevision(db, dashboard.id))).toBe(false);
       expect(second!.generatedAt).not.toBe(first!.generatedAt);
       expect(second!.fingerprint).toBe(first!.fingerprint); // same inputs → same fingerprint
     });

@@ -25,6 +25,8 @@ import * as schema from '../../db/schema.js';
 import { createDevice } from '../devices/service.js';
 import type { ImageFormat } from '../devices/service.js';
 import { DashboardRenderer, type RenderFetcher } from '../render/dashboardRenderer.js';
+import { bumpRevisionForDashboards } from '../render/cacheInvalidation.js';
+import { isStale, readRevision } from '../render/revisions.js';
 import sharp from 'sharp';
 
 /**
@@ -136,6 +138,7 @@ describe('image-serving endpoint (GET /image)', () => {
       imageData,
       dataHash,
       generatedAt: new Date().toISOString(),
+      dashboardRev: 0,
     });
   }
 
@@ -613,6 +616,7 @@ describe('image-serving endpoint (GET /image)', () => {
         imageData: cachedImage,
         dataHash: 'gated-cache-hash',
         generatedAt: new Date(Date.now() - 1200 * 1000).toISOString(),
+        dashboardRev: 0,
       });
 
       const gatedApp = buildGatedImageApp({ isActive: true });
@@ -716,7 +720,9 @@ describe('image-serving endpoint (GET /image)', () => {
         dataHash,
         generatedAt: new Date(Date.now() - ageSeconds * 1000).toISOString(),
         checkedAt,
-        stale: opts?.stale ? 1 : 0,
+        // Fresh rows carry the current revision (0 in a new test DB); a
+        // stale row keeps the schema default stamps (-1), which never match.
+        ...(opts?.stale ? {} : { dashboardRev: 0 }),
       });
     }
 
@@ -858,6 +864,66 @@ describe('image-serving endpoint (GET /image)', () => {
       expect(Buffer.from(resp.rawPayload).equals(staleImage)).toBe(true);
     });
 
+    // ─── Render revisions: a request after an edit waits for the follow-up ────
+    it('lazy: a request after an edit during an in-flight render gets the follow-up render', async () => {
+      const { deviceToken, dashboardId } = await seedCadenceDevice('lazy', 300);
+      let release!: () => void;
+      const gate = new Promise<void>((res) => (release = res));
+      let enteredFirst!: () => void;
+      const entered = new Promise<void>((res) => (enteredFirst = res));
+      const light = await createTestPng(800, 480);
+      vi.mocked(mockFetcher).mockImplementationOnce(async () => {
+        enteredFirst();
+        await gate;
+        return light;
+      });
+      const first = imageApp.inject({ method: 'GET', url: `/image?device_token=${deviceToken}` });
+      await entered;
+      // An edit lands while the first render is inside the screenshot step.
+      bumpRevisionForDashboards(db, [dashboardId]);
+      const second = imageApp.inject({ method: 'GET', url: `/image?device_token=${deviceToken}` });
+      // The second request must not be answered by the pre-edit render.
+      await new Promise((r) => setTimeout(r, 20));
+      release();
+      const [r1, r2] = await Promise.all([first, second]);
+      expect(r1.statusCode).toBe(200);
+      expect(r2.statusCode).toBe(200);
+      expect(mockFetcher).toHaveBeenCalledTimes(2);
+      const row = await db.query.renderCache.findFirst();
+      expect(r2.headers['etag']).toBe(`"${row!.dataHash}"`);
+      expect(isStale(row!, readRevision(db, dashboardId))).toBe(false);
+    });
+    it('lazy: when waiting for the render exceeds the timeout, the pre-edit cache is served as cache-fallback', async () => {
+      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('lazy', 300);
+      const oldImage = await createTestPng();
+      await seedAgedCache(dashboardId, deviceId, oldImage, 'pre-edit-hash', 10);
+      bumpRevisionForDashboards(db, [dashboardId]); // the cached row is now behind
+      vi.mocked(mockFetcher).mockImplementationOnce(() => new Promise<Buffer>(() => {})); // never finishes
+      const shortApp = buildApp({ listener: 'image', db, renderer, renderTimeoutMs: 50 });
+      try {
+        const resp = await shortApp.inject({
+          method: 'GET',
+          url: `/image?device_token=${deviceToken}`,
+        });
+        expect(resp.statusCode).toBe(200);
+        expect(resp.headers['x-render-source']).toBe('cache-fallback');
+        expect(resp.headers['etag']).toBe('"pre-edit-hash"');
+      } finally {
+        await shortApp.close();
+      }
+    });
+    it('scheduled: a present-but-behind row is served as is (the scheduler re-renders it)', async () => {
+      const { deviceToken, deviceId, dashboardId } = await seedCadenceDevice('scheduled', 300);
+      const image = await createTestPng();
+      await seedAgedCache(dashboardId, deviceId, image, 'scheduled-behind-hash', 10);
+      bumpRevisionForDashboards(db, [dashboardId]);
+      const resp = await imageApp.inject({
+        method: 'GET',
+        url: `/image?device_token=${deviceToken}`,
+      });
+      expect(mockFetcher).not.toHaveBeenCalled();
+      expect(resp.headers['etag']).toBe('"scheduled-behind-hash"');
+    });
     // ─── Phase 3 cadence: stale flag + checked_at age (Req 7.1, 7.2, 7.3) ────
 
     it('lazy, row flagged stale within the floor → renders (Req 7.2)', async () => {
@@ -1061,6 +1127,7 @@ describe('image-serving endpoint (GET /image)', () => {
                 imageData: seededImage,
                 dataHash: 'prop-seeded-hash',
                 generatedAt: new Date(Date.now() - ageSeconds * 1000).toISOString(),
+                dashboardRev: 0,
               });
 
               const resp = await propApp.inject({

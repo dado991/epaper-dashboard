@@ -23,6 +23,7 @@ import {
 import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
 import type { DashboardRenderer } from '../render/dashboardRenderer.js';
+import { isStale, readRevision } from '../render/revisions.js';
 import {
   PREVIEW_DEVICE_LARGE,
   type ConversionAlgorithm,
@@ -293,8 +294,8 @@ export function registerDashboardRoutes(
       }
 
       try {
-        const { dashboard, removedSlots } = await updateDashboard(db, id, updates);
-        if (options?.renderer) {
+        const { dashboard, removedSlots, visualChanged } = await updateDashboard(db, id, updates);
+        if (visualChanged && options?.renderer) {
           triggerDashboardPreviewRegen(db, id, options.renderer);
         }
         return { ...dashboard, removedSlots: removedSlots.length > 0 ? removedSlots : undefined };
@@ -399,8 +400,8 @@ export function registerDashboardRoutes(
       }
 
       try {
-        await assignWidgetToSlot(db, dashboardId, slotIndex, widgetId);
-        if (options?.renderer) {
+        const changed = await assignWidgetToSlot(db, dashboardId, slotIndex, widgetId);
+        if (changed && options?.renderer) {
           triggerDashboardPreviewRegen(db, dashboardId, options.renderer);
         }
         return reply.code(204).send();
@@ -436,8 +437,8 @@ export function registerDashboardRoutes(
       }
 
       try {
-        await removeWidgetFromSlot(db, dashboardId, slotIndex);
-        if (options?.renderer) {
+        const changed = await removeWidgetFromSlot(db, dashboardId, slotIndex);
+        if (changed && options?.renderer) {
           triggerDashboardPreviewRegen(db, dashboardId, options.renderer);
         }
         return reply.code(204).send();
@@ -548,29 +549,30 @@ export function registerDashboardRoutes(
     }
 
     let imageData = preview.imageData;
-    // The served bytes are fresh iff the (possibly re-read) row has stale = 0.
-    let fresh = preview.stale === 0;
+    // The served bytes are fresh iff the (possibly re-read) row's revision stamp
+    // matches the current dashboard revision (computed, never stored).
+    let fresh = !isStale(preview, readRevision(db, id));
 
     // Regenerate-on-view: a stale thumbnail is re-rendered once (concurrent
     // views coalesce in regenerateDashboardPreview). On timeout/failure, or
-    // with no renderer wired, the stale bytes are served and the flag stays
-    // set so the next view retries.
-    if (preview.stale === 1 && options?.renderer) {
+    // with no renderer wired, the stale bytes are served and the row stays
+    // behind the current revision so the next view retries.
+    if (!fresh && options?.renderer) {
       await regenerateDashboardPreviewWithTimeout(
         db,
         id,
         options.renderer,
         options.previewRegenTimeoutMs,
       );
-      // The re-read stale flag is the source of truth: a successful render
-      // leaves the row stale = 0 (fresh bytes); a timeout/failure leaves it
-      // stale = 1 (the old bytes we still serve).
+      // The re-read row is the source of truth: a successful render leaves it
+      // at the current revision (fresh bytes); a timeout/failure leaves it
+      // behind (the old bytes we still serve).
       const refreshed = await db.query.dashboardPreviews.findFirst({
         where: eq(schema.dashboardPreviews.dashboardId, id),
       });
       if (refreshed) {
         imageData = refreshed.imageData;
-        fresh = refreshed.stale === 0;
+        fresh = !isStale(refreshed, readRevision(db, id));
       }
     }
 

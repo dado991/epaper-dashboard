@@ -1,29 +1,24 @@
 /**
- * Unit tests for the cache invalidation helpers (Render & Refresh Consistency
- * Req 5.2, 5.3).
+ * Unit tests for the revision-bump helpers.
  *
- * These cover the module's own scoping: each `markStale*` helper flips `stale`
- * to 1 on exactly the rows it targets and leaves the rest not-stale, and
- * marking stale never deletes a cached image (Req 5.3). The full invalidation
- * matrix driven through the services (including the name-only no-op) is task
- * 3.6; these stay focused on the module in isolation.
+ * Each `bumpRevisionFor*` helper increments `revision` on exactly the entities
+ * it targets and leaves the rest untouched; nothing is written to
+ * `render_cache` / `dashboard_previews`, so a cached image survives a bump and
+ * becomes stale only by comparison (see `revisions.ts`). The full matrix driven
+ * through the services (including the name-only no-op) lives in
+ * `cacheInvalidationMatrix.test.ts`.
  */
-
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { createTestDb } from '../../db/testHelpers.js';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
 import {
-  markAllStale,
-  markStaleForDashboards,
-  markStaleForDevice,
-  markStaleForLayout,
-  markStaleForWidget,
-  markThumbnailStaleForDashboards,
-  markThumbnailStaleForLayout,
-  markThumbnailStaleForWidget,
+  bumpRevisionForDashboards,
+  bumpRevisionForLayout,
+  bumpRevisionForWidget,
 } from './cacheInvalidation.js';
+import { isStale as rowIsStale, readRevision } from './revisions.js';
 
 // ─── Seeding helpers ──────────────────────────────────────────────────────────
 
@@ -80,7 +75,7 @@ async function placeWidget(
   await db.insert(schema.dashboardWidgets).values({ dashboardId, widgetId, slotIndex });
 }
 
-/** Inserts a non-stale cache row with a non-empty image so we can assert it survives. */
+/** Inserts a cache row stamped with the current revision, with a non-empty image. */
 async function seedCacheRow(db: DbClient, dashboardId: number, deviceId: number): Promise<void> {
   await db.insert(schema.renderCache).values({
     dashboardId,
@@ -88,258 +83,150 @@ async function seedCacheRow(db: DbClient, dashboardId: number, deviceId: number)
     imageData: Buffer.from([1, 2, 3, 4]),
     dataHash: `hash-${dashboardId}-${deviceId}`,
     generatedAt: new Date().toISOString(),
+    dashboardRev: readRevision(db, dashboardId),
   });
 }
-
 async function isStale(db: DbClient, dashboardId: number, deviceId: number): Promise<boolean> {
   const row = await db.query.renderCache.findFirst({
-    where: and(
-      eq(schema.renderCache.dashboardId, dashboardId),
-      eq(schema.renderCache.deviceId, deviceId),
-    ),
+    where: (t, { and, eq: e }) => and(e(t.dashboardId, dashboardId), e(t.deviceId, deviceId)),
   });
-  return row?.stale === 1;
+  return rowIsStale(row!, readRevision(db, dashboardId));
 }
-
-/** Inserts a non-stale dashboard_previews row so we can assert its stale flag. */
+async function dashboardRevision(db: DbClient, id: number): Promise<number> {
+  return (await db.query.dashboards.findFirst({ where: eq(schema.dashboards.id, id) }))!.revision;
+}
+/** Inserts a dashboard_previews row stamped with the current revision. */
 async function seedPreviewRow(db: DbClient, dashboardId: number): Promise<void> {
   await db.insert(schema.dashboardPreviews).values({
     dashboardId,
     imageData: Buffer.from([5, 6, 7, 8]),
     generatedAt: new Date().toISOString(),
+    dashboardRev: readRevision(db, dashboardId),
   });
 }
-
-async function isThumbnailStale(db: DbClient, dashboardId: number): Promise<boolean | undefined> {
+async function isThumbnailStale(db: DbClient, dashboardId: number): Promise<boolean> {
   const row = await db.query.dashboardPreviews.findFirst({
     where: eq(schema.dashboardPreviews.dashboardId, dashboardId),
   });
-  if (!row) return undefined;
-  return row.stale === 1;
+  return rowIsStale(row!, readRevision(db, dashboardId));
 }
 
 // ─── Tests ──────────────────────────────────────────────────────────────────
-
-describe('cacheInvalidation', () => {
+describe('cacheInvalidation (revision bumps)', () => {
   let db: DbClient;
   let cleanup: () => void;
-
   beforeEach(() => {
     ({ db, cleanup } = createTestDb());
   });
-
   afterEach(() => {
     cleanup();
   });
-
-  it('markStaleForDashboards marks only the listed dashboards', async () => {
+  it('bumpRevisionForDashboards bumps only the listed dashboards', async () => {
     const layoutId = await seedLayout(db);
     const dashA = await seedDashboard(db, layoutId);
     const dashB = await seedDashboard(db, layoutId);
     const device = await seedDevice(db, 'd1');
     await seedCacheRow(db, dashA, device);
     await seedCacheRow(db, dashB, device);
-
-    await markStaleForDashboards(db, [dashA]);
-
+    bumpRevisionForDashboards(db, [dashA]);
+    expect(await dashboardRevision(db, dashA)).toBe(1);
+    expect(await dashboardRevision(db, dashB)).toBe(0);
     expect(await isStale(db, dashA, device)).toBe(true);
     expect(await isStale(db, dashB, device)).toBe(false);
   });
-
-  it('markStaleForDashboards with an empty list is a no-op', async () => {
+  it('bumpRevisionForDashboards increments on every call', async () => {
+    const layoutId = await seedLayout(db);
+    const dash = await seedDashboard(db, layoutId);
+    bumpRevisionForDashboards(db, [dash]);
+    bumpRevisionForDashboards(db, [dash]);
+    expect(await dashboardRevision(db, dash)).toBe(2);
+  });
+  it('bumpRevisionForDashboards with an empty list is a no-op', async () => {
     const layoutId = await seedLayout(db);
     const dash = await seedDashboard(db, layoutId);
     const device = await seedDevice(db, 'd1');
     await seedCacheRow(db, dash, device);
-
-    await markStaleForDashboards(db, []);
-
+    bumpRevisionForDashboards(db, []);
+    expect(await dashboardRevision(db, dash)).toBe(0);
     expect(await isStale(db, dash, device)).toBe(false);
   });
-
-  it('markStaleForWidget marks every dashboard that contains the widget', async () => {
+  it('bumpRevisionForWidget bumps every dashboard that contains the widget', async () => {
     const layoutId = await seedLayout(db);
     const dashWith = await seedDashboard(db, layoutId);
+    const dashAlso = await seedDashboard(db, layoutId);
     const dashWithout = await seedDashboard(db, layoutId);
-    const device = await seedDevice(db, 'd1');
     const widget = await seedWidget(db);
     await placeWidget(db, dashWith, widget, 0);
-    await seedCacheRow(db, dashWith, device);
-    await seedCacheRow(db, dashWithout, device);
-
-    await markStaleForWidget(db, widget);
-
-    expect(await isStale(db, dashWith, device)).toBe(true);
-    expect(await isStale(db, dashWithout, device)).toBe(false);
+    await placeWidget(db, dashAlso, widget, 0);
+    bumpRevisionForWidget(db, widget);
+    expect(await dashboardRevision(db, dashWith)).toBe(1);
+    expect(await dashboardRevision(db, dashAlso)).toBe(1);
+    expect(await dashboardRevision(db, dashWithout)).toBe(0);
   });
-
-  it('markStaleForWidget marks nothing when the widget is unplaced', async () => {
+  it('bumpRevisionForWidget bumps once for a widget placed twice in one dashboard', async () => {
     const layoutId = await seedLayout(db);
     const dash = await seedDashboard(db, layoutId);
-    const device = await seedDevice(db, 'd1');
     const widget = await seedWidget(db);
-    await seedCacheRow(db, dash, device);
-
-    await markStaleForWidget(db, widget);
-
-    expect(await isStale(db, dash, device)).toBe(false);
+    await placeWidget(db, dash, widget, 0);
+    await placeWidget(db, dash, widget, 1);
+    bumpRevisionForWidget(db, widget);
+    expect(await dashboardRevision(db, dash)).toBe(1);
   });
-
-  it('markStaleForLayout marks every dashboard that references the layout', async () => {
+  it('bumpRevisionForWidget bumps nothing when the widget is unplaced', async () => {
+    const layoutId = await seedLayout(db);
+    const dash = await seedDashboard(db, layoutId);
+    const widget = await seedWidget(db);
+    bumpRevisionForWidget(db, widget);
+    expect(await dashboardRevision(db, dash)).toBe(0);
+  });
+  it('bumpRevisionForLayout bumps every dashboard that references the layout', async () => {
     const layoutUsed = await seedLayout(db);
     const layoutOther = await seedLayout(db);
     const dashUsed = await seedDashboard(db, layoutUsed);
     const dashOther = await seedDashboard(db, layoutOther);
-    const device = await seedDevice(db, 'd1');
-    await seedCacheRow(db, dashUsed, device);
-    await seedCacheRow(db, dashOther, device);
-
-    await markStaleForLayout(db, layoutUsed);
-
-    expect(await isStale(db, dashUsed, device)).toBe(true);
-    expect(await isStale(db, dashOther, device)).toBe(false);
+    bumpRevisionForLayout(db, layoutUsed);
+    expect(await dashboardRevision(db, dashUsed)).toBe(1);
+    expect(await dashboardRevision(db, dashOther)).toBe(0);
   });
-
-  it('markStaleForDevice marks only that device across its dashboards', async () => {
-    const layoutId = await seedLayout(db);
-    const dashA = await seedDashboard(db, layoutId);
-    const dashB = await seedDashboard(db, layoutId);
-    const deviceTarget = await seedDevice(db, 'target');
-    const deviceOther = await seedDevice(db, 'other');
-    await seedCacheRow(db, dashA, deviceTarget);
-    await seedCacheRow(db, dashB, deviceTarget);
-    await seedCacheRow(db, dashA, deviceOther);
-
-    await markStaleForDevice(db, deviceTarget);
-
-    expect(await isStale(db, dashA, deviceTarget)).toBe(true);
-    expect(await isStale(db, dashB, deviceTarget)).toBe(true);
-    expect(await isStale(db, dashA, deviceOther)).toBe(false);
-  });
-
-  it('markAllStale marks every cache row', async () => {
-    const layoutId = await seedLayout(db);
-    const dashA = await seedDashboard(db, layoutId);
-    const dashB = await seedDashboard(db, layoutId);
-    const deviceA = await seedDevice(db, 'a');
-    const deviceB = await seedDevice(db, 'b');
-    await seedCacheRow(db, dashA, deviceA);
-    await seedCacheRow(db, dashB, deviceB);
-
-    await markAllStale(db);
-
-    expect(await isStale(db, dashA, deviceA)).toBe(true);
-    expect(await isStale(db, dashB, deviceB)).toBe(true);
-  });
-
-  it('marking stale preserves the cached image bytes (Req 5.3)', async () => {
+  it('a bump never touches or deletes the cached image (Req 5.3)', async () => {
     const layoutId = await seedLayout(db);
     const dash = await seedDashboard(db, layoutId);
     const device = await seedDevice(db, 'd1');
     await seedCacheRow(db, dash, device);
-
-    await markStaleForDashboards(db, [dash]);
-
-    const row = await db.query.renderCache.findFirst({
-      where: and(eq(schema.renderCache.dashboardId, dash), eq(schema.renderCache.deviceId, device)),
-    });
-    expect(row).toBeDefined();
-    expect(row!.stale).toBe(1);
+    const before = await db.query.renderCache.findFirst();
+    bumpRevisionForDashboards(db, [dash]);
+    const row = await db.query.renderCache.findFirst();
+    expect(row).toEqual(before);
     expect(Buffer.from(row!.imageData).equals(Buffer.from([1, 2, 3, 4]))).toBe(true);
-    expect(row!.dataHash).toBe(`hash-${dash}-${device}`);
   });
-
-  // ─── Thumbnail-stale fan-out (dashboard-thumbnail-invalidation bugfix) ──────
-
-  it('markThumbnailStaleForDashboards marks only the listed dashboards', async () => {
+  it('a dashboard bump makes the thumbnail stale without touching the preview row', async () => {
     const layoutId = await seedLayout(db);
     const dashA = await seedDashboard(db, layoutId);
     const dashB = await seedDashboard(db, layoutId);
     await seedPreviewRow(db, dashA);
     await seedPreviewRow(db, dashB);
-
-    await markThumbnailStaleForDashboards(db, [dashA]);
-
+    const before = await db.query.dashboardPreviews.findFirst({
+      where: eq(schema.dashboardPreviews.dashboardId, dashA),
+    });
+    bumpRevisionForDashboards(db, [dashA]);
     expect(await isThumbnailStale(db, dashA)).toBe(true);
     expect(await isThumbnailStale(db, dashB)).toBe(false);
-  });
-
-  it('markThumbnailStaleForDashboards with an empty list is a no-op', async () => {
-    const layoutId = await seedLayout(db);
-    const dash = await seedDashboard(db, layoutId);
-    await seedPreviewRow(db, dash);
-
-    await markThumbnailStaleForDashboards(db, []);
-
-    expect(await isThumbnailStale(db, dash)).toBe(false);
-  });
-
-  it('markThumbnailStaleForDashboards skips dashboards with no existing preview row (never inserts)', async () => {
-    const layoutId = await seedLayout(db);
-    const dash = await seedDashboard(db, layoutId);
-    // No seedPreviewRow call — the dashboard has no dashboard_previews row.
-
-    await markThumbnailStaleForDashboards(db, [dash]);
-
-    expect(await isThumbnailStale(db, dash)).toBeUndefined();
-    const row = await db.query.dashboardPreviews.findFirst({
-      where: eq(schema.dashboardPreviews.dashboardId, dash),
+    const after = await db.query.dashboardPreviews.findFirst({
+      where: eq(schema.dashboardPreviews.dashboardId, dashA),
     });
-    expect(row).toBeUndefined();
+    expect(after).toEqual(before);
   });
-
-  it('markThumbnailStaleForWidget marks every dashboard that places the widget', async () => {
-    const layoutId = await seedLayout(db);
-    const dashWith = await seedDashboard(db, layoutId);
-    const dashWithout = await seedDashboard(db, layoutId);
-    const widget = await seedWidget(db);
-    await placeWidget(db, dashWith, widget, 0);
-    await seedPreviewRow(db, dashWith);
-    await seedPreviewRow(db, dashWithout);
-
-    await markThumbnailStaleForWidget(db, widget);
-
-    expect(await isThumbnailStale(db, dashWith)).toBe(true);
-    expect(await isThumbnailStale(db, dashWithout)).toBe(false);
-  });
-
-  it('markThumbnailStaleForWidget marks nothing when the widget is unplaced', async () => {
+  it('a row without stamps (schema default -1) is stale', async () => {
     const layoutId = await seedLayout(db);
     const dash = await seedDashboard(db, layoutId);
-    const widget = await seedWidget(db);
-    await seedPreviewRow(db, dash);
-
-    await markThumbnailStaleForWidget(db, widget);
-
-    expect(await isThumbnailStale(db, dash)).toBe(false);
-  });
-
-  it('markThumbnailStaleForLayout marks every dashboard that references the layout', async () => {
-    const layoutUsed = await seedLayout(db);
-    const layoutOther = await seedLayout(db);
-    const dashUsed = await seedDashboard(db, layoutUsed);
-    const dashOther = await seedDashboard(db, layoutOther);
-    await seedPreviewRow(db, dashUsed);
-    await seedPreviewRow(db, dashOther);
-
-    await markThumbnailStaleForLayout(db, layoutUsed);
-
-    expect(await isThumbnailStale(db, dashUsed)).toBe(true);
-    expect(await isThumbnailStale(db, dashOther)).toBe(false);
-  });
-
-  it('marking the thumbnail stale preserves the cached image bytes', async () => {
-    const layoutId = await seedLayout(db);
-    const dash = await seedDashboard(db, layoutId);
-    await seedPreviewRow(db, dash);
-
-    await markThumbnailStaleForDashboards(db, [dash]);
-
-    const row = await db.query.dashboardPreviews.findFirst({
-      where: eq(schema.dashboardPreviews.dashboardId, dash),
+    const device = await seedDevice(db, 'd1');
+    await db.insert(schema.renderCache).values({
+      dashboardId: dash,
+      deviceId: device,
+      imageData: Buffer.from([1]),
+      dataHash: 'h',
+      generatedAt: new Date().toISOString(),
     });
-    expect(row).toBeDefined();
-    expect(row!.stale).toBe(1);
-    expect(Buffer.from(row!.imageData).equals(Buffer.from([5, 6, 7, 8]))).toBe(true);
+    expect(await isStale(db, dash, device)).toBe(true);
   });
 });

@@ -6,8 +6,14 @@
  * and the image-serving cache-miss fallback. Renders are device-scoped: an
  * in-flight `Map<string, Promise>` guard keyed by `${dashboardId}:${deviceId}`
  * ensures concurrent calls for the same (dashboard, device) pair coalesce
- * rather than starting duplicate renders. Different devices rendering the same
- * dashboard do NOT coalesce — they produce independent cache rows.
+ * rather than starting duplicate renders, unless an edit happened since the
+ * running render started: then the caller waits for one shared follow-up render
+ * (rerun-if-outdated, see `singleFlight.ts`). Different devices rendering the
+ * same dashboard do NOT coalesce — they produce independent cache rows.
+ *
+ * Every render reads the dashboard revision FIRST, before any data, and
+ * stamps it on the cache row it persists, so an edit
+ * that lands mid-render leaves the row stale (see `revisions.ts`).
  *
  * Widget data is only re-fetched when the per-widget staleness gate says so;
  * the screenshot-and-conversion step always runs unconditionally (no content
@@ -18,6 +24,7 @@ import { and, eq } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { DbClient } from '../../db/client.js';
 import * as schema from '../../db/schema.js';
+import type { RestoreGenerationGate } from '../backup/restoreGate.js';
 import { recordEvent } from '../events/recorder.js';
 import { refreshDueWidgets } from '../widgets/fetchService.js';
 import type { ProviderContext } from '../widgets/providers/types.js';
@@ -30,7 +37,8 @@ import {
   type ImageFormat,
 } from './pipeline.js';
 import { buildRenderSnapshot, registerSnapshot } from './renderSnapshot.js';
-
+import { isStale, readRevision, sameRevision } from './revisions.js';
+import { RerunSingleFlight } from './singleFlight.js';
 /**
  * Render fetcher function shape; injected for testability
  * so unit tests can supply a fake without hitting the real render service.
@@ -44,6 +52,12 @@ export interface DashboardRendererOptions {
   /** Injectable screenshot fetcher; defaults to an HTTP call to the render service. */
   fetcher: RenderFetcher;
   logger?: Logger;
+  /**
+   * Optional restore gate. While a restore is active no new device render
+   * starts, and a render that began before a restore never persists its result
+   * (its revision stamp would belong to the pre-restore installation).
+   */
+  restoreGate?: RestoreGenerationGate;
 }
 
 export class DashboardRenderer {
@@ -51,21 +65,35 @@ export class DashboardRenderer {
   private readonly internalRenderBaseUrl: string;
   private readonly fetcher: RenderFetcher;
   private readonly logger?: Logger;
+  private readonly restoreGate?: RestoreGenerationGate;
 
   /**
-   * In-flight guard: concurrent calls to `renderNow` for the same
-   * (dashboardId, deviceId) pair join the already-running promise instead of
-   * starting a second render (Requirement 8.3). Keyed by the composite string
+   * Single-flight with rerun-if-outdated, keyed by the composite string
    * `${dashboardId}:${deviceId}` so renders of the same dashboard for different
-   * devices run independently and never coalesce.
+   * devices run independently and never coalesce (Requirement 8.3).
    */
-  private readonly inFlight = new Map<string, Promise<Buffer | null>>();
+  private readonly flight = new RerunSingleFlight<Buffer | null, number>(sameRevision);
 
   constructor(options: DashboardRendererOptions) {
     this.db = options.db;
     this.internalRenderBaseUrl = options.internalRenderBaseUrl;
     this.fetcher = options.fetcher;
     this.logger = options.logger;
+    this.restoreGate = options.restoreGate;
+  }
+
+  /**
+   * Captures the current restore generation and returns a synchronous guard
+   * that is true while persisting is still safe: no restore has begun since the
+   * capture (and, unless `allowWhileActive`, none is running right now).
+   * `allowWhileActive` is for the post-restore preview pass, which starts after
+   * `begin()` and runs under the gate. Always true without a gate.
+   */
+  restoreGuard(allowWhileActive = false): () => boolean {
+    const gate = this.restoreGate;
+    if (!gate) return () => true;
+    const generation = gate.generation;
+    return () => gate.generation === generation && (allowWhileActive || !gate.isActive);
   }
 
   /**
@@ -78,59 +106,69 @@ export class DashboardRenderer {
    * independently.
    */
   renderNow(dashboardId: number, deviceId: number): Promise<Buffer | null> {
-    const key = this.inFlightKey(dashboardId, deviceId);
-    const existing = this.inFlight.get(key);
-    if (existing) {
-      return existing;
+    // No new work while a restore is applying live data.
+    if (this.restoreGate?.isActive) {
+      return Promise.resolve(null);
     }
+    return this.flight.run(
+      this.inFlightKey(dashboardId, deviceId),
+      // Synchronous read: no task can run between it and the join/start decision.
+      () => readRevision(this.db, dashboardId),
+      (revision) => this.renderAndRecord(dashboardId, deviceId, revision),
+    );
+  }
 
-    // Record the render outcome exactly once per render call, regardless of
-    // trigger (scheduler tick, manual refresh, or image-endpoint cache-miss
-    // fallback), by attaching to the shared doRender promise. Recording is
-    // fire-and-forget and never alters control flow (Req 12.1–12.6).
-    // Elapsed wall time of the whole render (widget refresh + snapshot +
-    // screenshot incl. any queue wait in the render service + conversion +
-    // persist), appended to the outcome events as `(<n> ms)`.
+  /**
+   * Runs one render and records its outcome exactly once, regardless of trigger
+   * (scheduler tick, manual refresh, or image-endpoint cache-miss fallback).
+   * Recording is fire-and-forget and never alters control flow (Req 12.1–12.6).
+   * The elapsed wall time covers the whole render (widget refresh + snapshot +
+   * screenshot incl. any queue wait in the render service + conversion +
+   * persist) and is appended to the outcome events as `(<n> ms)`.
+   */
+  private async renderAndRecord(
+    dashboardId: number,
+    deviceId: number,
+    revision: number,
+  ): Promise<Buffer | null> {
     const startedAt = Date.now();
-    const promise = this.doRender(dashboardId, deviceId)
-      .then(async (result) => {
-        const elapsedMs = Date.now() - startedAt;
-        const label = await this.describeRenderTarget(dashboardId, deviceId);
-        recordEvent(
-          this.db,
-          result
-            ? {
-                type: 'dashboard-render-success',
-                description: `Dashboard rendered: ${label} (${elapsedMs} ms)`,
-                dashboardId,
-                deviceId,
-              }
-            : {
-                type: 'dashboard-render-error',
-                description: `Dashboard render failed: ${label} (${elapsedMs} ms)`,
-                dashboardId,
-                deviceId,
-              },
-        );
-        return result;
-      })
-      .catch(async (err: unknown) => {
-        const elapsedMs = Date.now() - startedAt;
-        const label = await this.describeRenderTarget(dashboardId, deviceId);
-        recordEvent(this.db, {
-          type: 'dashboard-render-error',
-          description: `Dashboard render failed: ${label} (${elapsedMs} ms) — ${String(err).slice(0, 200)}`,
-          dashboardId,
-          deviceId,
-        });
-        throw err;
-      })
-      .finally(() => {
-        this.inFlight.delete(key);
+    const unaffectedByRestore = this.restoreGuard();
+    try {
+      const result = await this.doRender(dashboardId, deviceId, revision);
+      // A render dropped because a restore began is not an error: record nothing.
+      if (!result && !unaffectedByRestore()) {
+        return null;
+      }
+      const elapsedMs = Date.now() - startedAt;
+      const label = await this.describeRenderTarget(dashboardId, deviceId);
+      recordEvent(
+        this.db,
+        result
+          ? {
+              type: 'dashboard-render-success',
+              description: `Dashboard rendered: ${label} (${elapsedMs} ms)`,
+              dashboardId,
+              deviceId,
+            }
+          : {
+              type: 'dashboard-render-error',
+              description: `Dashboard render failed: ${label} (${elapsedMs} ms)`,
+              dashboardId,
+              deviceId,
+            },
+      );
+      return result;
+    } catch (err: unknown) {
+      const elapsedMs = Date.now() - startedAt;
+      const label = await this.describeRenderTarget(dashboardId, deviceId);
+      recordEvent(this.db, {
+        type: 'dashboard-render-error',
+        description: `Dashboard render failed: ${label} (${elapsedMs} ms) — ${String(err).slice(0, 200)}`,
+        dashboardId,
+        deviceId,
       });
-
-    this.inFlight.set(key, promise);
-    return promise;
+      throw err;
+    }
   }
 
   /**
@@ -256,14 +294,31 @@ export class DashboardRenderer {
 
   /** True if a render for this (dashboardId, deviceId) is currently in progress. */
   isInFlight(dashboardId: number, deviceId: number): boolean {
-    return this.inFlight.has(this.inFlightKey(dashboardId, deviceId));
+    return this.flight.isInFlight(this.inFlightKey(dashboardId, deviceId));
   }
 
   // ----------------------------------------------------------------
   // Private implementation
   // ----------------------------------------------------------------
 
-  private async doRender(dashboardId: number, deviceId: number): Promise<Buffer | null> {
+  /**
+   * @param revision Dashboard revision read synchronously before this render
+   *   started (so before any of the data reads below); stamped on the persisted row.
+   */
+  private async doRender(
+    dashboardId: number,
+    deviceId: number,
+    revision: number,
+  ): Promise<Buffer | null> {
+    // A follow-up (`next`) render can start after a restore began; do nothing then.
+    if (this.restoreGate?.isActive) {
+      return null;
+    }
+    // Captured together with the revision (no await since the revision read).
+    // The guard is checked right before each write with no await in between; the
+    // "no persist across a restore" guarantee relies on better-sqlite3 being
+    // synchronous.
+    const canPersist = this.restoreGuard();
     // 1. Load dashboard
     const dashboard = await this.db.query.dashboards.findFirst({
       where: eq(schema.dashboards.id, dashboardId),
@@ -345,8 +400,11 @@ export class DashboardRenderer {
       );
     }
 
-    // 6b. Skip path (Req 6.3): a cache row exists, it is not stale, and its
-    // stored fingerprint matches → the rendered output is unchanged. Skip the
+    // 6b. Skip path (Req 6.3): a cache row exists, its revision stamp matches the
+    // revision this render started with, and its stored fingerprint matches →
+    // the rendered output is unchanged. If the revisions differ the fingerprint
+    // alone is not trusted (it does not cover everything, e.g. a replaced image
+    // file), so a full render follows. Skip the
     // screenshot entirely, touch only `checked_at`, and return the cached
     // image. image, ETag (`data_hash`) and `generated_at` stay unchanged.
     if (fingerprint !== null) {
@@ -357,7 +415,10 @@ export class DashboardRenderer {
         ),
       });
 
-      if (existing && !existing.stale && existing.fingerprint === fingerprint) {
+      if (existing && !isStale(existing, revision) && existing.fingerprint === fingerprint) {
+        if (!canPersist()) {
+          return null;
+        }
         const now = new Date().toISOString();
         await this.db
           .update(schema.renderCache)
@@ -393,7 +454,7 @@ export class DashboardRenderer {
     // Delegate conversion + persistence to the pipeline, driven by the device's
     // render profile and keyed by (dashboardId, deviceId). The full persist
     // writes image, data_hash, fingerprint, generated_at = checked_at = now and
-    // clears stale (Req 6.4, 6.5, 6.6). When fingerprinting failed above we
+    // the revision stamps (Req 6.4, 6.5, 6.6). When fingerprinting failed above we
     // persist an empty-string fingerprint so the next render re-evaluates
     // instead of matching by accident.
     const result = await processAndCacheRender(
@@ -403,7 +464,9 @@ export class DashboardRenderer {
       deviceProfile,
       screenshot,
       fingerprint ?? '',
+      revision,
       this.logger,
+      canPersist,
     );
 
     return result;

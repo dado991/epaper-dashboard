@@ -105,6 +105,9 @@ function buildMultipart(parts: Array<MultipartFilePart | MultipartFieldPart>): {
   };
 }
 
+/** Ids of restore jobs a test started through the API (awaited in afterEach). */
+const restoreJobsStarted: string[] = [];
+
 describe('restore API routes (Task 8.2)', () => {
   let app: FastifyInstance;
   let db: DbClient;
@@ -129,6 +132,12 @@ describe('restore API routes (Task 8.2)', () => {
   });
 
   afterEach(async () => {
+    // Jobs run in the background; let them finish so the process-wide
+    // "restore running" flag is clear before the next test starts one.
+    while (restoreJobsStarted.some((id) => getRestoreJob(id)?.status === 'running')) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    restoreJobsStarted.length = 0;
     await app.close();
     cleanupDb();
     rmSync(widgetImageDir, { recursive: true, force: true });
@@ -228,6 +237,7 @@ describe('restore API routes (Task 8.2)', () => {
 
     expect(resp.statusCode).toBe(202);
     const body = resp.json() as { jobId: string };
+    restoreJobsStarted.push(body.jobId);
     expect(body.jobId).toBeTypeOf('string');
     expect(body.jobId.length).toBeGreaterThan(0);
     // The job object exists immediately after startRestore returns (Req 13.1).
@@ -268,6 +278,7 @@ describe('restore API routes (Task 8.2)', () => {
 
     expect(resp.statusCode).toBe(202);
     const body = resp.json() as { jobId: string };
+    restoreJobsStarted.push(body.jobId);
     expect(body.jobId).toBeTypeOf('string');
     expect(getRestoreJob(body.jobId)).toBeDefined();
   });
@@ -287,6 +298,25 @@ describe('restore API routes (Task 8.2)', () => {
     expect(resp.json()).toEqual({ error: 'A restore is already in progress' });
 
     restoreGate.end();
+  });
+
+  it('two concurrent restore uploads start one job and refuse the other → 503', async () => {
+    await setup();
+    await seedDashboard();
+    const archive = await buildArchive();
+    // Both requests pass the (still inactive) gate check before either job
+    // reaches the quiesce step; only the running flag can refuse the second.
+    const upload = () => {
+      const { payload, headers } = archiveUpload(archive);
+      return app.inject({ method: 'POST', url: '/api/restore', payload, headers });
+    };
+    const responses = await Promise.all([upload(), upload()]);
+    const statuses = responses.map((r) => r.statusCode).sort();
+    expect(statuses).toEqual([202, 503]);
+    const accepted = responses.find((r) => r.statusCode === 202)!;
+    restoreJobsStarted.push((accepted.json() as { jobId: string }).jobId);
+    const refused = responses.find((r) => r.statusCode === 503)!;
+    expect(refused.json()).toEqual({ error: 'A restore is already in progress' });
   });
 
   it('rejects an upload with no file part → 400 (Req 13.1)', async () => {
@@ -319,6 +349,7 @@ describe('restore API routes (Task 8.2)', () => {
     const started = await app.inject({ method: 'POST', url: '/api/restore', payload, headers });
     expect(started.statusCode).toBe(202);
     const { jobId } = started.json() as { jobId: string };
+    restoreJobsStarted.push(jobId);
 
     const resp = await app.inject({ method: 'GET', url: `/api/restore/${jobId}` });
     expect(resp.statusCode).toBe(200);

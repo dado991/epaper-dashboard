@@ -34,7 +34,12 @@ import type { DbClient } from '../../db/client.js';
 import { recordEvent } from '../events/recorder.js';
 import { isSetupComplete } from '../settings/service.js';
 import { exportBackup, readAppVersion } from './exportService.js';
-import { getRestoreJob, startRestore, type RestoreDeps } from './restoreJob.js';
+import {
+  getRestoreJob,
+  RestoreAlreadyRunningError,
+  startRestore,
+  type RestoreDeps,
+} from './restoreJob.js';
 import { readSchemaMarker } from './schemaMarker.js';
 import { DEFAULT_SECRET_MODE, isSecretMode, type SecretMode } from './secrets.js';
 
@@ -317,12 +322,22 @@ export function registerRestoreRoutes(
         : passphraseField;
     const passphrase = typeof passphraseValue === 'string' ? passphraseValue : undefined;
 
-    const jobId = startRestore(getRestoreDeps(), {
-      zip,
-      lenientAssets,
-      confirmPartial,
-      passphrase,
-    });
+    let jobId: string;
+    try {
+      jobId = startRestore(getRestoreDeps(), {
+        zip,
+        lenientAssets,
+        confirmPartial,
+        passphrase,
+      });
+    } catch (err) {
+      // Both uploads passed the gate check above before either job reached the
+      // quiesce step; the second one is refused here.
+      if (err instanceof RestoreAlreadyRunningError) {
+        return reply.status(503).send({ error: 'A restore is already in progress' });
+      }
+      throw err;
+    }
     return reply.status(202).send({ jobId });
   });
 

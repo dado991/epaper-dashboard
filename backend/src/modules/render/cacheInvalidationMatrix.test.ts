@@ -3,11 +3,11 @@
  * Phase 3 — Req 5.1, 5.2, 5.3, 5.4; Correctness Property 8).
  *
  * The focused helper tests in `cacheInvalidation.test.ts` prove each
- * `markStale*` helper scopes its UPDATE correctly in isolation. This file
+ * `bumpRevisionFor*` helper scopes its UPDATE correctly in isolation. This file
  * covers the OTHER half of Property 8 — invalidation *precision* driven through
  * the real feature services — asserting that every editing entry point:
  *
- *   • marks EXACTLY the affected `render_cache` rows stale and nothing else
+ *   • marks EXACTLY the affected `render_cache` rows behind the current dashboard revision and nothing else
  *     (the name-only guard lives at each call site, so this verifies the guards
  *     actually fire — or don't — for the real services), and
  *   • leaves cached image bytes / ETag intact when it marks stale (Req 5.3),
@@ -16,14 +16,15 @@
  *     fingerprint, not an edit, detects fetched data.
  *
  * The matrix seeds render_cache rows across MULTIPLE dashboards and devices so
- * each assertion checks the exact set flipped to `stale = 1`.
+ * each assertion checks the exact set that went stale (revision bumped).
  *
  * Each driven edit goes through the actual service (or, for the image-upload
  * path which marks stale inline in the route, through the HTTP route): the
  * dashboards service (`updateDashboard`, `assignWidgetToSlot`,
  * `removeWidgetFromSlot`), the layouts service (`updateLayout`), the widgets
  * service (`updateWidget`, `downloadWidgetImage`) + the upload route, the
- * devices service (`updateDevice`), and the settings service (`updateSettings`).
+ * devices service (`updateDevice`) and the settings service (`updateSettings`),
+ * which must bump nothing (lazy: the fingerprint picks those changes up).
  */
 
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -46,6 +47,7 @@ import { updateLayout } from '../layouts/service.js';
 import { downloadWidgetImage, updateWidget } from '../widgets/service.js';
 import { updateDevice } from '../devices/service.js';
 import { updateSettings } from '../settings/service.js';
+import { isStale, readRevision } from './revisions.js';
 
 // ─── Seeding helpers ──────────────────────────────────────────────────────────
 
@@ -125,7 +127,10 @@ async function placeWidget(
 
 const SEED_IMAGE = Buffer.from([1, 2, 3, 4]);
 
-/** Inserts a non-stale cache row with known image bytes + ETag so we can prove it survives. */
+/**
+ * Inserts a cache row stamped with the CURRENT dashboard revision (so it starts fresh)
+ * and known image bytes + ETag so we can prove it survives.
+ */
 async function seedCacheRow(db: DbClient, dashboardId: number, deviceId: number): Promise<void> {
   await db.insert(schema.renderCache).values({
     dashboardId,
@@ -133,22 +138,28 @@ async function seedCacheRow(db: DbClient, dashboardId: number, deviceId: number)
     imageData: SEED_IMAGE,
     dataHash: `etag-${dashboardId}-${deviceId}`,
     generatedAt: new Date().toISOString(),
-    stale: 0,
+    dashboardRev: readRevision(db, dashboardId),
   });
 }
 
 /**
  * Returns the set of `${dashboardId}:${deviceId}` keys whose cache row is
- * currently stale (`stale = 1`), so a test can assert the EXACT flipped set.
+ * currently stale (stamp differs from the current dashboard revision), so a test can
+ * assert the EXACT set that went behind.
  */
 async function staleKeys(db: DbClient): Promise<string[]> {
   const rows = await db.query.renderCache.findMany();
   return rows
-    .filter((r) => r.stale === 1)
+    .filter((r) => isStale(r, readRevision(db, r.dashboardId)))
     .map((r) => `${r.dashboardId}:${r.deviceId}`)
     .sort();
 }
 
+/** Current `dashboards.revision` of every dashboard, ordered by id. */
+async function dashboardRevisions(db: DbClient): Promise<number[]> {
+  const rows = await db.query.dashboards.findMany();
+  return rows.sort((a, b) => a.id - b.id).map((r) => r.revision);
+}
 /** Reads one cache row for assertions on bytes / ETag survival. */
 async function readRow(db: DbClient, dashboardId: number, deviceId: number) {
   return db.query.renderCache.findFirst({
@@ -500,64 +511,63 @@ describe('cache invalidation matrix (service-driven, Req 5.2–5.4)', () => {
 
       expect(await staleKeys(db)).toEqual([`${dashWith}:${dev}`]);
     });
-  });
 
-  // ── devices service ───────────────────────────────────────────────────────
-
-  describe('devices service', () => {
-    it('updateDevice render-profile change marks only that device, across its dashboards', async () => {
+    it('every upload marks the dashboards, even with byte-identical content', async () => {
+      const png = await sharp({
+        create: { width: 2, height: 2, channels: 3, background: { r: 9, g: 9, b: 9 } },
+      })
+        .png()
+        .toBuffer();
       const layoutId = await seedLayout(db);
-      const dashA = await seedDashboard(db, layoutId, 'A');
-      const dashB = await seedDashboard(db, layoutId, 'B');
-      const target = await seedDevice(db, 'target');
-      const other = await seedDevice(db, 'other');
-      await seedCacheRow(db, dashA, target);
-      await seedCacheRow(db, dashB, target);
-      await seedCacheRow(db, dashA, other);
-
-      await updateDevice(db, target, { conversionAlgorithm: 'dither' });
-
-      expect(await staleKeys(db)).toEqual([`${dashA}:${target}`, `${dashB}:${target}`].sort());
-    });
-
-    it('updateDevice name-only is a NO-OP (Req 5.4)', async () => {
-      const layoutId = await seedLayout(db);
-      const dash = await seedDashboard(db, layoutId);
-      const dev = await seedDevice(db, 'original');
-      await seedCacheRow(db, dash, dev);
-
-      await updateDevice(db, dev, { name: 'renamed' });
-
-      expect(await staleKeys(db)).toEqual([]);
-    });
-
-    it('updateDevice render-cadence-only (renderMode / floor) is a NO-OP — does not alter the image', async () => {
-      const layoutId = await seedLayout(db);
-      const dash = await seedDashboard(db, layoutId);
+      const dash = await seedDashboard(db, layoutId, 'with');
       const dev = await seedDevice(db, 'd1');
+      const widget = await seedWidget(db, 'static_image', {
+        imageSourceMode: 'upload',
+        alt: 'pic',
+      });
+      await placeWidget(db, dash, widget, 0);
+      const upload = async (buf: Buffer) => {
+        const { payload, headers } = pngUpload(buf);
+        const resp = await app.inject({
+          method: 'POST',
+          url: `/api/widgets/${widget}/upload-image`,
+          headers: { ...headers, cookie },
+          payload,
+        });
+        expect(resp.statusCode).toBe(200);
+      };
+      await upload(png);
+      // Fresh cache row stamped with the post-first-upload revisions.
       await seedCacheRow(db, dash, dev);
-
-      await updateDevice(db, dev, { renderMode: 'scheduled', minRenderIntervalSeconds: 600 });
-
       expect(await staleKeys(db)).toEqual([]);
-    });
-
-    it('updateDevice resolution change marks the device', async () => {
-      const layoutId = await seedLayout(db);
-      const dash = await seedDashboard(db, layoutId);
-      const dev = await seedDevice(db, 'd1');
-      await seedCacheRow(db, dash, dev);
-
-      await updateDevice(db, dev, { resolutionWidth: 640 });
-
+      await upload(png);
       expect(await staleKeys(db)).toEqual([`${dash}:${dev}`]);
     });
   });
 
+  // ── devices service ───────────────────────────────────────────────────────
+  // Device profile edits are LAZY: they bump nothing. The render fingerprint
+  // covers the device profile, so the next due check (or a manual force render)
+  // picks them up.
+  describe('devices service', () => {
+    it.each([
+      ['render-profile', { conversionAlgorithm: 'dither' as const }],
+      ['resolution', { resolutionWidth: 640 }],
+      ['name', { name: 'renamed' }],
+      ['render-cadence', { renderMode: 'scheduled' as const, minRenderIntervalSeconds: 600 }],
+    ])('updateDevice %s change marks nothing', async (_field, update) => {
+      const layoutId = await seedLayout(db);
+      const dash = await seedDashboard(db, layoutId);
+      const dev = await seedDevice(db, 'original');
+      await seedCacheRow(db, dash, dev);
+      await updateDevice(db, dev, update);
+      expect(await staleKeys(db)).toEqual([]);
+      expect(await dashboardRevisions(db)).toEqual([0]);
+    });
+  });
   // ── settings service ──────────────────────────────────────────────────────
-
+  // Global settings are LAZY too: no revision, no marking.
   describe('settings service', () => {
-    /** Seeds the single settings row so updateSettings has a prior row to diff. */
     async function seedSettings(): Promise<void> {
       await db.insert(schema.settings).values({
         id: 1,
@@ -571,8 +581,14 @@ describe('cache invalidation matrix (service-driven, Req 5.2–5.4)', () => {
         eventRetentionHours: 72,
       });
     }
-
-    it('updateSettings timezone change marks ALL cache rows (Req 5.2)', async () => {
+    it.each([
+      ['timezone', { timezone: 'Europe/Rome' }],
+      ['language', { language: 'it' as const }],
+      ['locale', { locale: 'it' as const }],
+      ['unitSystem', { unitSystem: 'imperial' as const }],
+      ['theme', { theme: 'dark' as const }],
+      ['eventRetentionHours', { eventRetentionHours: 240 }],
+    ])('updateSettings %s change marks nothing', async (_field, update) => {
       await seedSettings();
       const layoutId = await seedLayout(db);
       const dashA = await seedDashboard(db, layoutId, 'A');
@@ -581,50 +597,9 @@ describe('cache invalidation matrix (service-driven, Req 5.2–5.4)', () => {
       const dev2 = await seedDevice(db, 'd2');
       await seedCacheRow(db, dashA, dev1);
       await seedCacheRow(db, dashB, dev2);
-
-      await updateSettings(db, { timezone: 'Europe/Rome' });
-
-      expect(await staleKeys(db)).toEqual([`${dashA}:${dev1}`, `${dashB}:${dev2}`].sort());
-    });
-
-    it.each([
-      ['language', { language: 'it' as const }],
-      ['locale', { locale: 'it' as const }],
-      ['unitSystem', { unitSystem: 'imperial' as const }],
-    ])('updateSettings %s change marks ALL cache rows', async (_field, update) => {
-      await seedSettings();
-      const layoutId = await seedLayout(db);
-      const dash = await seedDashboard(db, layoutId);
-      const dev = await seedDevice(db, 'd1');
-      await seedCacheRow(db, dash, dev);
-
       await updateSettings(db, update);
-
-      expect(await staleKeys(db)).toEqual([`${dash}:${dev}`]);
-    });
-
-    it('updateSettings theme-only is a NO-OP (admin UI only) (Req 5.4)', async () => {
-      await seedSettings();
-      const layoutId = await seedLayout(db);
-      const dash = await seedDashboard(db, layoutId);
-      const dev = await seedDevice(db, 'd1');
-      await seedCacheRow(db, dash, dev);
-
-      await updateSettings(db, { theme: 'dark' });
-
       expect(await staleKeys(db)).toEqual([]);
-    });
-
-    it('updateSettings eventRetentionHours-only is a NO-OP (never affects a render) (Req 5.4)', async () => {
-      await seedSettings();
-      const layoutId = await seedLayout(db);
-      const dash = await seedDashboard(db, layoutId);
-      const dev = await seedDevice(db, 'd1');
-      await seedCacheRow(db, dash, dev);
-
-      await updateSettings(db, { eventRetentionHours: 240 });
-
-      expect(await staleKeys(db)).toEqual([]);
+      expect(await dashboardRevisions(db)).toEqual([0, 0]);
     });
   });
 
@@ -641,7 +616,7 @@ describe('cache invalidation matrix (service-driven, Req 5.2–5.4)', () => {
 
       const row = await readRow(db, dash, dev);
       expect(row).toBeDefined();
-      expect(row!.stale).toBe(1);
+      expect(isStale(row!, readRevision(db, dash))).toBe(true);
       // The image + ETag survive the stale mark so a stale image is still served
       // if the subsequent re-render fails (Req 5.3).
       expect(Buffer.from(row!.imageData).equals(SEED_IMAGE)).toBe(true);

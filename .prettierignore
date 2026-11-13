@@ -16,3 +16,5 @@ README.md
 
 # Drizzle-generated migrations + metadata (never hand-edit)
 backend/drizzle/
+# Workflow task notes (not project source)
+.agents/
