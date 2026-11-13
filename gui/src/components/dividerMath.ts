@@ -116,7 +116,7 @@ export function applyNumericEntry(raw: string | number): NumericEntryResult {
  * axis reads `33.33` — consistent with the backend `equalShareDividers` seed so
  * a freshly-created custom layout's defaults round-trip as valid.
  */
-export function equalShareAxis(trackCount: number): number[] {
+function equalShareAxis(trackCount: number): number[] {
   if (!Number.isFinite(trackCount) || trackCount <= 0) {
     return [100];
   }

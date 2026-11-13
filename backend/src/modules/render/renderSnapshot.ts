@@ -320,20 +320,3 @@ export function takeSnapshot(token: string, now: number = Date.now()): RenderSna
   }
   return entry.snapshot;
 }
-
-/**
- * Removes any expired snapshot entries. Not required for correctness
- * ({@link takeSnapshot} already rejects expired tokens), but lets a caller or
- * test bound the store's size without waiting for reads. Returns the number of
- * entries evicted.
- */
-export function pruneExpiredSnapshots(now: number = Date.now()): number {
-  let removed = 0;
-  for (const [token, entry] of snapshotStore) {
-    if (now >= entry.expiresAt) {
-      snapshotStore.delete(token);
-      removed++;
-    }
-  }
-  return removed;
-}

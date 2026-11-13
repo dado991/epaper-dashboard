@@ -285,9 +285,6 @@ export function deleteDevicePage(deviceId: number, pageOrder: number) {
   return request<void>('DELETE', `/api/devices/${deviceId}/pages/${pageOrder}`);
 }
 
-export function listPageSchedules(deviceId: number, pageOrder: number) {
-  return request<Schedule[]>('GET', `/api/devices/${deviceId}/pages/${pageOrder}/schedules`);
-}
 
 export function createPageSchedule(
   deviceId: number,
@@ -410,9 +407,6 @@ export function cloneWidget(id: number) {
   return request<Widget>('POST', `/api/widgets/${id}/clone`);
 }
 
-export function previewWidgetData(id: number) {
-  return request<{ data: unknown }>('POST', `/api/widgets/${id}/preview-data`);
-}
 
 /**
  * Manually fetches and persists a widget's provider data now (for widgets with
@@ -692,12 +686,6 @@ export function cloneDashboard(id: number) {
   return request<Dashboard>('POST', `/api/dashboards/${id}/clone`);
 }
 
-export function refreshDashboard(id: number) {
-  return request<{ id: number; name: string; renderedAt: string }>(
-    'POST',
-    `/api/dashboards/${id}/refresh`,
-  );
-}
 
 /**
  * The `device` selector value for the live-preview endpoint: the synthetic

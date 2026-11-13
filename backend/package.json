@@ -21,10 +21,11 @@
     "better-sqlite3": "13.0.3",
     "dayjs": "^1.11.23",
     "drizzle-orm": "0.45.4",
-    "fflate": "0.8.3",
     "fastify": "5.12.5",
+    "fflate": "0.8.3",
     "node-cron": "^4.6.0",
     "node-ical": "^0.27.3",
+    "pino": "10.3.1",
     "pino-pretty": "^13.2.0",
     "sharp": "^0.35.5"
   },

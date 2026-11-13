@@ -106,7 +106,6 @@ vi.mock('../api', () => {
     updateDashboard: vi.fn(),
     assignWidgetToSlot: vi.fn(),
     removeWidgetFromSlot: vi.fn(),
-    refreshDashboard: vi.fn(),
   };
 });
 

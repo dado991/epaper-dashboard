@@ -28,11 +28,3 @@ export function createRootLogger(options: CreateLoggerOptions): Logger {
     },
   });
 }
-
-/**
- * Creates a child logger for a specific Fastify listener instance.
- * The returned logger includes the `listener` context field in all output.
- */
-export function createListenerLogger(rootLogger: Logger, listener: string): Logger {
-  return rootLogger.child({ listener });
-}
