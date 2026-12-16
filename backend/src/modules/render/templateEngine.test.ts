@@ -166,6 +166,24 @@ describe('Template_Engine track sizing (Properties 1–5)', () => {
       );
     });
 
+    it('the seeded equal-share defaults of every preset are valid: no diagnostic fired', () => {
+      // Regression: the 3-track default [33.33, 33.33, 33.33] sums to 99.99,
+      // which used to be rejected and logged a warning on every render.
+      for (const key of LAYOUT_TEMPLATE_KEYS) {
+        const template = LAYOUT_TEMPLATES[key];
+        const { columnSizes, rowSizes } = equalShareDividers(key);
+        const onInvalid = vi.fn<OnInvalidAxis>();
+        const html = renderDashboardHtml(
+          makeInput({ layoutTemplate: key, columnSizes, rowSizes }),
+          '/static',
+          onInvalid,
+        );
+        expect(onInvalid, key).not.toHaveBeenCalled();
+        expect(extractColumns(html)).toBe(`repeat(${template.columns}, 1fr)`);
+        expect(extractRows(html)).toBe(`repeat(${template.rows}, 1fr)`);
+      }
+    });
+
     it('invalid percentages → repeat(N, 1fr) and fires onInvalidAxis for that axis', () => {
       fc.assert(
         fc.property(

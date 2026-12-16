@@ -81,7 +81,7 @@ export function isEqualShareAxis(sizes: number[], tol: number = EQUAL_SHARE_TOL)
 /**
  * Axis validity for the render engine (Req 11.4): the track count matches
  * `expectedCount`, every track is strictly positive, and the sum is within
- * `tol` of 100.
+ * `tol` of 100 or every track is an equal share (see {@link isEqualShareAxis}).
  */
 export function isAxisValid(
   sizes: number[],
@@ -95,7 +95,13 @@ export function isAxisValid(
     return false;
   }
   const sum = sizes.reduce((acc, p) => acc + p, 0);
-  return Math.abs(sum - 100) <= tol;
+  // Same rule as the layout validation (Design Decision D4): an axis whose
+  // tracks are all an equal share also counts as summing to 100. The seeded
+  // defaults are rounded to two decimals (3 tracks -> [33.33, 33.33, 33.33],
+  // sum 99.99, 0.010000000000005 away from 100 in floating point), so the sum
+  // check alone would reject them and the engine would log a warning on every
+  // render of a 3-track layout.
+  return Math.abs(sum - 100) <= tol || isEqualShareAxis(sizes);
 }
 
 /**

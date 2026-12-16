@@ -227,6 +227,24 @@ describe('isAxisValid — sum at the 0.01 boundary', () => {
   });
 });
 
+describe('isAxisValid — seeded equal-share defaults', () => {
+  it('accepts the rounded 3-track default whose sum is 99.99', () => {
+    expect(isAxisValid([33.33, 33.33, 33.33], 3)).toBe(true);
+  });
+  it('accepts the seeded default axes of every base preset', () => {
+    for (const key of LAYOUT_TEMPLATE_KEYS) {
+      const template = LAYOUT_TEMPLATES[key];
+      const { columnSizes, rowSizes } = equalShareDividers(key);
+      expect(isAxisValid(columnSizes, template.columns), `${key} columns`).toBe(true);
+      expect(isAxisValid(rowSizes, template.rows), `${key} rows`).toBe(true);
+    }
+  });
+  it('still rejects a sum that is off and not an equal share', () => {
+    expect(isAxisValid([33, 33, 33], 3)).toBe(false);
+    expect(isAxisValid([40, 40, 40], 3)).toBe(false);
+  });
+});
+
 describe('validateDividers — [100] single-track axes', () => {
   it('accepts single as [100]/[100]', () => {
     expect(validateDividers('single', { columnSizes: [100], rowSizes: [100] })).toEqual({
