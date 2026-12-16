@@ -30,6 +30,8 @@ backend/data/
 /.agent*-data/
 # Soak test reports (npm run soak)
 /.agents/soak/
+# Pre-merge test run logs (contain sandbox device tokens)
+/.agents/premerge/
 
 # --- Test / coverage ---
 coverage/
@@ -63,6 +65,7 @@ docker-compose.override.yml
 
 # --- Local test scripts (may contain secrets) ---
 immich_test_server
+financeapi_key_for_test
 
 # --- Local backup archives used for manual restore testing ---
 old_backup_v1-for_testing.zip
