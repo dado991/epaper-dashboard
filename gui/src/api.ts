@@ -285,7 +285,6 @@ export function deleteDevicePage(deviceId: number, pageOrder: number) {
   return request<void>('DELETE', `/api/devices/${deviceId}/pages/${pageOrder}`);
 }
 
-
 export function createPageSchedule(
   deviceId: number,
   pageOrder: number,
@@ -407,7 +406,6 @@ export function cloneWidget(id: number) {
   return request<Widget>('POST', `/api/widgets/${id}/clone`);
 }
 
-
 /**
  * Manually fetches and persists a widget's provider data now (for widgets with
  * a fetch interval: calendar, weather, immich, etc.). Returns the updated
@@ -482,21 +480,19 @@ export function listImmichAlbums(serverUrl: string, apiKey: string) {
 
 export function checkImmichConnection(serverUrl: string, apiKey: string) {
   // Secrets go in the request body, never in the URL (see server logging).
-  return request<{ ok: boolean; error?: string }>(
-    'POST',
-    '/api/widgets/immich/ping',
-    { serverUrl, apiKey },
-  );
+  return request<{ ok: boolean; error?: string }>('POST', '/api/widgets/immich/ping', {
+    serverUrl,
+    apiKey,
+  });
 }
 
 // --- Home Assistant widget helpers ---
 export function checkHomeAssistantConnection(baseUrl: string, token: string) {
   // Secrets go in the request body, never in the URL (see server logging).
-  return request<{ ok: boolean; error?: string }>(
-    'POST',
-    '/api/widgets/home-assistant/ping',
-    { baseUrl, token },
-  );
+  return request<{ ok: boolean; error?: string }>('POST', '/api/widgets/home-assistant/ping', {
+    baseUrl,
+    token,
+  });
 }
 
 // --- Dashboards ---
@@ -688,7 +684,6 @@ export function deleteDashboard(id: number) {
 export function cloneDashboard(id: number) {
   return request<Dashboard>('POST', `/api/dashboards/${id}/clone`);
 }
-
 
 /**
  * The `device` selector value for the live-preview endpoint: the synthetic
