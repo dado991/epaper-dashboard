@@ -20,7 +20,7 @@ import { registerGeocodingRoutes } from './modules/geocoding/routes.js';
 import { registerImageServingRoutes } from './modules/image-serving/routes.js';
 import { registerLayoutRoutes } from './modules/layouts/routes.js';
 import { registerRenderRoutes } from './modules/render/routes.js';
-import type { Logger } from './logger.js';
+import { RequestLogController, type Logger } from './logger.js';
 import type { DashboardRenderer } from './modules/render/dashboardRenderer.js';
 import { createAuthHook } from './modules/settings/authHook.js';
 import { registerSettingsRoutes } from './modules/settings/routes.js';
@@ -143,6 +143,10 @@ export interface BuildAppOptions {
 export function buildApp(options: BuildAppOptions): FastifyInstance {
   const app = Fastify({
     ...(options.loggerInstance ? { loggerInstance: options.loggerInstance } : { logger: true }),
+    // Replaces Fastify's "incoming request" / "request completed" info lines,
+    // which print the full URL (device tokens, widget keys) and make up most
+    // of the log output, with one redacted debug-level line per request.
+    logController: new RequestLogController(),
   }) as unknown as FastifyInstance;
 
   // Treat an empty body on an `application/json` request as "no body" instead

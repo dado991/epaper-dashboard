@@ -472,27 +472,30 @@ export interface ImmichAlbumSummary {
 }
 
 export function listImmichAlbums(serverUrl: string, apiKey: string) {
-  const params = new URLSearchParams({ serverUrl, apiKey });
+  // Secrets go in the request body, never in the URL (see server logging).
   return request<{ albums: ImmichAlbumSummary[]; error?: string }>(
-    'GET',
-    `/api/widgets/immich/albums?${params.toString()}`,
+    'POST',
+    '/api/widgets/immich/albums',
+    { serverUrl, apiKey },
   );
 }
 
 export function checkImmichConnection(serverUrl: string, apiKey: string) {
-  const params = new URLSearchParams({ serverUrl, apiKey });
+  // Secrets go in the request body, never in the URL (see server logging).
   return request<{ ok: boolean; error?: string }>(
-    'GET',
-    `/api/widgets/immich/ping?${params.toString()}`,
+    'POST',
+    '/api/widgets/immich/ping',
+    { serverUrl, apiKey },
   );
 }
 
 // --- Home Assistant widget helpers ---
 export function checkHomeAssistantConnection(baseUrl: string, token: string) {
-  const params = new URLSearchParams({ baseUrl, token });
+  // Secrets go in the request body, never in the URL (see server logging).
   return request<{ ok: boolean; error?: string }>(
-    'GET',
-    `/api/widgets/home-assistant/ping?${params.toString()}`,
+    'POST',
+    '/api/widgets/home-assistant/ping',
+    { baseUrl, token },
   );
 }
 

@@ -185,20 +185,22 @@ export function registerWidgetRoutes(
     }
   });
 
-  // GET /api/widgets/immich/albums — Albums_Proxy: list an Immich instance's
+  // POST /api/widgets/immich/albums — Albums_Proxy: list an Immich instance's
   // albums by name so the editor can offer a name-based picker. The API key is
   // sent to Immich server-side only and never echoed back to the browser
   // (Req 2.1, 2.3, 2.6, 3.4). Mirrors the URL validation shape of test-url.
-  app.get<{ Querystring: { serverUrl?: string; apiKey?: string } }>(
+  // POST with a JSON body (not GET with a query string) so the API key never
+  // appears in a URL, and therefore never in server or reverse-proxy logs.
+  app.post<{ Body: { serverUrl?: unknown; apiKey?: unknown } }>(
     '/api/widgets/immich/albums',
     async (request, reply) => {
-      const { serverUrl, apiKey } = request.query;
+      const { serverUrl, apiKey } = request.body ?? {};
 
       if (!serverUrl || typeof serverUrl !== 'string') {
-        return reply.code(400).send({ error: 'serverUrl query parameter is required' });
+        return reply.code(400).send({ error: 'serverUrl is required' });
       }
       if (!apiKey || typeof apiKey !== 'string') {
-        return reply.code(400).send({ error: 'apiKey query parameter is required' });
+        return reply.code(400).send({ error: 'apiKey is required' });
       }
 
       // Validate the URL the same way test-url does: parseable and http(s).
@@ -252,21 +254,22 @@ export function registerWidgetRoutes(
     },
   );
 
-  // GET /api/widgets/immich/ping — Connection_Check: verify that a serverUrl +
+  // POST /api/widgets/immich/ping — Connection_Check: verify that a serverUrl +
   // apiKey pair can reach the Immich instance and authenticate, without saving
   // anything. Reuses the cheap authenticated albums call. The API key is sent
   // to Immich server-side only and never echoed back (Req 4.2, 4.3, 4.4, 4.5).
   // Mirrors the URL validation shape of the albums proxy / test-url.
-  app.get<{ Querystring: { serverUrl?: string; apiKey?: string } }>(
+  // POST with a JSON body so the API key never appears in a URL or a log.
+  app.post<{ Body: { serverUrl?: unknown; apiKey?: unknown } }>(
     '/api/widgets/immich/ping',
     async (request, reply) => {
-      const { serverUrl, apiKey } = request.query;
+      const { serverUrl, apiKey } = request.body ?? {};
 
       if (!serverUrl || typeof serverUrl !== 'string') {
-        return reply.code(400).send({ error: 'serverUrl query parameter is required' });
+        return reply.code(400).send({ error: 'serverUrl is required' });
       }
       if (!apiKey || typeof apiKey !== 'string') {
-        return reply.code(400).send({ error: 'apiKey query parameter is required' });
+        return reply.code(400).send({ error: 'apiKey is required' });
       }
 
       // Validate the URL the same way the albums proxy / test-url does:
@@ -306,21 +309,22 @@ export function registerWidgetRoutes(
     },
   );
 
-  // GET /api/widgets/home-assistant/ping — Connection_Check: verify that a
+  // POST /api/widgets/home-assistant/ping — Connection_Check: verify that a
   // baseUrl + token pair can reach the Home Assistant instance and
   // authenticate, without saving anything. Hits the cheap `GET {baseUrl}/api/`
   // root endpoint with a bearer token. The token is sent to Home Assistant
   // server-side only and never echoed back. Mirrors the Immich ping proxy.
-  app.get<{ Querystring: { baseUrl?: string; token?: string } }>(
+  // POST with a JSON body so the token never appears in a URL or a log.
+  app.post<{ Body: { baseUrl?: unknown; token?: unknown } }>(
     '/api/widgets/home-assistant/ping',
     async (request, reply) => {
-      const { baseUrl, token } = request.query;
+      const { baseUrl, token } = request.body ?? {};
 
       if (!baseUrl || typeof baseUrl !== 'string') {
-        return reply.code(400).send({ error: 'baseUrl query parameter is required' });
+        return reply.code(400).send({ error: 'baseUrl is required' });
       }
       if (!token || typeof token !== 'string') {
-        return reply.code(400).send({ error: 'token query parameter is required' });
+        return reply.code(400).send({ error: 'token is required' });
       }
 
       // Validate the URL the same way the Immich ping proxy does: parseable and
