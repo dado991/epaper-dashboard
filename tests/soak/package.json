@@ -1,0 +1,14 @@
+{
+  "name": "@epaper-dashboard/tests-soak",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "26.6.4",
+    "better-sqlite3": "13.0.3",
+    "sharp": "^0.35.6",
+    "tsx": "4.23.16",
+    "typescript": "6.0.3"
+  }
+}
