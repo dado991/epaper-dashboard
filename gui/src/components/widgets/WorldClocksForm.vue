@@ -109,11 +109,37 @@ const incompleteRow = computed(() =>
   }),
 );
 
-const validationError = computed(() =>
-  incompleteRow.value
-    ? 'Each clock needs both a label and a time zone. Complete or remove any partially-filled row.'
-    : '',
-);
+const noClockAttempted = ref(false);
+// True when the browser's Intl database knows the zone (same check the backend
+// uses at render time).
+function isKnownTimeZone(timezone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: timezone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+const validationError = computed(() => {
+  if (incompleteRow.value) {
+    return 'Each clock needs both a label and a time zone. Complete or remove any partially-filled row.';
+  }
+  const badZone = clocks.value.find(
+    (c) => c.timezone.trim().length > 0 && !isKnownTimeZone(c.timezone.trim()),
+  );
+  if (badZone) {
+    return `"${badZone.timezone.trim()}" is not a valid IANA time zone (for example Europe/Rome).`;
+  }
+  // A brand-new widget starts with one empty row; only complain about having
+  // no clock after a save attempt.
+  if (
+    noClockAttempted.value &&
+    !clocks.value.some((c) => c.label.trim().length > 0 && c.timezone.trim().length > 0)
+  ) {
+    return 'Add at least one clock with a label and a time zone.';
+  }
+  return '';
+});
 
 // Emits the WorldClocksConfig contract: an ordered clocks list plus the display
 // style and toggles. Only fully-filled rows are kept; the isHome flag is
@@ -124,6 +150,7 @@ function buildConfig(): Record<string, unknown> {
   // WidgetFormShell invokes buildConfig() inside its submit try/catch, so
   // throwing here prevents the widget from being saved (Req 3.2). The inline
   // message below shows the user exactly what to fix.
+  noClockAttempted.value = true;
   if (validationError.value) {
     throw new Error(validationError.value);
   }

@@ -110,6 +110,9 @@ async function handleSubmit() {
     if (err instanceof ApiError) {
       const body = err.body as { error?: string };
       error.value = body?.error ?? `Failed to update widget (${err.status})`;
+    } else if (err instanceof Error && err.message) {
+      // A type form refused to build its config (validation message).
+      error.value = err.message;
     } else {
       error.value = 'An unexpected error occurred';
     }

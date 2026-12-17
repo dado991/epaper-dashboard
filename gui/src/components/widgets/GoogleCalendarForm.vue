@@ -85,9 +85,28 @@ function toggleTypoRegion(region: 'header' | 'event' | 'time' | 'location') {
   openTypoRegion.value = openTypoRegion.value === region ? null : region;
 }
 
+// Shown only after a save/preview attempt with a missing or malformed URL.
+const icsUrlError = ref('');
+function validateIcsUrl(raw: string): string {
+  const value = raw.trim();
+  if (!value) return 'Enter the private iCal (.ics) URL.';
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return 'The calendar URL must start with http:// or https://.';
+    }
+  } catch {
+    return 'The calendar URL is not valid.';
+  }
+  return '';
+}
 function buildConfig(): Record<string, unknown> {
+  icsUrlError.value = validateIcsUrl(icsUrl.value);
+  if (icsUrlError.value) {
+    throw new Error(icsUrlError.value);
+  }
   return {
-    icsUrl: icsUrl.value,
+    icsUrl: icsUrl.value.trim(),
     maxEvents: Number(maxEvents.value),
     daysAhead: Number(daysAhead.value),
     // Arrangement / content
@@ -123,6 +142,9 @@ defineExpose({ buildConfig });
         data-testid="widget-cfg-ics-url"
         placeholder="https://calendar.google.com/calendar/ical/..."
       />
+      <p v-if="icsUrlError" class="validation-error" data-testid="widget-cfg-ics-url-error">
+        {{ icsUrlError }}
+      </p>
     </div>
 
     <div class="form-row">
@@ -317,6 +339,11 @@ defineExpose({ buildConfig });
 </template>
 
 <style scoped>
+.validation-error {
+  color: var(--color-danger);
+  font-size: var(--font-sm);
+  margin: var(--space-2) 0 0;
+}
 .google-calendar-form {
   display: flex;
   flex-direction: column;

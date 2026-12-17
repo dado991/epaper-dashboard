@@ -18,7 +18,15 @@ const typography = ref<TypographyConfig>({
   textColor: (props.initialConfig.textColor as string) || '#000000',
 });
 
+// Shown only after a save/preview attempt with an empty text.
+const showTextError = ref(false);
+const textError = 'Enter the text to display.';
 function buildConfig(): Record<string, unknown> {
+  if (text.value.trim().length === 0) {
+    showTextError.value = true;
+    throw new Error(textError);
+  }
+  showTextError.value = false;
   return {
     text: text.value,
     ...typography.value,
@@ -33,6 +41,9 @@ defineExpose({ buildConfig });
     <div class="form-group">
       <label for="cfg-text">Text Content</label>
       <textarea id="cfg-text" v-model="text" rows="3" data-testid="widget-cfg-text"></textarea>
+      <p v-if="showTextError" class="validation-error" data-testid="widget-cfg-text-error">
+        {{ textError }}
+      </p>
     </div>
 
     <TypographyControls v-model="typography" />
@@ -49,5 +60,10 @@ textarea {
   border-radius: var(--radius-md);
   font-size: var(--font-md);
   font-family: inherit;
+}
+.validation-error {
+  color: var(--color-danger);
+  font-size: var(--font-sm);
+  margin: var(--space-2) 0 0;
 }
 </style>

@@ -158,8 +158,13 @@ async function handleGeneratePreview() {
     }
     currentBlobUrl = URL.createObjectURL(blob);
     previewImageUrl.value = currentBlobUrl;
-  } catch {
-    error.value = 'Failed to generate preview';
+  } catch (err) {
+    // A type form that refuses to build its config explains why; API failures
+    // keep the generic text.
+    error.value =
+      err instanceof Error && !(err instanceof ApiError) && err.message
+        ? err.message
+        : 'Failed to generate preview';
   } finally {
     previewing.value = false;
   }

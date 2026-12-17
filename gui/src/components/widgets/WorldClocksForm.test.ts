@@ -165,8 +165,10 @@ describe('WorldClocksForm', () => {
 
       // A fresh empty row is re-added so the editor stays usable.
       expect(wrapper.findAll('[data-testid="widget-cfg-wc-clock-row"]')).toHaveLength(1);
-      const cfg = (wrapper.vm as unknown as WorldClocksFormVm).buildConfig();
-      expect(cfg.clocks).toEqual([]);
+      // The remaining row is empty, so saving is refused.
+      expect(() => (wrapper.vm as unknown as WorldClocksFormVm).buildConfig()).toThrow(
+        /at least one clock/i,
+      );
     });
   });
 
@@ -263,13 +265,39 @@ describe('WorldClocksForm', () => {
       expect(wrapper.find('[data-testid="widget-cfg-wc-validation-error"]').exists()).toBe(false);
     });
 
-    it('does not throw for a fully-empty row (dropped on save)', () => {
+    it('does not complain about a missing clock before the first save attempt', () => {
       const wrapper = mountForm({});
-
-      // The default single row is entirely empty -> not incomplete, just dropped.
-      expect(() => (wrapper.vm as unknown as WorldClocksFormVm).buildConfig()).not.toThrow();
+      expect(wrapper.find('[data-testid="widget-cfg-wc-validation-error"]').exists()).toBe(false);
+    });
+    it('blocks save when no clock is filled in', async () => {
+      const wrapper = mountForm({});
+      expect(() => (wrapper.vm as unknown as WorldClocksFormVm).buildConfig()).toThrow(
+        /at least one clock/i,
+      );
+      await wrapper.vm.$nextTick();
+      expect(wrapper.get('[data-testid="widget-cfg-wc-validation-error"]').text()).toMatch(
+        /at least one clock/i,
+      );
+    });
+    it('blocks save for an unknown time zone', async () => {
+      const wrapper = mountForm({});
+      await wrapper.get('[data-testid="widget-cfg-wc-clock-label-0"]').setValue('Mars');
+      await wrapper.get('[data-testid="widget-cfg-wc-clock-tz-0"]').setValue('Mars/Olympus');
+      expect(() => (wrapper.vm as unknown as WorldClocksFormVm).buildConfig()).toThrow(
+        /Mars\/Olympus.*not a valid IANA time zone/,
+      );
+      await wrapper.vm.$nextTick();
+      expect(wrapper.get('[data-testid="widget-cfg-wc-validation-error"]').text()).toMatch(
+        /Mars\/Olympus/,
+      );
+    });
+    it('drops a fully-empty extra row on save', async () => {
+      const wrapper = mountForm({});
+      await wrapper.get('[data-testid="widget-cfg-wc-clock-label-0"]').setValue('Rome');
+      await wrapper.get('[data-testid="widget-cfg-wc-clock-tz-0"]').setValue('Europe/Rome');
+      await wrapper.get('[data-testid="widget-cfg-wc-clock-add"]').trigger('click');
       const cfg = (wrapper.vm as unknown as WorldClocksFormVm).buildConfig();
-      expect(cfg.clocks).toEqual([]);
+      expect(cfg.clocks).toEqual([{ label: 'Rome', timezone: 'Europe/Rome', isHome: true }]);
     });
   });
 
@@ -323,7 +351,7 @@ describe('WorldClocksForm', () => {
     });
 
     it('defaults display style to analog and toggles to on/off/off when config is empty', () => {
-      const wrapper = mountForm({});
+      const wrapper = mountForm({ clocks: [{ label: 'Rome', timezone: 'Europe/Rome' }] });
 
       const cfg = (wrapper.vm as unknown as WorldClocksFormVm).buildConfig();
 
