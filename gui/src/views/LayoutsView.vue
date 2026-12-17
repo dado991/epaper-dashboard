@@ -90,6 +90,16 @@ function canDelete(layout: Layout): boolean {
   return referenceCounts.value[layout.id] === 0;
 }
 
+/** Tooltip explaining why Delete is disabled (empty when it is enabled). */
+function deleteHint(layout: Layout): string {
+  const count = referenceCounts.value[layout.id];
+  if (count === undefined) return 'Checking which dashboards use this layout…';
+  if (count > 0) {
+    return `In use by ${count} dashboard${count === 1 ? '' : 's'}. Assign them another layout first.`;
+  }
+  return '';
+}
+
 function newLayout() {
   router.push('/layouts/new');
 }
@@ -189,6 +199,7 @@ onMounted(load);
               <button
                 class="btn btn-danger"
                 :disabled="!canDelete(layout)"
+                :title="deleteHint(layout)"
                 :data-testid="`layout-delete-${layout.id}`"
                 @click="handleDelete(layout)"
               >

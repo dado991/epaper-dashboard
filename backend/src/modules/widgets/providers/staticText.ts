@@ -25,7 +25,7 @@ export const staticTextProvider: WidgetProvider<StaticTextConfig, StaticTextData
     const safeConfig = (config ?? {}) as StaticTextConfig;
     const css = typographyToCss(safeConfig);
     const text = data?.text ?? safeConfig.text ?? '';
-    return `<div style="${css}; white-space: pre-wrap;">${escapeHtml(text)}</div>`;
+    return `<div style="${css}; white-space: pre-wrap; overflow-wrap: anywhere;">${escapeHtml(text)}</div>`;
   },
 };
 

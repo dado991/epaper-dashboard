@@ -119,6 +119,9 @@ describe('LayoutsView — delete-only-when-unused + ordering (Req 3.6, 8.1, 8.3)
     // Referenced (count 1) → disabled; free (count 0) → enabled.
     expect(find(wrapper, 'layout-delete-10').attributes('disabled')).toBeDefined();
     expect(find(wrapper, 'layout-delete-11').attributes('disabled')).toBeUndefined();
+    // The disabled button explains why; the enabled one has no tooltip.
+    expect(find(wrapper, 'layout-delete-10').attributes('title')).toMatch(/in use by 1 dashboard/i);
+    expect(find(wrapper, 'layout-delete-11').attributes('title')).toBeFalsy();
   });
 
   it('surfaces the referencing list when delete is rejected with a 409 (8.1, 8.3)', async () => {
