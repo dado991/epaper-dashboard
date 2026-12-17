@@ -142,6 +142,9 @@ function tabIndexFor(index: number): number {
 <style scoped>
 .segmented {
   display: inline-flex;
+  /* Wrap onto several rows on a narrow screen instead of overflowing it. */
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: var(--space-1);
   padding: var(--space-1);
   background: var(--color-surface-alt);

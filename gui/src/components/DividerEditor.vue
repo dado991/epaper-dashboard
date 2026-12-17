@@ -563,7 +563,9 @@ function slotPixels(slot: LayoutTemplate['slots'][number]): { w: number; h: numb
  */
 .de-workspace {
   display: grid;
-  grid-template-columns: 1fr;
+  /* `minmax(0, 1fr)` so the track can shrink to the screen instead of growing
+     to the widest child (which made the page scroll sideways on phones). */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);
   align-items: start;
 }

@@ -305,6 +305,15 @@ h1 {
   font-size: 1.5rem;
 }
 
+/*
+ * A <fieldset> defaults to `min-width: min-content`, so it grows to fit its
+ * widest child (a long <select> option, a button row) and pushes the page
+ * sideways on a phone. Let it shrink to the available width instead.
+ */
+fieldset {
+  min-width: 0;
+}
+
 .form-group {
   margin-bottom: 1rem;
 }
@@ -335,7 +344,9 @@ h1 {
  */
 .form-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  /* `minmax(0, 1fr)`, not `1fr`: a plain `1fr` track cannot shrink below its
+     widest child, so one wide control would push the whole page sideways. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
 
@@ -411,6 +422,7 @@ th {
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
 }
 

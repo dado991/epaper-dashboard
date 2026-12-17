@@ -43,7 +43,21 @@ const VIEWPORTS = [
 
 // Static routes that always exist (auth is disabled in the agent stack). Note the
 // device list lives at '/', matching gui/src/router.ts.
-const STATIC_ROUTES = ['/', '/widgets', '/dashboards', '/events', '/settings', '/setup', '/login'];
+const STATIC_ROUTES = [
+  '/',
+  '/widgets',
+  '/dashboards',
+  '/events',
+  '/settings',
+  '/setup',
+  '/login',
+  '/devices/new',
+  '/widgets/new',
+  '/dashboards/new',
+  '/layouts',
+  '/layouts/new',
+  '/layouts/new/2x2',
+];
 
 /** Discover one entity id per collection so we can exercise the edit views. */
 async function discoverEditRoutes() {
@@ -65,7 +79,30 @@ async function discoverEditRoutes() {
       // Non-fatal: skip this edit view if discovery fails.
     }
   }
-  return routes;
+  // Every widget type has its own form, so exercise one widget of each type,
+  // plus the first custom layout (built-in layouts have no editor).
+  try {
+    const res = await fetch(`${BASE_URL}/api/widgets`);
+    const widgets = res.ok ? await res.json() : [];
+    const seenTypes = new Set();
+    for (const w of Array.isArray(widgets) ? widgets : []) {
+      if (w?.id != null && !seenTypes.has(w.type)) {
+        seenTypes.add(w.type);
+        routes.push(`/widgets/${w.id}/edit`);
+      }
+    }
+  } catch {
+    // Non-fatal.
+  }
+  try {
+    const res = await fetch(`${BASE_URL}/api/layouts`);
+    const layouts = res.ok ? await res.json() : [];
+    const custom = Array.isArray(layouts) ? layouts.find((l) => !l.readOnly) : undefined;
+    if (custom?.id != null) routes.push(`/layouts/${custom.id}/edit`);
+  } catch {
+    // Non-fatal.
+  }
+  return [...new Set(routes)];
 }
 
 /** Relative luminance per WCAG 2.x. */
