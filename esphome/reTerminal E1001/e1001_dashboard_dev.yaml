@@ -5,15 +5,15 @@
 #   *** EXPERIMENTAL FIRMWARE — NOT FOR DAILY USE ***
 #
 # This is the DEV firmware: it drives the panel in 4-level grayscale using
-# ESPHome PR #15682 (model 7.50inv2p4gray), pulled as an external component.
-# This is the ESPHome equivalent of Tesserae's mono_spi EPD_GRAY4 dual-plane
-# refresh on the UC8179 controller.
+# ESPHome PR #21757 (epaper_spi model waveshare-7.5in-v2-gray4), pulled as an
+# external component. The model uses the panel's built-in grayscale waveform
+# on the UC8179 controller (Waveshare EPD_7IN5_V2_Init_4Gray).
 #
-# KNOWN ISSUE (per the PR #15682 review thread): on the post-Sept-2023 "p"
-# revision panel, display() can hang in wait_until_idle_() — the BUSY pin never
-# deasserts, nothing renders, and recovery requires a PHYSICAL power-cycle
-# (USB unplug/replug). Only flash this to test the gray path, and keep
-# e1001_dashboard_stable.yaml ready to reflash.
+# CAVEAT (per the PR description): the grayscale waveform only exists on panels
+# sold after about October 2023, and some newer panels lack it. On a panel
+# without it the image shows only black and white. Every update is a full
+# refresh (no partial updates). Keep e1001_dashboard_stable.yaml ready to
+# reflash.
 #
 # The device name differs from the stable build so both can coexist in the
 # ESPHome dashboard / Home Assistant without colliding.
@@ -149,14 +149,14 @@ http_request:
   verify_ssl: false
 
 # -----------------------------------------------------------------------------
-# EXPERIMENTAL: 4-level grayscale driver (ESPHome PR #15682)
+# EXPERIMENTAL: 4-level grayscale driver (ESPHome PR #21757)
 # -----------------------------------------------------------------------------
-# Adds the "7.50inv2p4gray" model that does dual-plane 4-level gray on the
-# UC8179, bucketing pixels by color.green / 64 into black / dark / light /
-# white. Unmerged and known to hang on the p-revision panel (see header).
+# Adds the "waveshare-7.5in-v2-gray4" model to epaper_spi. It stores 2 bits per
+# pixel and rounds each pixel's green value to the nearest of four levels
+# (0, 85, 170, 255). The PR is unmerged and overrides the built-in epaper_spi.
 external_components:
-  - source: github://pr#15682
-    components: [waveshare_epaper]
+  - source: github://pr#21757
+    components: [epaper_spi]
     refresh: 1h
 
 globals:
@@ -508,29 +508,31 @@ wifi:
 captive_portal:
 
 # =============================================================================
-# ePaper display (7.5" 4-level GRAY, 800x480) — EXPERIMENTAL PR #15682 model
+# ePaper display (7.5" 4-level GRAY, 800x480) — EXPERIMENTAL PR #21757 model
 # =============================================================================
 display:
-  - platform: waveshare_epaper
+  - platform: epaper_spi
     id: epaper_display
-    model: 7.50inv2p4gray # EXPERIMENTAL 4-level grayscale (PR #15682)
+    model: waveshare-7.5in-v2-gray4 # EXPERIMENTAL 4-level grayscale (PR #21757)
+    spi_id: epaper_spi_bus
+    # The gray4 model has no reTerminal preset, so the E1001 pins are set here.
     cs_pin: GPIO10
     dc_pin: GPIO11
-    reset_pin:
-      number: GPIO12
-      inverted: false
+    reset_pin: GPIO12
     busy_pin:
       number: GPIO13
       inverted: true
-    reset_duration: 200ms
+      mode:
+        input: true
+        pullup: true
     update_interval: never # refreshed explicitly after each download
     lambda: |-
       // ---- 4-gray palette ----
-      // PR #15682 buckets pixels by color.green / 64:
-      //   green   0 -> black,  ~100 -> dark gray,  ~170 -> light gray,  255 -> white
+      // PR #21757 rounds color.green to the nearest of four levels:
+      //   green 0 -> black, 85 -> dark gray, 170 -> light gray, 255 -> white
       auto GRAY_BLACK = Color(0, 0, 0);
-      auto GRAY_DARK  = Color(0, 100, 0);
-      auto GRAY_LIGHT = Color(0, 170, 0);
+      auto GRAY_DARK  = Color(85, 85, 85);
+      auto GRAY_LIGHT = Color(170, 170, 170);
       auto GRAY_WHITE = Color(255, 255, 255);
 
       // ---- Full-screen dashboard image ----
