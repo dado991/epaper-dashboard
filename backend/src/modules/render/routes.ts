@@ -306,7 +306,9 @@ export function registerRenderRoutes(app: FastifyInstance, db: DbClient): void {
       try {
         data = await provider.fetch(config, ctx);
       } catch (err) {
-        request.log.error(`Widget preview fetch failed for widget ${widgetId}: ${err}`);
+        // A failing preview is usually a configuration problem (empty or wrong
+        // key, unreachable server), not a server fault, so log it as a warning.
+        request.log.warn(`Widget preview fetch failed for widget ${widgetId}: ${err}`);
         if (allowStaleFallback && widget.lastDataJson) {
           try {
             data = JSON.parse(widget.lastDataJson);
