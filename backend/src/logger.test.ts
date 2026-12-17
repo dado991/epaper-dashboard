@@ -11,6 +11,13 @@ describe('redactUrl', () => {
     expect(redactUrl('/image?device_token=abc123')).toBe('/image?device_token=[redacted]');
   });
 
+  it('redacts a URL passed as a parameter (it may embed a key)', () => {
+    const target = encodeURIComponent('https://img.example/a.png?key=SECRET');
+    expect(redactUrl(`/api/widgets/test-url?url=${target}`)).toBe(
+      '/api/widgets/test-url?url=[redacted]',
+    );
+  });
+
   it.each(['apiKey', 'token', 'config'])('redacts the %s parameter', (name) => {
     expect(redactUrl(`/x?${name}=secret-value`)).toBe(`/x?${name}=[redacted]`);
   });

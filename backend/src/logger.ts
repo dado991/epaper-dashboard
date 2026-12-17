@@ -15,11 +15,12 @@ export interface CreateLoggerOptions {
 
 /**
  * Query-string parameters whose values must never reach the logs: device
- * tokens, widget API keys and tokens, and the serialized widget config that the
- * internal render-target URL carries (it can contain any of those secrets).
+ * tokens, widget API keys and tokens, the serialized widget config that the
+ * internal render-target URL carries (it can contain any of those secrets), and
+ * `url` (the image-URL check takes a user URL that may embed a key or token).
  * Matched case-insensitively.
  */
-const SENSITIVE_QUERY_PARAMS = new Set(['device_token', 'apikey', 'token', 'config']);
+const SENSITIVE_QUERY_PARAMS = new Set(['device_token', 'apikey', 'token', 'config', 'url']);
 
 const REDACTED = '[redacted]';
 
