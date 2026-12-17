@@ -295,6 +295,13 @@ async function fetchEntityState(
   const rawState = typeof body.state === 'string' ? body.state : String(body.state ?? '');
   const booleanState = resolveBooleanState(rawState);
 
+  // Home Assistant reports a device that is offline as the literal state
+  // "unavailable". Treat it like a missing entity so both show the same
+  // localized label instead of the raw lowercase word.
+  if (rawState.toLowerCase() === 'unavailable') {
+    return { entityId: entity.entityId, name, state: '', available: false, icon };
+  }
+
   const resolved: HAEntityState = {
     entityId: entity.entityId,
     name,

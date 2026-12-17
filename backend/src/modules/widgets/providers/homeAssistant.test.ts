@@ -230,6 +230,29 @@ describe('homeAssistantProvider.fetch', () => {
     expect(data.entities[1]!.entityId).toBe('missing.entity');
   });
 
+  it('maps the HA state "unavailable" to an unavailable entity, like a 404', async () => {
+    globalThis.fetch = vi.fn(async () =>
+      stateResponse({
+        entity_id: 'sensor.offline',
+        state: 'unavailable',
+        attributes: { unit_of_measurement: '°C', friendly_name: 'Offline' },
+      }),
+    ) as unknown as typeof globalThis.fetch;
+
+    const data = await homeAssistantProvider.fetch(
+      {
+        baseUrl: 'http://ha.local:8123',
+        token: 'tok',
+        entities: [{ entityId: 'sensor.offline' }],
+      },
+      ctxFor('it'),
+    );
+
+    expect(data.entities[0]!.available).toBe(false);
+    expect(data.entities[0]!.name).toBe('Offline');
+    expect(homeAssistantProvider.render(data, {} as never)).toContain('Non disponibile');
+  });
+
   it('throws on a non-404 non-2xx status', async () => {
     globalThis.fetch = vi.fn(
       async () => new Response('nope', { status: 500, statusText: 'Server Error' }),
