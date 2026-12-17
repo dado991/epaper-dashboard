@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Seed the agent stack's data folder (./.agent-data by default) with a copy of
-# another stack's data volume (the dev stack's by default).
+# another stack's data (the dev stack's folder by default).
 #
-#   npm run agent:seed                          # from epaper-dashboard-dev_data
-#   scripts/agent-seed.sh <source-volume>       # from any data volume
+#   npm run agent:seed                          # from the dev data folder ($DEV_DATA_DIR, default ../db-data)
+#   scripts/agent-seed.sh <folder-or-volume>    # from any data folder or Docker volume
 #   FORCE=1 npm run agent:seed                  # replace an existing .agent-data
 #
 # Non-destructive for the source: the DB is copied with SQLite's online backup
@@ -14,7 +14,14 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-src_volume="${1:-epaper-dashboard-dev_data}"
+src="${1:-${DEV_DATA_DIR:-../db-data}}"
+# A path to an existing folder is bind-mounted; anything else is a volume name.
+if [ -d "$src" ]; then
+  src="$(realpath "$src")"
+  src_kind="folder"
+else
+  src_kind="volume"
+fi
 dest_dir="$(realpath -m "${AGENT_DATA_DIR:-./.agent-data}")"
 agent_uid="${AGENT_UID:-$(id -u)}"
 agent_gid="${AGENT_GID:-$(id -g)}"
@@ -27,8 +34,8 @@ case "$dest_dir" in
     ;;
 esac
 
-if ! docker volume inspect "$src_volume" >/dev/null 2>&1; then
-  echo "Source volume '$src_volume' does not exist." >&2
+if [ "$src_kind" = "volume" ] && ! docker volume inspect "$src" >/dev/null 2>&1; then
+  echo "Source '$src' is neither an existing folder nor a Docker volume." >&2
   exit 1
 fi
 
@@ -54,10 +61,10 @@ mkdir -p "$dest_dir"
 docker run --rm -v "$dest_dir:/dst" --entrypoint sh "$backend_image" \
   -c 'find /dst -mindepth 1 -delete'
 
-# The source volume is mounted read-write only so SQLite can share the WAL
+# The source is mounted read-write only so SQLite can share the WAL
 # index (-shm) with a running backend; the DB itself is opened read-only.
 docker run --rm \
-  -v "$src_volume:/src" \
+  -v "$src:/src" \
   -v "$dest_dir:/dst" \
   -w /app \
   -e AGENT_UID="$agent_uid" -e AGENT_GID="$agent_gid" \
@@ -72,7 +79,7 @@ docker run --rm \
           .catch((err) => { console.error(err); process.exit(1); });
       "
     else
-      echo "no db.sqlite in source volume, copying assets only"
+      echo "no db.sqlite in the source, copying assets only"
     fi
     for d in widget-images immich-cache backups; do
       if [ -d "/src/$d" ]; then cp -a "/src/$d" /dst/ && echo "$d/ copied"; fi
@@ -80,4 +87,4 @@ docker run --rm \
     chown -R "$AGENT_UID:$AGENT_GID" /dst
   '
 
-echo "Seeded $dest_dir from volume $src_volume. Start it with: npm run agent:up"
+echo "Seeded $dest_dir from $src_kind $src. Start it with: npm run agent:up"

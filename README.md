@@ -89,17 +89,17 @@ Two more compose files build from local source. Each has its own Compose project
 | File | Purpose | Data | Host ports |
 |------|---------|------|-----------|
 | `docker-compose.yml` | Production, GHCR images | volume `epaper-dashboard_data` | 8080 / 8081 |
-| `docker-compose.dev.yml` | Manual testing, auth disabled, debug logs | volume `epaper-dashboard-dev_data` | 8080 / 8081 |
+| `docker-compose.dev.yml` | Manual testing, auth disabled, debug logs | host folder `../db-data/` | 8080 / 8081 |
 | `docker-compose.agent.yml` | Automated/agent testing and debugging, auth disabled, debug logs | host folder `./.agent-data/` | 127.0.0.1:18080 / 18081 / 18082 |
 
 ```bash
 # Manual testing
-npm run dev:up        # build + start detached
+npm run dev:up        # create ../db-data, build + start detached
 npm run dev:logs
-npm run dev:down      # keeps the volume
+npm run dev:down      # keeps the data folder
 
 # Agent testing / debugging (runs alongside the dev stack)
-npm run agent:seed    # optional: copy the dev volume into .agent-data
+npm run agent:seed    # optional: copy the dev data folder into .agent-data
 npm run agent:up      # creates .agent-data, builds, starts, waits for healthy
 npm run agent:logs
 npm run agent:down
@@ -327,9 +327,9 @@ epaper-dashboard/
 ├── tests/
 │   └── integration/      Integration test suite
 ├── docker-compose.yml        Production (pulls GHCR images)
-├── docker-compose.dev.yml    Manual testing (builds locally, auth disabled, named volume)
+├── docker-compose.dev.yml    Manual testing (builds locally, auth disabled, data in ../db-data)
 ├── docker-compose.agent.yml  Agent testing/debugging (builds locally, data in ./.agent-data)
-├── scripts/agent-seed.sh     Copies the dev volume into .agent-data
+├── scripts/agent-seed.sh     Copies the dev data folder into .agent-data
 └── .kiro/                Steering + specs (requirements, design, tasks)
 ```
 

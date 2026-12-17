@@ -1,18 +1,22 @@
-# User testing — builds both images from local source, data in a named volume.
+# User testing — builds both images from local source, data in a host folder.
 # Auth is disabled and logs are verbose. Do NOT use this in production.
 #
-#   docker compose -f docker-compose.dev.yml up --build -d
-#   docker compose -f docker-compose.dev.yml logs -f
-#   docker compose -f docker-compose.dev.yml down        # keeps the data volume
+#   npm run dev:up        # creates the data folder, then up --build -d
+#   npm run dev:logs
+#   npm run dev:down      # keeps the data folder
 #
-# Data lives in the named volume `epaper-dashboard-dev_data`, separate from the
-# production (`epaper-dashboard_data`) and agent (`./.agent-data/`) stacks.
+# Data lives in the host folder `../db-data` (next to the repo folder), separate
+# from the production (`epaper-dashboard_data` volume) and agent
+# (`./.agent-data/`) stacks. The folder must exist before `up` and is owned by
+# the host user: the backend runs as DEV_UID:DEV_GID.
 #
 # No fixed container_name: `-p <other-project>` gives a fully isolated copy
 # (containers, networks and volume). The integration suite relies on this.
 #
 # Optional overrides:
 #   DEV_ADMIN_PORT / DEV_IMAGE_PORT   host ports (default: 8080 / 8081)
+#   DEV_DATA_DIR                      data folder (default: ../db-data)
+#   DEV_UID / DEV_GID                 backend user (default: 1000 / 1000)
 #   DISABLE_AUTH                      default true; the integration suite sets false
 #   LOG_LEVEL                         default debug
 name: epaper-dashboard-dev
@@ -22,6 +26,7 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+    user: '${DEV_UID:-1000}:${DEV_GID:-1000}'
     environment:
       HOST: 0.0.0.0
       ADMIN_PORT: 8080
@@ -44,7 +49,11 @@ services:
       - internal-net
       - external-net
     volumes:
-      - data:/data
+      - type: bind
+        source: ${DEV_DATA_DIR:-../db-data}
+        target: /data
+        bind:
+          create_host_path: false
     depends_on:
       render:
         condition: service_healthy
@@ -81,6 +90,3 @@ networks:
   internal-net:
     internal: true
   external-net: {}
-
-volumes:
-  data: {}
