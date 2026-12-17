@@ -239,7 +239,7 @@ describe('computeRenderFingerprint — RENDER_VERSION sensitivity (Req 6.2)', ()
   });
 
   it('changes when RENDER_VERSION changes (identical snapshot + profile)', async () => {
-    // Baseline digest from the real module (RENDER_VERSION = '1').
+    // Baseline digest from the real module (RENDER_VERSION = '2').
     const base = computeRenderFingerprint(baseSnapshot(), baseProfile());
 
     // Re-import the fingerprint module with templateEngine mocked to a bumped

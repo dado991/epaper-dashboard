@@ -25,9 +25,10 @@ import {
  * (Req 6.2). Bump this whenever the generated HTML/CSS changes in a way that
  * alters the screenshot (new markup, layout CSS, font handling, etc.).
  */
-export const RENDER_VERSION = '1';
+export const RENDER_VERSION = '2';
 import { isAxisValid, isEqualShareAxis } from '../layouts/dividers.js';
-import { getProvider } from '../widgets/providers/index.js';
+import { getProvider, resolveProviderDataPolicy } from '../widgets/providers/index.js';
+import { strings } from '../widgets/providers/i18n.js';
 import { FONT_FAMILIES } from '../widgets/providers/typography.js';
 
 /**
@@ -205,7 +206,7 @@ export function renderDashboardHtml(
     throw new Error(`Unknown layout template: ${input.layoutTemplate}`);
   }
 
-  const slotFragments = buildSlotFragments(template.slots, input.slots);
+  const slotFragments = buildSlotFragments(template.slots, input.slots, input.language);
 
   const columnsTemplate = axisTemplate(
     input.columnSizes,
@@ -409,9 +410,34 @@ ${content}
 }
 
 /**
+ * True when a remote widget has no stored data at all (it was never fetched).
+ * Dashboard previews and thumbnails render from stored data and never fetch, so
+ * such a slot cannot be drawn; a device render fetches the data first.
+ */
+function hasNoRemoteData(widgetType: string, config: unknown, data: unknown): boolean {
+  return (
+    (data === null || data === undefined) &&
+    resolveProviderDataPolicy(widgetType, config) === 'remote'
+  );
+}
+
+/**
+ * Placeholder for a slot whose remote widget has no data yet. Explains why,
+ * instead of the generic "Render error" a provider would produce for no data.
+ */
+function noDataSlotHtml(language: string | undefined): string {
+  const text = strings(language === 'it' ? 'it' : 'en').widgetNoData;
+  return `<div class="slot-error slot-no-data">${escapeHtml(text)}</div>`;
+}
+
+/**
  * Builds HTML fragments for each slot in the grid, ordered by slot index.
  */
-function buildSlotFragments(slotGeometries: SlotGeometry[], slots: SlotData[]): string {
+function buildSlotFragments(
+  slotGeometries: SlotGeometry[],
+  slots: SlotData[],
+  language?: string,
+): string {
   const slotMap = new Map<number, SlotData>();
   for (const s of slots) {
     slotMap.set(s.slotIndex, s);
@@ -432,7 +458,9 @@ function buildSlotFragments(slotGeometries: SlotGeometry[], slots: SlotData[]): 
     const provider = getProvider(slotData.widgetType);
     let content: string;
 
-    if (provider) {
+    if (provider && hasNoRemoteData(slotData.widgetType, slotData.config, slotData.data)) {
+      content = noDataSlotHtml(language);
+    } else if (provider) {
       try {
         content = provider.render(slotData.data, slotData.config);
       } catch {

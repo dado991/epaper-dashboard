@@ -741,3 +741,24 @@ export function triggerDashboardPreviewRegen(
 ): void {
   void regenerateDashboardPreview(db, dashboardId, renderer);
 }
+
+/**
+ * Regenerates the list thumbnail of every dashboard that contains the widget,
+ * without bumping any revision (so no device cache is invalidated). Used when
+ * a widget stores its first data: the thumbnail is drawn from stored data, so
+ * it would otherwise keep the "no data yet" placeholder. Fire-and-forget.
+ */
+export function triggerPreviewRegenForWidget(
+  db: DbClient,
+  widgetId: number,
+  renderer: DashboardRenderer,
+): void {
+  const rows = db
+    .select({ dashboardId: schema.dashboardWidgets.dashboardId })
+    .from(schema.dashboardWidgets)
+    .where(eq(schema.dashboardWidgets.widgetId, widgetId))
+    .all();
+  for (const dashboardId of new Set(rows.map((r) => r.dashboardId))) {
+    triggerDashboardPreviewRegen(db, dashboardId, renderer);
+  }
+}

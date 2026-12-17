@@ -156,6 +156,23 @@ async function fetchWithTimeout(work: Promise<unknown>, timeoutMs: number): Prom
   }
 }
 
+/** Called with a widget id when that widget stores data for the first time. */
+type FirstDataListener = (widgetId: number) => void;
+
+let firstDataListener: FirstDataListener | null = null;
+
+/**
+ * Registers the callback fired when a widget that had no stored data receives
+ * its first successful fetch. The app uses it to refresh the dashboard
+ * thumbnails, which are drawn from stored data and otherwise keep showing the
+ * "no data yet" placeholder until the dashboard is edited. Pass `null` to
+ * clear it. It fires once per widget (later fetches have data already) and
+ * does NOT bump any revision, so device caches are untouched.
+ */
+export function setWidgetFirstDataListener(listener: FirstDataListener | null): void {
+  firstDataListener = listener;
+}
+
 /**
  * Persists a successful fetch (Req 4.4): store data, set
  * `lastSuccessAt = lastFetchedAt = now`, `lastFetchStatus = 'ok'`,
@@ -185,6 +202,13 @@ async function persistSuccess(
     description: `Widget fetch ok: id ${widget.id} (${widget.name}) [${widget.type}]`,
     widgetId: widget.id,
   });
+  if (widget.lastDataJson === null || widget.lastDataJson === undefined) {
+    try {
+      firstDataListener?.(widget.id);
+    } catch {
+      // A failing listener must never fail the fetch it observes.
+    }
+  }
 }
 
 /**

@@ -17,6 +17,8 @@ import { readSchemaMarker } from './modules/backup/schemaMarker.js';
 import { setEventRecorderLogger } from './modules/events/recorder.js';
 import { EventPruneJob } from './modules/events/pruneJob.js';
 import { DashboardScheduler } from './modules/scheduler/dashboardScheduler.js';
+import { triggerPreviewRegenForWidget } from './modules/dashboards/service.js';
+import { setWidgetFirstDataListener } from './modules/widgets/fetchService.js';
 import { setImageDownloadLogger } from './modules/widgets/service.js';
 
 /**
@@ -101,6 +103,12 @@ async function main(): Promise<void> {
     restoreGate,
   });
 
+  // Dashboard thumbnails are drawn from stored widget data and never fetch. When
+  // a widget stores its first data, refresh the thumbnails that were showing the
+  // "no data yet" placeholder (no revision bump, so device caches are untouched).
+  setWidgetFirstDataListener((widgetId) =>
+    triggerPreviewRegenForWidget(db, widgetId, dashboardRenderer),
+  );
   // Create module child logger for image downloads (Requirement 4.1)
   const imageDownloadChildLogger = rootLogger.child({ module: 'image-download' });
   setImageDownloadLogger(imageDownloadChildLogger);

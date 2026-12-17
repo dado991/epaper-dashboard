@@ -49,6 +49,11 @@ export interface Strings {
   financeWallet: string;
   /** Finance: notice shown when the wallet total mixes currencies. */
   financeMixedCurrency: string;
+  /**
+   * Shown in a dashboard slot whose remote widget has not been fetched yet (a
+   * dashboard preview or thumbnail never fetches; a device render does).
+   */
+  widgetNoData: string;
 }
 
 const STRINGS: Record<Language, Strings> = {
@@ -76,6 +81,7 @@ const STRINGS: Record<Language, Strings> = {
     financeUnavailable: 'Unavailable',
     financeWallet: 'Wallet',
     financeMixedCurrency: 'Mixed currencies',
+    widgetNoData: 'No data yet. Assign this dashboard to a device for the first fetch.',
   },
   it: {
     weatherFeelsLike: 'Percepita',
@@ -101,6 +107,8 @@ const STRINGS: Record<Language, Strings> = {
     financeUnavailable: 'Non disponibile',
     financeWallet: 'Portafoglio',
     financeMixedCurrency: 'Valute miste',
+    widgetNoData:
+      'Ancora nessun dato. Assegna questa dashboard a un dispositivo per il primo recupero.',
   },
 };
 
