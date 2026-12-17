@@ -147,7 +147,21 @@ describe('Feature: widget-dashboard-localization, Property 16: Calendar event da
           );
 
           expect(event.dateHeader).toBe(refHeader);
-          expect(event.timeLabel).toBe(`${refStart} - ${refEnd}`);
+          // An event crossing local midnight gets the end date before the end
+          // time (e.g. "19:00 - Jan 1, 00:01"); otherwise it is the plain range.
+          const dayOf = (ms: number) =>
+            new Intl.DateTimeFormat('en-US', { timeZone: timezone, dateStyle: 'short' }).format(
+              new Date(ms),
+            );
+          if (dayOf(startMs) === dayOf(endDate.getTime() - 1)) {
+            expect(event.timeLabel).toBe(`${refStart} - ${refEnd}`);
+          } else {
+            expect(event.timeLabel.startsWith(`${refStart} - `)).toBe(true);
+            expect(
+              event.timeLabel.endsWith(`, ${refEnd}`) || event.timeLabel.endsWith(` ${refEnd}`),
+            ).toBe(true);
+            expect(event.timeLabel.length).toBeGreaterThan(`${refStart} - ${refEnd}`.length);
+          }
         },
       ),
       { numRuns: 200 },

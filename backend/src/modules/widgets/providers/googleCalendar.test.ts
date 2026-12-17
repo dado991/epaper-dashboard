@@ -41,6 +41,43 @@ describe('extractEvents', () => {
     expect(teamMeeting!.location).toBe('Conference Room A');
   });
 
+  describe('time label for events spanning several days', () => {
+    const ics = (dtStart: string, dtEnd: string) =>
+      [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//test//EN',
+        'BEGIN:VEVENT',
+        'UID:span@test',
+        'DTSTAMP:20250801T000000Z',
+        `DTSTART:${dtStart}`,
+        `DTEND:${dtEnd}`,
+        'SUMMARY:Trip',
+        'END:VEVENT',
+        'END:VCALENDAR',
+      ].join('\r\n');
+    const label = (dtStart: string, dtEnd: string, locale: 'en' | 'it' = 'en') =>
+      extractEvents(
+        ics(dtStart, dtEnd),
+        'Europe/Rome',
+        20,
+        7,
+        { language: locale, locale },
+        new Date('2025-08-20T08:00:00Z'),
+      )[0]!.timeLabel;
+    it('adds the end date when the event ends on a later day', () => {
+      expect(label('20250821T095600Z', '20250823T095600Z')).toBe('11:56 - Aug 23, 11:56');
+    });
+    it('keeps the plain range for a same-day event', () => {
+      expect(label('20250821T080000Z', '20250821T090000Z')).toBe('10:00 - 11:00');
+    });
+    it('treats an end at exactly local midnight as the same day', () => {
+      expect(label('20250821T190000Z', '20250821T220000Z')).toBe('21:00 - 00:00');
+    });
+    it('localizes the end date', () => {
+      expect(label('20250821T095600Z', '20250823T095600Z', 'it')).toBe('11:56 - 23 ago, 11:56');
+    });
+  });
   it('detects all-day events correctly', () => {
     const events = extractEvents(
       fixtureIcs,

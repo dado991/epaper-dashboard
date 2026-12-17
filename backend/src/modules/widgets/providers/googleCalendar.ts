@@ -196,7 +196,25 @@ export function extractEvents(
       ...tzOption,
     };
     const startTime = formatDateTime(new Date(start), ctx.locale, timeOptions);
-    const endTime = formatDateTime(new Date(end), ctx.locale, timeOptions);
+    // An event that ends on a later calendar day than it starts would otherwise
+    // show a misleading "11:56 - 11:56". Prefix the end time with its date. An
+    // end at exactly midnight still belongs to the previous day.
+    const dayKeyOptions: Intl.DateTimeFormatOptions = {
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      ...tzOption,
+    };
+    const endMs = new Date(end).getTime();
+    const lastMs = endMs > new Date(start).getTime() ? endMs - 1 : endMs;
+    const spansDays =
+      formatDateTime(new Date(start), 'en', dayKeyOptions) !==
+      formatDateTime(new Date(lastMs), 'en', dayKeyOptions);
+    const endTime = formatDateTime(
+      new Date(end),
+      ctx.locale,
+      spansDays ? { month: 'short', day: 'numeric', ...timeOptions } : timeOptions,
+    );
     return `${startTime} - ${endTime}`;
   };
 
