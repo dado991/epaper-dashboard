@@ -4,6 +4,8 @@ A self-hosted, dockerized dashboard server for any IoT display that can show an 
 
 Design dashboards from a grid of reusable widgets (static text/images, date/time, countdowns, world clocks, Google Calendar, [Immich](https://immich.app/) photos, weather, finance, Home Assistant) through a web GUI, assign a dashboard to a device, and let the device fetch a single ready-to-display image over the LAN. All data fetching, rendering, and image conversion (monochrome, grayscale, or color per the device profile) happen server-side. The device does no rendering itself: it only needs to download an image from a URL and show it.
 
+> **Transparency note:** this software was developed entirely with AI tools (code, tests, documentation and CI). It is a personal hobby project and has been tested on my own setup only. See [AI-assisted development](#ai-assisted-development-and-contributions).
+
 ## Supported devices
 
 Any device that can send an HTTP GET request and display the returned image works. You choose the resolution, orientation, color model and image format (PNG, JPEG or BMP) in the device profile. The GUI offers presets for e-paper, e-ink (16 gray levels), OLED and full-color LCD screens.
@@ -404,9 +406,18 @@ epaper-dashboard/
 - The render container has no internet access by design.
 - To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
-## Disclaimer
+## AI-assisted development and contributions
 
-This is a personal hobby project, built entirely with AI-assisted tools. It is provided as-is, with no guarantees of stability, correctness, or ongoing maintenance. Use at your own risk.
+This project was **fully developed with AI tools**. I directed the work, tested it on my own devices and reviewed the results, but the code, tests and documentation were written by AI agents. I'm saying so openly so you can judge the project accordingly.
+
+It is provided as-is, with no guarantees of stability, correctness, security or ongoing maintenance. Use it at your own risk, and keep the device image port (8081) on your LAN.
+
+**Fixes and improvements are very welcome.** Bug reports, pull requests, support for new devices and widgets, documentation fixes and security reviews all help.
+
+- Open an [issue](https://github.com/dado991/epaper-dashboard/issues) for bugs, ideas or questions.
+- Pull requests are checked by CI (lint, format, build, unit tests). Please run `npm run lint`, `npm run format:check`, `npm run build` and `npm test` before submitting.
+- Contributions written with AI tools are fine too. Please review and test what you submit.
+- Report security problems privately, as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
