@@ -1,10 +1,40 @@
-# E-Paper Dashboard
+<p align="center">
+  <img src="icon.svg" alt="E-Paper Dashboard logo" width="96" />
+</p>
+
+<h1 align="center">E-Paper Dashboard</h1>
+
+<p align="center"><b>Self-hosted dashboards for e-paper, e-ink and LCD screens.</b><br/>Any device that can fetch an image over HTTP can show them.</p>
+
+<p align="center">
+  <a href="https://github.com/dado991/epaper-dashboard/releases"><img alt="Release" src="https://img.shields.io/github/v/release/dado991/epaper-dashboard?style=flat&logo=github&logoColor=white" /></a>
+  <a href="https://github.com/dado991/epaper-dashboard/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/dado991/epaper-dashboard/ci.yml?branch=main&style=flat&logo=github&logoColor=white&label=CI" /></a>
+  <a href="https://github.com/dado991/epaper-dashboard/pkgs/container/epaper-dashboard%2Fbackend"><img alt="GHCR" src="https://img.shields.io/badge/GHCR-images-2496ED?style=flat&logo=docker&logoColor=white" /></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/dado991/epaper-dashboard?style=flat" /></a>
+</p>
+
+<p align="center">
+  <a href="docs/screenshots/dashboards.png">
+    <img src="docs/screenshots/dashboards.png" alt="Dashboards page of the admin GUI" width="860" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Install</a> ·
+  <a href="docs/SCREENSHOTS.md">Screenshots</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#supported-devices">Supported devices</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#esphome-example-firmware">ESPHome</a> ·
+  <a href="docs/DEVELOPMENT.md">Development</a>
+</p>
+
+> [!WARNING]
+> This software was developed entirely with AI tools (code, tests, documentation and CI). It is a personal hobby project and has only been tested on my own setup. See [AI-assisted development](#ai-assisted-development-and-contributions).
 
 A self-hosted, dockerized dashboard server for any IoT display that can show an image pulled from an HTTP URL: e-paper / e-ink panels, LCD and OLED screens, tablets, photo frames, microcontroller boards and so on. It started as a backend for one specific e-paper device and grew into a generic platform.
 
 Design dashboards from a grid of reusable widgets (static text/images, date/time, countdowns, world clocks, Google Calendar, [Immich](https://immich.app/) photos, weather, finance, Home Assistant) through a web GUI, assign a dashboard to a device, and let the device fetch a single ready-to-display image over the LAN. All data fetching, rendering, and image conversion (monochrome, grayscale, or color per the device profile) happen server-side. The device does no rendering itself: it only needs to download an image from a URL and show it.
-
-> **Transparency note:** this software was developed entirely with AI tools (code, tests, documentation and CI). It is a personal hobby project and has been tested on my own setup only. See [AI-assisted development](#ai-assisted-development-and-contributions).
 
 ## Supported devices
 
@@ -26,6 +56,31 @@ The repo includes an [ESPHome](https://esphome.io/) example firmware for the [Se
 - **Backup & restore**: export/import the whole install as a single versioned ZIP, with optional secret stripping or passphrase encryption
 - **Event tracing**: high-level audit/troubleshooting events with a configurable retention window
 - Single `docker compose up` deployment
+
+## Preview
+
+<table>
+  <tr>
+    <td width="50%"><img width="100%" src="docs/screenshots/dashboard-editor.png" alt="Dashboard editor with live preview" /></td>
+    <td width="50%"><img width="100%" src="docs/screenshots/widgets.png" alt="Widgets" /></td>
+  </tr>
+  <tr>
+    <td width="50%"><img width="100%" src="docs/screenshots/layout-editor.png" alt="Layout editor" /></td>
+    <td width="50%"><img width="100%" src="docs/screenshots/device-edit.png" alt="Device settings" /></td>
+  </tr>
+</table>
+
+What the devices receive, per display type (1-bit e-paper, 16-gray e-ink, full-color LCD):
+
+<table>
+  <tr>
+    <td width="33%"><img width="100%" src="docs/screenshots/output-epaper-800x480.png" alt="E-paper output" /></td>
+    <td width="33%"><img width="100%" src="docs/screenshots/output-eink-800x480.png" alt="E-ink output" /></td>
+    <td width="33%"><img width="100%" src="docs/screenshots/output-lcd-1024x600.png" alt="LCD output" /></td>
+  </tr>
+</table>
+
+More in the [screenshot gallery](docs/SCREENSHOTS.md).
 
 ## Architecture
 
