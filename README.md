@@ -34,7 +34,7 @@ The repo includes an [ESPHome](https://esphome.io/) example firmware for the [Se
 │  Docker host                                               │
 │                                                            │
 │  ┌─────────────────────────────────────────────────────┐   │
-│  │  backend container (internal-net + external-net)     │   │
+│  │  backend container (internal-net + external-net)    │   │
 │  │                                                     │   │
 │  │  :8080  Admin GUI + REST API ←── reverse proxy      │   │
 │  │  :8081  LAN-only image endpoint ←── ESPHome device  │   │
