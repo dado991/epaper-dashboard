@@ -200,8 +200,8 @@ describe('Feature: widget-dashboard-localization, Property 12: OpenWeatherMap re
     ],
   };
 
-  it('both OWM request URLs (current + forecast) include lang equal to owmLang(language)', () => {
-    fc.assert(
+  it('both OWM request URLs (current + forecast) include lang equal to owmLang(language)', async () => {
+    await fc.assert(
       fc.asyncProperty(languageArb, unitSystemArb, async (language, unitSystem) => {
         const urls: string[] = [];
         globalThis.fetch = vi.fn(async (url: string | URL | Request) => {

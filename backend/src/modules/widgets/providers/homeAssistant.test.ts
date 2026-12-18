@@ -471,8 +471,8 @@ describe('Feature: new-widgets, Property 2: One failing item does not fail the w
     ok: fc.boolean(),
   });
 
-  it('a mix of ok/404 entities yields data with unavailable entries, never throwing', () => {
-    fc.assert(
+  it('a mix of ok/404 entities yields data with unavailable entries, never throwing', async () => {
+    await fc.assert(
       fc.asyncProperty(
         fc.array(entityArb, { minLength: 1, maxLength: 8 }),
         languageArb,
