@@ -25,6 +25,8 @@ jobs:
         run: npm run format:check
       - name: Build
         run: npm run build
+      - name: Build GUI (vue-tsc type-check + vite build)
+        run: npm run build --workspace=gui
       - name: Unit tests (backend + render)
         run: npm test
       - name: Unit tests (GUI)
