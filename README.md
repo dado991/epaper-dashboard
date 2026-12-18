@@ -153,8 +153,8 @@ ghcr.io/dado991/epaper-dashboard/render:latest
 `latest` follows the `main` branch. To pin a release or a commit, set `EPAPER_TAG`:
 
 ```bash
-EPAPER_TAG=0.1.0 docker compose up -d
-# or put EPAPER_TAG=0.1.0 in a .env file next to docker-compose.yml
+EPAPER_TAG=0.1.1 docker compose up -d
+# or put EPAPER_TAG=0.1.1 in a .env file next to docker-compose.yml
 ```
 
 #### Change ports or bind to one interface

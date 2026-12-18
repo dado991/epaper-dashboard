@@ -1,6 +1,6 @@
 {
   "name": "epaper-dashboard",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Self-hosted dashboard image generator/server for e-paper, e-ink and LCD IoT displays that fetch an image over HTTP.",
   "type": "module",
