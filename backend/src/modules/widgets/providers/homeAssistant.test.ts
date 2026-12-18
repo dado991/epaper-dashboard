@@ -486,7 +486,9 @@ describe('Feature: new-widgets, Property 2: One failing item does not fail the w
 
           globalThis.fetch = vi.fn(async (url: string | URL | Request) => {
             const urlStr = typeof url === 'string' ? url : url.toString();
-            const match = uniqueSpecs.find((s) => urlStr.endsWith(encodeURIComponent(s.id)));
+            const match = uniqueSpecs.find((s) =>
+              urlStr.endsWith(`/api/states/${encodeURIComponent(s.id)}`),
+            );
             if (match && !match.ok) return notFoundResponse();
             const id = match?.id ?? 'sensor.unknown';
             return stateResponse({ entity_id: id, state: 'on' });
