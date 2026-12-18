@@ -1,8 +1,14 @@
 # E-Paper Dashboard
 
-A self-hosted, dockerized system that generates and serves dashboard images for e-paper (and, in the future, color) IoT displays. Built with the [Seeed reTerminal E1001](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1001/) (800x480 monochrome, ESP32-S3, flashed with [ESPHome](https://esphome.io/)) as the primary target device.
+A self-hosted, dockerized dashboard server for any IoT display that can show an image pulled from an HTTP URL: e-paper / e-ink panels, LCD and OLED screens, tablets, photo frames, microcontroller boards and so on. It started as a backend for one specific e-paper device and grew into a generic platform.
 
-Design dashboards from a grid of reusable widgets (static text/images, date/time, countdowns, world clocks, Google Calendar, [Immich](https://immich.app/) photos, weather, finance, Home Assistant) through a web GUI, assign a dashboard to a device, and let the device fetch a single ready-to-display image over the LAN. All data fetching, rendering, and image conversion (monochrome, grayscale, or color per the device profile) happen server-side — the device does no rendering itself.
+Design dashboards from a grid of reusable widgets (static text/images, date/time, countdowns, world clocks, Google Calendar, [Immich](https://immich.app/) photos, weather, finance, Home Assistant) through a web GUI, assign a dashboard to a device, and let the device fetch a single ready-to-display image over the LAN. All data fetching, rendering, and image conversion (monochrome, grayscale, or color per the device profile) happen server-side. The device does no rendering itself: it only needs to download an image from a URL and show it.
+
+## Supported devices
+
+Any device that can send an HTTP GET request and display the returned image works. You choose the resolution, orientation, color model and image format (PNG, JPEG or BMP) in the device profile. The GUI offers presets for e-paper, e-ink (16 gray levels), OLED and full-color LCD screens.
+
+The repo includes an [ESPHome](https://esphome.io/) example firmware for the [Seeed reTerminal E1001](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1001/) (800x480 monochrome e-paper, ESP32-S3). See [ESPHome example](#esphome-example-firmware) below. It is one example, not a requirement.
 
 ## Features
 
@@ -61,7 +67,7 @@ Two Docker networks enforce isolation:
 ### Prerequisites
 
 - A Linux host (or any machine) with [Docker Engine](https://docs.docker.com/engine/install/) and the Docker Compose v2 plugin (`docker compose version` should work)
-- A local network where your e-paper device(s) can reach the server
+- A local network where your display device(s) can reach the server
 - Ports `8080` (admin GUI) and `8081` (device image endpoint) free on the host
 
 ### Install with Docker Compose
@@ -149,8 +155,8 @@ Open `http://<your-server-ip>:8080` in a browser. You'll be prompted to create a
 #### 2. Enroll a device
 
 1. Go to **Devices** and click **Add Device**
-2. Enter a name, resolution (e.g. 800x480), orientation (landscape), and a device profile (color model + conversion algorithm — the monochrome e-paper preset is the default)
-3. The system will show you the generated **device token exactly once** — copy it immediately. You'll need it for the device's ESPHome config (as part of `reterminal_e1001__image_url`).
+2. Enter a name, the display's resolution (e.g. 800x480), orientation, and a device profile (color model, conversion algorithm and image format). Pick the preset closest to your screen: e-paper, e-ink, OLED or LCD
+3. The system will show you the generated **device token exactly once** — copy it immediately. You'll need it in the image URL your device uses (see step 4).
 
 #### 3. Create widgets and a dashboard
 
@@ -161,13 +167,19 @@ Open `http://<your-server-ip>:8080` in a browser. You'll be prompted to create a
 
 #### 4. Point the device at the image endpoint
 
-Configure your ESPHome device to fetch:
+Configure your device to fetch:
 
 ```
 http://<your-server-ip>:8081/image?device_token=<YOUR_DEVICE_TOKEN>
 ```
 
-See the [ESPHome Configuration](#esphome-configuration-reterminal-e1001) section below for the ready-to-flash firmware.
+You can test it from any computer on the LAN:
+
+```bash
+curl -o dashboard.png "http://<your-server-ip>:8081/image?device_token=<YOUR_DEVICE_TOKEN>"
+```
+
+The firmware or app on your device decides how often to fetch and how to display the image. For an ESPHome-based device, see the [ESPHome example](#esphome-example-firmware) below.
 
 ## Configuration
 
@@ -240,7 +252,7 @@ dashboard.yourdomain.com {
 }
 ```
 
-The **image port** (default 8081) should **NOT** be exposed through your reverse proxy. It's intended for LAN-only access by your e-paper devices. It uses per-device token authentication only (no sessions, no CSRF), so exposing it to the internet would be inappropriate.
+The **image port** (default 8081) should **NOT** be exposed through your reverse proxy. It's intended for LAN-only access by your display devices. It uses per-device token authentication only (no sessions, no CSRF), so exposing it to the internet would be inappropriate.
 
 If your server has a public-facing interface, bind the image port to your LAN interface only:
 
@@ -251,9 +263,9 @@ IMAGE_HOST_PORT=192.168.1.50:8081:8081
 
 Or use firewall rules to restrict access to the image port from your local subnet.
 
-## ESPHome Configuration (reTerminal E1001)
+## ESPHome example firmware
 
-The reTerminal E1001 uses an ESP32-S3 with a 7.5" e-paper display driven over SPI. A ready-to-flash ESPHome config lives in [`esphome/reTerminal E1001/e1001_dashboard.yaml`](esphome/reTerminal%20E1001/e1001_dashboard.yaml). It uses the built-in `seeed-reterminal-e1001` model of the `epaper_spi` platform and **requires ESPHome 2026.9.0 or newer**.
+[ESPHome](https://esphome.io/) is one way to build a client for this server. The repo contains a ready-to-flash example config for the Seeed reTerminal E1001 (ESP32-S3 with a 7.5" 800x480 monochrome e-paper display): [`esphome/reTerminal E1001/e1001_dashboard.yaml`](esphome/reTerminal%20E1001/e1001_dashboard.yaml). Use it as a starting point for other ESPHome boards and displays. It uses the built-in `seeed-reterminal-e1001` model of the `epaper_spi` platform and **requires ESPHome 2026.9.0 or newer**.
 
 On each wake the device powers its rails, reads the onboard sensors, downloads the current dashboard image from the backend, draws it full-screen with a small status bar (battery %, temperature, humidity, last refresh), then enters a night-aware deep sleep.
 
@@ -276,21 +288,21 @@ The image URL uses a per-device **token** (`device_token=...`) issued when you e
 
 ### Wake schedule and power
 
-The dashboard firmware is built for battery use: it wakes on a schedule, refreshes once, and deep-sleeps. By default it wakes every 3h during an active window (07:00–23:00) and sleeps through the night until the next 07:00 to conserve battery. Press **KEY0** (the right green button) to wake and refresh manually at any time — a short jingle plays only on a manual wake.
+The example firmware is built for battery use: it wakes on a schedule, refreshes once, and deep-sleeps. By default it wakes every 3h during an active window (07:00–23:00) and sleeps through the night until the next 07:00 to conserve battery. Press **KEY0** (the right green button) to wake and refresh manually at any time. A short jingle plays only on a manual wake.
 
 This on-device schedule is **completely independent** of how the backend keeps images fresh. For a `scheduled` device the backend pre-warms the cache; for a `lazy` device it renders on demand when the image endpoint is hit, bounded by the device's minimum render interval. Either way the device simply fetches the latest image when it wakes. Adjust the `wake_*` substitutions at the top of the file for a different cadence.
 
 ### Restricted / offline networks
 
-The device only needs to reach two things: the backend image endpoint (port 8081) and, for time sync, Home Assistant over the native API. It does **not** use SNTP/NTP, so it works on a locked-down network with no internet access as long as Home Assistant is reachable. Time is written to the onboard PCF8563 RTC (CR1220-backed) once and survives deep sleep, so the night-aware schedule keeps working across wakes.
+The example device only needs to reach two things: the backend image endpoint (port 8081) and, for time sync, Home Assistant over the native API. It does **not** use SNTP/NTP, so it works on a locked-down network with no internet access as long as Home Assistant is reachable. Time is written to the onboard PCF8563 RTC (CR1220-backed) once and survives deep sleep, so the night-aware schedule keeps working across wakes.
 
-### Conditional requests
+### Conditional requests (any client)
 
-The image endpoint supports `If-None-Match` / `If-Modified-Since` headers. ESPHome's `online_image` component handles this automatically — if the image hasn't changed since the last fetch, the server responds with HTTP 304 (no body), saving bandwidth and e-paper refresh cycles.
+The image endpoint supports `If-None-Match` / `If-Modified-Since` headers. If the image hasn't changed since the last fetch, the server responds with HTTP 304 (no body), saving bandwidth and display refresh cycles. ESPHome's `online_image` component handles this automatically; other clients can send the headers themselves.
 
 ### Pin mapping notes
 
-The SPI and control pin assignments in these files are for the standard reTerminal E1001 e-paper adapter board. If your hardware revision differs, consult the [Seeed wiki](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1001/) for the correct pinout.
+The SPI and control pin assignments in the example are for the standard reTerminal E1001 e-paper adapter board. If your hardware differs, adapt them using your board's documentation (for the E1001, the [Seeed wiki](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1001/)).
 
 ## CI/CD
 
@@ -374,7 +386,7 @@ epaper-dashboard/
 ├── backend/              Node.js/Fastify backend (admin API + image endpoint)
 ├── render/               Puppeteer screenshot service (no internet access)
 ├── gui/                  Vue 3 + Vite admin GUI
-├── esphome/              ESPHome firmware config for reTerminal E1001
+├── esphome/              Example ESPHome firmware (reTerminal E1001)
 ├── tests/
 │   └── integration/      Integration test suite
 ├── docker-compose.yml        Production (pulls GHCR images)
