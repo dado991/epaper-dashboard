@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # --- Stage 1: Build the Vue GUI ---
-FROM node:24-bookworm-slim AS gui-build
+FROM node:25-bookworm-slim AS gui-build
 WORKDIR /app
 COPY package.json package-lock.json* ./
 COPY gui/package.json ./gui/
@@ -10,7 +10,7 @@ COPY gui/ ./gui/
 RUN npm run build --workspace=gui
 
 # --- Stage 2: Build the backend ---
-FROM node:24-bookworm-slim AS build
+FROM node:25-bookworm-slim AS build
 WORKDIR /app
 
 # Install build tools needed by native modules (better-sqlite3, argon2)
@@ -30,7 +30,7 @@ RUN npm install --workspace=backend --include-workspace-root
 RUN npm run build --workspace=backend
 
 # --- Stage 3: Runtime ---
-FROM node:24-bookworm-slim AS runtime
+FROM node:25-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 
