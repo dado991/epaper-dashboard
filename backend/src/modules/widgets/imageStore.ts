@@ -8,7 +8,10 @@ import path from 'node:path';
  * a persistent volume is mounted at a known path), otherwise falls back to
  * `data/widget-images` relative to the working directory.
  */
-const IMAGE_DIR = path.resolve(process.env.WIDGET_IMAGE_DIR || 'data/widget-images');
+/** Resolved per call so the directory can be overridden after import (tests). */
+function imageDir(): string {
+  return path.resolve(process.env.WIDGET_IMAGE_DIR || 'data/widget-images');
+}
 
 /**
  * Maps accepted MIME types to file extensions.
@@ -24,7 +27,7 @@ const MIME_TO_EXT: Record<string, string> = {
  * Derives the full filesystem path for a widget image.
  */
 export function getImagePath(widgetId: number, ext: string): string {
-  return path.join(IMAGE_DIR, `${widgetId}.${ext}`);
+  return path.join(imageDir(), `${widgetId}.${ext}`);
 }
 
 /**
@@ -46,8 +49,8 @@ export async function storeImage(
     throw new Error(`Unsupported MIME type for storage: ${mimeType}`);
   }
 
-  if (!existsSync(IMAGE_DIR)) {
-    mkdirSync(IMAGE_DIR, { recursive: true });
+  if (!existsSync(imageDir())) {
+    mkdirSync(imageDir(), { recursive: true });
   }
 
   const newPath = getImagePath(widgetId, ext);
@@ -90,8 +93,8 @@ export async function copyImage(
   const ext = path.extname(sourcePath).slice(1); // e.g. 'png'
   if (!ext) return undefined;
 
-  if (!existsSync(IMAGE_DIR)) {
-    mkdirSync(IMAGE_DIR, { recursive: true });
+  if (!existsSync(imageDir())) {
+    mkdirSync(imageDir(), { recursive: true });
   }
 
   const newPath = getImagePath(newWidgetId, ext);
