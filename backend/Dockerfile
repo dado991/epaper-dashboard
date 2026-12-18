@@ -50,5 +50,9 @@ COPY --from=gui-build /app/gui/dist ./gui/dist
 # the browser default in the rendered image.
 COPY --from=build /app/backend/static ./static
 
+# Run as the unprivileged `node` user. /data is created and owned by it, so a
+# fresh named volume mounted there inherits the right ownership.
+RUN mkdir -p /data && chown node:node /data
+USER node
 EXPOSE 8080 8081 8082
 CMD ["node", "dist/index.js"]

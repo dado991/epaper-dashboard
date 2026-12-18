@@ -54,77 +54,112 @@ Two Docker networks enforce isolation:
 - **Render service**: Node.js, TypeScript, Fastify 5 + Puppeteer (lazy-launched, single-worker queue)
 - **GUI**: Vue 3 + Vite + vue-router (TypeScript)
 - **Image processing**: sharp + custom Floyd-Steinberg dithering
-- **Deployment**: Docker Compose (multi-arch amd64 + arm64 images on GHCR)
+- **Deployment**: Docker Compose (images on GHCR; backend amd64 + arm64, render amd64)
 
 ## Quick Start
 
 ### Prerequisites
 
-- Docker and Docker Compose v2+ installed
+- A Linux host (or any machine) with [Docker Engine](https://docs.docker.com/engine/install/) and the Docker Compose v2 plugin (`docker compose version` should work)
 - A local network where your e-paper device(s) can reach the server
+- Ports `8080` (admin GUI) and `8081` (device image endpoint) free on the host
 
-### 1. Clone and start
+### Install with Docker Compose
+
+The images are published on the GitHub Container Registry, so you do not need to build anything or clone the whole repository. You only need the compose file.
 
 ```bash
-git clone <this-repo>
-cd epaper-dashboard
+# 1. Create a folder for the install and download the compose file
+mkdir epaper-dashboard && cd epaper-dashboard
+curl -fsSLO https://raw.githubusercontent.com/dado991/epaper-dashboard/main/docker-compose.yml
+
+# 2. (Optional) review the settings, see "Configuration" below
+# 3. Start the stack
 docker compose up -d
+
+# 4. Check that both containers are healthy
+docker compose ps
+curl http://localhost:8080/health
 ```
 
-That's it. The backend auto-generates a session signing secret on first startup and persists it in the database. No `.env` file or manual configuration needed.
+That's it. The backend creates its database and a session signing secret on first start and keeps them in the `epaper-dashboard_data` Docker volume. No `.env` file or manual configuration is needed.
 
-Pre-built multi-arch images (amd64 + arm64) are published on every push to `main`:
+Images (`backend` for linux/amd64 and linux/arm64, `render` for linux/amd64 only):
 
 ```
 ghcr.io/dado991/epaper-dashboard/backend:latest
 ghcr.io/dado991/epaper-dashboard/render:latest
 ```
 
-To run a specific release instead of `latest`, set `EPAPER_TAG` (e.g. `EPAPER_TAG=0.1.0 docker compose up -d`).
+#### Choose a version
 
-#### Local stacks (development)
-
-Two more compose files build from local source. Each has its own Compose project name, so the three stacks never share containers, networks or data:
-
-| File | Purpose | Data | Host ports |
-|------|---------|------|-----------|
-| `docker-compose.yml` | Production, GHCR images | volume `epaper-dashboard_data` | 8080 / 8081 |
-| `docker-compose.dev.yml` | Manual testing, auth disabled, debug logs | host folder `../db-data/` | 8080 / 8081 |
-| `docker-compose.agent.yml` | Automated/agent testing and debugging, auth disabled, debug logs | host folder `./.agent-data/` | 127.0.0.1:18080 / 18081 / 18082 |
+`latest` follows the `main` branch. To pin a release or a commit, set `EPAPER_TAG`:
 
 ```bash
-# Manual testing
-npm run dev:up        # create ../db-data, build + start detached
-npm run dev:logs
-npm run dev:down      # keeps the data folder
-
-# Agent testing / debugging (runs alongside the dev stack)
-npm run agent:seed    # optional: copy the dev data folder into .agent-data
-npm run agent:up      # creates .agent-data, builds, starts, waits for healthy
-npm run agent:logs
-npm run agent:down
+EPAPER_TAG=0.1.0 docker compose up -d
+# or put EPAPER_TAG=0.1.0 in a .env file next to docker-compose.yml
 ```
 
-The agent stack runs the backend as your host user (uid/gid 1000 by default, override with `AGENT_UID` / `AGENT_GID`), so the SQLite DB, widget images, Immich cache and restore snapshots in `.agent-data/` can be opened and removed without sudo. Port 18082 exposes the internal render-target HTML on loopback for inspecting what the render service screenshots.
+#### Change ports or bind to one interface
 
-### 2. Complete the setup wizard
+Create a `.env` file next to `docker-compose.yml`:
+
+```bash
+ADMIN_HOST_PORT=8080
+# Bind the device endpoint to your LAN address only (recommended on multi-homed hosts)
+IMAGE_HOST_PORT=192.168.1.50:8081
+# URL shown in the GUI for devices to fetch images from
+IMAGE_BASE_URL=http://192.168.1.50:8081
+```
+
+Run `docker compose up -d` again to apply changes.
+
+#### Update
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+Your data stays in the volume. Take a [backup](#backup--restore) before upgrading.
+
+#### Stop, restart, logs
+
+```bash
+docker compose logs -f          # follow logs
+docker compose restart          # restart both containers
+docker compose down             # stop and remove containers (data is kept)
+```
+
+> **Warning:** `docker compose down -v` also deletes the data volume (database, widget images, backups). Only use it to remove the install completely.
+
+#### Troubleshooting
+
+- `docker compose pull` fails with `denied` or `unauthorized`: the images are public, so run `docker logout ghcr.io` to clear stale credentials and retry.
+- Port already in use: change `ADMIN_HOST_PORT` / `IMAGE_HOST_PORT` as shown above.
+- The render container is unhealthy: check `docker compose logs render`. It needs a few seconds on first start and enough memory for Chromium (about 512 MB free).
+- Devices cannot reach the image URL: confirm the host firewall allows port 8081 from your LAN and that `IMAGE_BASE_URL` uses an address the device can reach.
+
+### First-run setup
+
+#### 1. Complete the setup wizard
 
 Open `http://<your-server-ip>:8080` in a browser. You'll be prompted to create an admin account (username, password) and configure your timezone and unit system (metric/imperial).
 
-### 3. Enroll a device
+#### 2. Enroll a device
 
 1. Go to **Devices** and click **Add Device**
 2. Enter a name, resolution (e.g. 800x480), orientation (landscape), and a device profile (color model + conversion algorithm — the monochrome e-paper preset is the default)
 3. The system will show you the generated **device token exactly once** — copy it immediately. You'll need it for the device's ESPHome config (as part of `reterminal_e1001__image_url`).
 
-### 4. Create widgets and a dashboard
+#### 3. Create widgets and a dashboard
 
 1. Go to **Widgets** and create widgets (static text, calendar, weather, etc.)
 2. (Optional) Go to **Layouts** to tweak a built-in grid's dividers or create a custom layout
 3. Go to **Dashboards**, create a new dashboard matching your device's orientation, pick a layout, and assign widgets to its slots. Saving regenerates the dashboard's list thumbnail, and you can render an on-demand preview for any device profile
 4. Back in **Devices**, assign the dashboard to a device page (page 0 is the primary page)
 
-### 5. Point the device at the image endpoint
+#### 4. Point the device at the image endpoint
 
 Configure your ESPHome device to fetch:
 
@@ -132,7 +167,7 @@ Configure your ESPHome device to fetch:
 http://<your-server-ip>:8081/image?device_token=<YOUR_DEVICE_TOKEN>
 ```
 
-See the [ESPHome Configuration](#esphome-configuration-reterminal-e1001) section below for the ready-to-flash firmware files and how to choose between them.
+See the [ESPHome Configuration](#esphome-configuration-reterminal-e1001) section below for the ready-to-flash firmware.
 
 ## Configuration
 
@@ -218,22 +253,13 @@ Or use firewall rules to restrict access to the image port from your local subne
 
 ## ESPHome Configuration (reTerminal E1001)
 
-The reTerminal E1001 uses an ESP32-S3 with a 7.5" e-paper display driven over SPI. Ready-to-flash ESPHome configs live in [`esphome/reTerminal E1001/`](esphome/reTerminal%20E1001). Rather than a single inline snippet, the repo ships several complete firmware files so you can pick the one that matches your ESPHome version and needs.
+The reTerminal E1001 uses an ESP32-S3 with a 7.5" e-paper display driven over SPI. A ready-to-flash ESPHome config lives in [`esphome/reTerminal E1001/e1001_dashboard.yaml`](esphome/reTerminal%20E1001/e1001_dashboard.yaml). It uses the built-in `seeed-reterminal-e1001` model of the `epaper_spi` platform and **requires ESPHome 2026.9.0 or newer**.
 
-### Which firmware file to use
-
-| File | Display driver | Color | ESPHome | Use it when |
-|------|----------------|-------|---------|-------------|
-| **`e1001_dashboard_stable.yaml`** | `epaper_spi` platform, built-in `seeed-reterminal-e1001` model | 1-bit B/W | **≥ 2026.9.0** | **Default. Start here.** The officially-supported E1001 driver on the newer non-blocking, queue-based state machine — a better fit for a deep-sleep device. This is the daily-driver firmware. Needs nothing beyond stock ESPHome 2026.9.0+. |
-| **`e1001_dashboard_old.yaml`** | mainline `waveshare_epaper` (`7.50inv2`) | 1-bit B/W | any recent | **Deprecated.** The previous stable build on the older blocking `waveshare_epaper` driver. Use only if you cannot update ESPHome to 2026.9.0 yet. Feature-identical to the new stable at runtime. |
-| **`e1001_dashboard_dev.yaml`** | `waveshare_epaper` from PR #15682 (`7.50inv2p4gray`) | **4-level grayscale (experimental)** | any recent | You specifically want to test 4-level grayscale. **Not for daily use** — known to hang in `wait_until_idle_()` on post-Sept-2023 "p"-revision panels, requiring a physical power-cycle. Keep the stable file ready to reflash. |
-| **`e1001_example.yaml`** | `waveshare_epaper` | 1-bit B/W | any recent | Not a dashboard client. A full hardware reference that exercises every onboard peripheral (display, 3 buttons, buzzer, LED, battery ADC, SHT4x, RTC, PDM mic, microSD, deep sleep). Handy for bring-up and pin verification. |
-
-All three dashboard files (`stable`, `old`, `dev`) behave identically at runtime: on each wake they power the rails, read the onboard sensors, download the current dashboard image from the backend, draw it full-screen with a small status bar (battery %, temperature, humidity, last refresh), then enter a night-aware deep sleep. They differ only in the display driver and color depth noted above.
+On each wake the device powers its rails, reads the onboard sensors, downloads the current dashboard image from the backend, draws it full-screen with a small status bar (battery %, temperature, humidity, last refresh), then enters a night-aware deep sleep.
 
 ### Flashing
 
-1. Open the file you picked in the ESPHome dashboard (or use the ESPHome CLI).
+1. Open `e1001_dashboard.yaml` in the ESPHome dashboard (or use the ESPHome CLI).
 2. Create a `secrets.yaml` alongside it with the required secrets (see below).
 3. Compile and flash over USB for the first flash; subsequent updates can go over the air (OTA).
 
@@ -246,7 +272,7 @@ All three dashboard files (`stable`, `old`, `dev`) behave identically at runtime
 | `reterminal_e1001__ota_password` | OTA update password |
 | `wifi_ssid` / `wifi_password` | Wi-Fi credentials |
 
-The image URL uses a per-device **token** (`device_token=...`) issued when you enroll the device — copy it from the device's menu in the GUI. Point the firmware at your server's LAN address on the image port (default 8081).
+The image URL uses a per-device **token** (`device_token=...`) issued when you enroll the device. Point the firmware at your server's LAN address on the image port (default 8081).
 
 ### Wake schedule and power
 
@@ -268,13 +294,15 @@ The SPI and control pin assignments in these files are for the standard reTermin
 
 ## CI/CD
 
-A GitHub Actions workflow (`.github/workflows/build-and-publish.yml`) builds and publishes Docker images automatically:
+Two GitHub Actions workflows live in `.github/workflows/`:
 
-- **On push to `main`**: builds both images and pushes to GHCR with `latest` + commit SHA tags
-- **On version tags** (`v1.0.0`): additionally tags with semver (`1.0.0`, `1.0`)
-- **On pull requests**: builds only (no push), to verify the Dockerfiles work
+- **`ci.yml`** runs lint, format check, build and unit tests on every push and pull request to `main`.
+- **`build-and-publish.yml`** builds and publishes the Docker images:
+  - On push to `main`: pushes `latest` + commit SHA tags to GHCR
+  - On version tags (`v1.0.0`): additionally tags with semver (`1.0.0`, `1.0`)
+  - On pull requests: builds only (no push), to verify the Dockerfiles work
 
-Images are built for both `linux/amd64` and `linux/arm64`. No extra secrets are needed — the workflow uses the built-in `GITHUB_TOKEN` for GHCR auth.
+The backend image is built for `linux/amd64` and `linux/arm64`. The render image is `linux/amd64` only, because the Puppeteer base image does not publish arm64 builds. No extra secrets are needed: the workflow uses the built-in `GITHUB_TOKEN` for GHCR auth.
 
 To cut a release:
 
@@ -301,6 +329,29 @@ cd gui && npm run dev
 cd render && npm run dev
 ```
 
+### Local stacks (building from source)
+
+Two more compose files build from local source. Each has its own Compose project name, so the stacks never share containers, networks or data:
+
+| File | Purpose | Data | Host ports |
+|------|---------|------|-----------|
+| `docker-compose.yml` | Production, GHCR images | volume `epaper-dashboard_data` | 8080 / 8081 |
+| `docker-compose.dev.yml` | Manual testing, auth disabled, debug logs | host folder `../db-data/` | 8080 / 8081 |
+| `docker-compose.agent.yml` | Automated testing and debugging, auth disabled, debug logs | host folder `./.agent-data/` | 127.0.0.1:18080 / 18081 / 18082 |
+
+```bash
+npm run dev:up        # create ../db-data, build + start detached
+npm run dev:logs
+npm run dev:down      # keeps the data folder
+
+npm run agent:seed    # optional: copy the dev data folder into .agent-data
+npm run agent:up      # creates .agent-data, builds, starts, waits for healthy
+npm run agent:logs
+npm run agent:down
+```
+
+The dev and agent stacks run with authentication disabled and are for local testing only. Never use them as a production configuration.
+
 ### Testing
 
 ```bash
@@ -323,69 +374,23 @@ epaper-dashboard/
 ├── backend/              Node.js/Fastify backend (admin API + image endpoint)
 ├── render/               Puppeteer screenshot service (no internet access)
 ├── gui/                  Vue 3 + Vite admin GUI
-├── esphome/              Ready-to-flash ESPHome firmware for reTerminal E1001
+├── esphome/              ESPHome firmware config for reTerminal E1001
 ├── tests/
 │   └── integration/      Integration test suite
 ├── docker-compose.yml        Production (pulls GHCR images)
 ├── docker-compose.dev.yml    Manual testing (builds locally, auth disabled, data in ../db-data)
 ├── docker-compose.agent.yml  Agent testing/debugging (builds locally, data in ./.agent-data)
 ├── scripts/agent-seed.sh     Copies the dev data folder into .agent-data
-└── .kiro/                Steering + specs (requirements, design, tasks)
+└── .github/              CI and image publishing workflows
 ```
 
-## Manual Verification Checklist
+## Security Notes
 
-After deploying a fresh stack (`docker compose up` on empty volumes), walk through these steps to confirm the system is working end-to-end:
-
-### 1. Stack startup
-- [ ] `docker compose up -d` completes without errors
-- [ ] `docker compose ps` shows both containers healthy
-- [ ] `curl http://localhost:8080/health` returns `{"status":"ok",...}`
-- [ ] `curl http://localhost:8081/health` returns `{"status":"ok",...}`
-
-### 2. First-run setup
-- [ ] Open `http://localhost:8080` — you're redirected to the setup wizard
-- [ ] Complete the wizard (username, password, timezone, unit system)
-- [ ] After setup, you're redirected to login
-- [ ] Attempting setup again (e.g. `POST /api/setup`) returns 409
-
-### 3. Authentication
-- [ ] Login with the credentials you just created
-- [ ] Accessing any admin route without a session returns 401
-- [ ] After login, admin routes work normally
-
-### 4. Device enrollment
-- [ ] Create a device (e.g. "Living Room", 800x480, landscape, monochrome e-paper profile)
-- [ ] The device token is displayed exactly once — copy it
-- [ ] Refresh the device list — the token is no longer shown
-- [ ] Test the image endpoint: `curl "http://localhost:8081/image?device_token=<TOKEN>"` returns 200 (or triggers a render if no dashboard is assigned yet)
-- [ ] Test with an invalid token: `curl "http://localhost:8081/image?device_token=invalid"` returns 401/403
-
-### 5. Widget creation
-- [ ] Create a static_text widget (e.g. "Hello, World!")
-- [ ] Create a datetime widget
-- [ ] (Optional) Create a google_calendar widget with a valid `.ics` URL
-- [ ] (Optional) Create a weather widget with valid provider credentials
-
-### 6. Dashboard composition
-- [ ] Create a dashboard matching the device's resolution/orientation
-- [ ] Pick a layout (e.g. the built-in 2x1)
-- [ ] Assign widgets to slots
-- [ ] Click preview — you should see a rendered PNG of the dashboard
-
-### 7. Device assignment and image serving
-- [ ] Assign the dashboard to your device
-- [ ] Fetch the image: `curl -o test.png "http://localhost:8081/image?device_token=<TOKEN>"`
-- [ ] Open `test.png` — it should show your dashboard content at 800x480
-- [ ] Fetch again with `If-None-Match` header from the first response's `ETag` — returns 304
-
-### 8. Network isolation (render container)
-- [ ] `docker compose exec render node -e "fetch('https://example.com').catch(e => console.log('BLOCKED:', e.cause?.code))"` — should fail/timeout, confirming no internet access
-
-### 9. Automatic refresh after an edit
-- [ ] Edit the assigned widget (e.g. change the static_text content) — this makes the cached image stale (bumps the dashboard's render revision)
-- [ ] For a `lazy` device, re-fetch the image once the device's minimum render interval has elapsed and confirm it reflects the edit
-- [ ] For a `scheduled` device, wait one scheduler tick (`SCHEDULER_INTERVAL_MS`) and confirm the cache is re-rendered without a manual fetch
+- Keep port **8081** (device image endpoint) on your LAN. It only checks a per-device token.
+- Put port **8080** (admin GUI) behind HTTPS if it is reachable from outside your network.
+- Never set `DISABLE_AUTH=true` on a real install.
+- The render container has no internet access by design.
+- To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Disclaimer
 

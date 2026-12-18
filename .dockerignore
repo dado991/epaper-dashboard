@@ -7,7 +7,6 @@ build
 coverage
 **/coverage
 .git
-.kiro
 render/.cache
 *.sqlite
 *.sqlite3
@@ -20,3 +19,5 @@ backend/data
 gui/node_modules
 gui/test-results
 gui/e2e
+.agents
+.kiro

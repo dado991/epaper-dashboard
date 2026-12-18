@@ -39,7 +39,7 @@ DEVICE_DIR_NAME="${DEVICE_DIR:-reTerminal E1001}"
 DEVICE_DIR="${SCRIPT_DIR}/${DEVICE_DIR_NAME}"
 
 # Default set of configs to validate when no files are passed on the CLI.
-DEFAULT_GLOB="e1001_dashboard_*.yaml"
+DEFAULT_GLOB="e1001_dashboard*.yaml"
 
 # --- Preconditions -----------------------------------------------------------
 
