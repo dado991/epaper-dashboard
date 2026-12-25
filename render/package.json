@@ -11,7 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "fastify": "5.12.9",
+    "fastify": "5.12.10",
     "puppeteer": "26.2.0"
   },
   "devDependencies": {
