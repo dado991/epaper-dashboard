@@ -19,7 +19,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.64.0",
-    "@types/node": "26.6.4",
+    "@types/node": "26.6.12",
     "@vitejs/plugin-vue": "^6.0.9",
     "@vue/test-utils": "^2.5.1",
     "fast-check": "^4.10.2",
